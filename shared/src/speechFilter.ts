@@ -1,12 +1,6 @@
 import { CompanionCueSchema, type CompanionCue } from './cues.js';
 import { AvatarMoodSchema, type AvatarMood } from './types.js';
 
-export interface SpeechChunkOutput {
-  readonly displayText: string;
-  readonly speakableSentences: readonly string[];
-  readonly moods: readonly AvatarMood[];
-}
-
 export interface SanitizeSpeechOptions {
   readonly preserveIrodoriTags?: boolean;
 }
@@ -30,8 +24,6 @@ export interface CompanionStreamFinal {
 
 const MOOD_TAG_PATTERN = /\[mood:([a-z]+)\]\s*/gi;
 const CUE_TAG_PATTERN = /\[cue:[^\]\r\n]{0,48}\]\s*/gi;
-const SENTENCE_END_PATTERN = /^([\s\S]*?(?:\.\.\.|……|[.!?。！？\n]+))(\s+|$)/;
-const SPEAKABLE_CHAR_PATTERN = /[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]/;
 const JAPANESE_CHAR_PATTERN = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]/;
 const MEMORY_SUMMARY_PATTERN = /<memory_summary\b[^>]*>[\s\S]*?<\/memory_summary>/gi;
 const IRODORI_SCOPED_TAG_PATTERN =
@@ -82,153 +74,6 @@ export function sanitizeForSpeech(
 
 export function hasJapaneseText(raw: string): boolean {
   return JAPANESE_CHAR_PATTERN.test(stripIrodoriTags(raw));
-}
-
-export function splitEnglishWordToSyllables(word: string): readonly string[] {
-  const cleaned = word.replace(/[^A-Za-z0-9]/g, '');
-  if (cleaned.length <= 3) {
-    return cleaned.length > 0 ? [cleaned] : [];
-  }
-  if (/^\d+$/.test(cleaned)) {
-    return [cleaned];
-  }
-
-  const parts = cleaned
-    .replace(/([aeiouyAEIOUY]+)([^aeiouyAEIOUY]+)(?=[aeiouyAEIOUY])/g, '$1|$2')
-    .split('|')
-    .filter((p) => p.length > 0);
-
-  if (parts.length === 0) return [cleaned];
-
-  const merged: string[] = [];
-  for (const part of parts) {
-    const prev = merged[merged.length - 1];
-    if (prev !== undefined && (part.length === 1 || !/[aeiouy]/i.test(part))) {
-      merged[merged.length - 1] = prev + part;
-    } else {
-      merged.push(part);
-    }
-  }
-
-  return merged.slice(0, 6);
-}
-
-export function tokenizeForBibibobo(
-  text: string,
-  options: { readonly splitEnglishSyllables: boolean },
-): readonly string[] {
-  const cleanedText = stripIrodoriTags(text);
-  const rawTokens = cleanedText.match(/[A-Za-z0-9']+|[\u3040-\u30ff\u4e00-\u9fff]/g) ?? [];
-  if (!options.splitEnglishSyllables) {
-    return rawTokens.map((t) => t.replace(/'/g, '')).filter((t) => t.length > 0);
-  }
-
-  const out: string[] = [];
-  for (const token of rawTokens) {
-    if (/^[\u3040-\u30ff\u4e00-\u9fff]$/.test(token)) {
-      out.push(token);
-      continue;
-    }
-    const normalized = token.replace(/'/g, '');
-    const syllables = splitEnglishWordToSyllables(normalized);
-    for (const s of syllables) {
-      out.push(s);
-    }
-  }
-  return out;
-}
-
-export class DualChannelStreamParser {
-  private pendingSpeech = '';
-  private inCodeFence = false;
-  private fenceCarry = '';
-  private moodCarry = '';
-
-  public push(chunk: string): SpeechChunkOutput {
-    const combined = this.moodCarry + chunk;
-    this.moodCarry = '';
-
-    const lastBracket = combined.lastIndexOf('[');
-    let ready = combined;
-    if (lastBracket !== -1 && combined.indexOf(']', lastBracket) === -1) {
-      const tail = combined.slice(lastBracket);
-      if (tail.length <= 24 && /^\[(?:m(?:o(?:o(?:d(?::[a-z]*)?)?)?)?)?$/i.test(tail)) {
-        this.moodCarry = tail;
-        ready = combined.slice(0, lastBracket);
-      }
-    }
-
-    const moods: AvatarMood[] = [];
-    const displayText = ready.replace(MOOD_TAG_PATTERN, (_full, rawMood: string) => {
-      const parsed = AvatarMoodSchema.safeParse(rawMood.toLowerCase());
-      if (parsed.success) {
-        moods.push(parsed.data);
-      }
-      return '';
-    });
-
-    const filteredForSpeech = this.stripCodeFences(displayText);
-    this.pendingSpeech += filteredForSpeech;
-
-    const speakableSentences: string[] = [];
-    while (true) {
-      const match = SENTENCE_END_PATTERN.exec(this.pendingSpeech);
-      if (!match) break;
-      const candidate = match[1] ?? '';
-      this.pendingSpeech = this.pendingSpeech.slice(match[0].length);
-      const clean = sanitizeForSpeech(candidate);
-      if (clean.length > 0 && SPEAKABLE_CHAR_PATTERN.test(clean)) {
-        speakableSentences.push(clean);
-      }
-    }
-
-    return { displayText, speakableSentences, moods };
-  }
-
-  public flush(): readonly string[] {
-    const tail = this.pendingSpeech + (this.inCodeFence ? '' : this.fenceCarry) + this.moodCarry;
-    this.pendingSpeech = '';
-    this.fenceCarry = '';
-    this.moodCarry = '';
-    this.inCodeFence = false;
-
-    const clean = sanitizeForSpeech(tail);
-    if (clean.length > 0 && SPEAKABLE_CHAR_PATTERN.test(clean)) {
-      return [clean];
-    }
-    return [];
-  }
-
-  public reset(): void {
-    this.pendingSpeech = '';
-    this.inCodeFence = false;
-    this.fenceCarry = '';
-    this.moodCarry = '';
-  }
-
-  private stripCodeFences(input: string): string {
-    const text = this.fenceCarry + input;
-    this.fenceCarry = '';
-
-    let out = '';
-    let i = 0;
-    while (i < text.length) {
-      if (text.startsWith('```', i)) {
-        this.inCodeFence = !this.inCodeFence;
-        i += 3;
-        continue;
-      }
-      if (i >= text.length - 2 && text[i] === '`') {
-        this.fenceCarry = text.slice(i);
-        break;
-      }
-      if (!this.inCodeFence) {
-        out += text[i];
-      }
-      i += 1;
-    }
-    return out;
-  }
 }
 
 type CompanionParseMode = 'free' | 'speak' | 'subtitle' | 'memory';

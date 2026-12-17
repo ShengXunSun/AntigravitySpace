@@ -36,7 +36,7 @@ export function AuthGate({
           <h2>Install Antigravity CLI</h2>
           <p className="auth-message">{setupPrompt.message}</p>
           <p className="auth-note">
-            Astra Companion runs locally on top of your own Antigravity account. No developer
+            AntigravitySpace runs locally on top of your own Antigravity account. No developer
             account or credentials are bundled inside this app.
           </p>
           <div className="auth-actions">

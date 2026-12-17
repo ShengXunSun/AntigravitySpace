@@ -26,9 +26,6 @@ function getVoiceDotState(
   if (muted || provider === 'off') {
     return { cls: 'voice-dot--muted', label: muted ? 'Voice muted' : 'Voice off' };
   }
-  if (provider === 'bibibobo') {
-    return { cls: 'voice-dot--ok', label: 'Voice: bibibobo (offline)' };
-  }
   if (health?.ok) {
     return { cls: 'voice-dot--ok', label: 'Voice: Irodori-TTS ready' };
   }

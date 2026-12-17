@@ -43,7 +43,6 @@ import {
   type SpaceMutation,
   type SpaceSnapshot,
 } from '@daily-space/core/browser';
-import { BibiboboVoiceOutput } from '../audio/BibiboboVoiceOutput.js';
 import { IrodoriVoiceOutput } from '../audio/IrodoriVoiceOutput.js';
 import { SilentVoiceOutput } from '../audio/SilentVoiceOutput.js';
 import type { VoiceOutput, VoiceSettings } from '../audio/VoiceOutput.js';
@@ -152,7 +151,7 @@ export interface UseCompanionOptions {
 const STORAGE_KEY = 'antigravity-space-settings-v2';
 
 export const DEFAULT_TTS_CONFIG: IrodoriTtsConfig = {
-  provider: 'bibibobo',
+  provider: 'irodori_http',
   endpointUrl: 'http://127.0.0.1:8088',
   model: 'irodori-tts',
   voice: 'kotone',
@@ -187,12 +186,8 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
     auraIntensity: 0.65,
   },
   voice: {
-    preset: 'astra',
-    pitchShift: 0,
-    step: 0.125,
-    volume: 0.85,
+    volume: 0.9,
     muted: false,
-    splitEnglishSyllables: true,
   },
   stage: {
     viewMode: 'stage',
@@ -235,13 +230,10 @@ function defaultCreateVoiceOutput(
   if (provider === 'off') {
     return new SilentVoiceOutput();
   }
-  if (provider === 'irodori_http') {
-    return new IrodoriVoiceOutput({
-      initialSettings: voiceSettings,
-      onError,
-    });
-  }
-  return new BibiboboVoiceOutput(voiceSettings);
+  return new IrodoriVoiceOutput({
+    initialSettings: voiceSettings,
+    onError,
+  });
 }
 
 function loadStoredSettings(): CompanionSettings {

@@ -33,7 +33,7 @@ export type TurnPhase = z.infer<typeof TurnPhaseSchema>;
 export const LayoutPresetSchema = z.enum(['stage', 'split', 'compact']);
 export type LayoutPreset = z.infer<typeof LayoutPresetSchema>;
 
-export const TtsProviderSchema = z.enum(['off', 'bibibobo', 'irodori_http']);
+export const TtsProviderSchema = z.enum(['irodori_http', 'off']);
 export type TtsProvider = z.infer<typeof TtsProviderSchema>;
 
 export const IrodoriTtsConfigSchema = z.object({

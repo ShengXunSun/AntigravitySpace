@@ -432,8 +432,8 @@ export class GoogleWorkspaceAuth {
       return {
         ok: true,
         message: email
-          ? `Connected ${email} to Astra Companion.`
-          : 'Connected Google account to Astra Companion.',
+          ? `Connected ${email} to AntigravitySpace.`
+          : 'Connected Google account to AntigravitySpace.',
       };
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
@@ -473,7 +473,7 @@ export class GoogleWorkspaceAuth {
     if (!this.isServiceConnected(service)) {
       const meta = WORKSPACE_SERVICE_META.find((m) => m.id === service);
       throw new Error(
-        `${meta?.name ?? service} is not connected yet. Open Plugins & Connections in Astra Companion and click Connect.`,
+        `${meta?.name ?? service} is not connected yet. Open Plugins and Workspace in AntigravitySpace and click Connect.`,
       );
     }
 

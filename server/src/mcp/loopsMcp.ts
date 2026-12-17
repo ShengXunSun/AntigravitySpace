@@ -83,7 +83,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'list_loops',
     description:
-      'List all persistent Astra Companion loop tasks currently saved on disk and shown in the user Loops panel.',
+      'List all persistent AntigravitySpace loop tasks currently saved on disk.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -93,7 +93,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'create_loop',
     description:
-      'Create and arm a persistent recurring loop task in Astra Companion. The loop survives app restarts and immediately appears in the user Loops panel.',
+      'Create and arm a persistent recurring loop task in AntigravitySpace.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -164,7 +164,7 @@ const TOOL_DEFINITIONS = [
 
 const MCP_INSTRUCTIONS = [
   'Use the astra-loops tools to create, list, pause/resume, or delete recurring loop tasks and daily reminders.',
-  'Always prefer astra-loops/create_loop over the built-in schedule tool so loops persist across app restarts and appear immediately in the Astra Companion Loops panel.',
+  'Always prefer astra-loops/create_loop over the built-in schedule tool so tasks persist across app restarts.',
 ].join(' ');
 
 function readJsonBody(req: IncomingMessage, maxBytes = 256 * 1024): Promise<string> {

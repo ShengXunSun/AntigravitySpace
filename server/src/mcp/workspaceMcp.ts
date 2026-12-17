@@ -41,7 +41,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'workspace_connection_status',
     description:
-      'Check which Google Workspace services (Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets) are connected in Astra Companion.',
+      'Check which Google Workspace services (Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets) are connected in AntigravitySpace.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   // Gmail

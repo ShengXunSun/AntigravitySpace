@@ -2,7 +2,6 @@ import type { AvatarClickZone, AvatarMood, MouthVowel } from '@astra/shared';
 import type { AvatarAdapter, AvatarStatusEvent, AvatarTransformConfig } from './AvatarAdapter.js';
 
 export const DEFAULT_KOTONE_AVATAR_URL = '/assets/companion/kotone-default.png';
-export const FALLBACK_AVATAR_URL = '/assets/avatar-default.png';
 
 const MOOD_GLOW: Record<AvatarMood, string> = {
   neutral: 'rgba(244, 198, 130, 0.34)',
@@ -40,7 +39,6 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
   private clickZoneHandler: ((zone: AvatarClickZone) => void) | null = null;
   private statusHandler: ((status: AvatarStatusEvent) => void) | null = null;
   private reducedMotion = false;
-  private triedFallback = false;
   private lastGlowKey = '';
   private lastMoodBg = '';
 
@@ -69,12 +67,6 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
     img.className = 'sprite-avatar-image';
     img.alt = 'Companion character';
     img.draggable = false;
-    img.addEventListener('error', () => {
-      if (this.triedFallback || !this.img) return;
-      if (this.img.src.endsWith(FALLBACK_AVATAR_URL)) return;
-      this.triedFallback = true;
-      this.img.src = FALLBACK_AVATAR_URL;
-    });
     img.addEventListener('click', (ev) => {
       this.moodPulse = 1;
       if (this.clickZoneHandler) {
@@ -106,7 +98,6 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
 
   public setImageSource(url: string): void {
     if (this.img) {
-      this.triedFallback = false;
       this.img.src = url;
     }
   }

@@ -43,7 +43,7 @@ export class TtsConfigStore {
 
   private loadInitial(): StoredTtsFile {
     const defaults: StoredTtsFile = {
-      provider: 'bibibobo',
+      provider: 'irodori_http',
       endpointUrl: DEFAULT_IRODORI_ENDPOINT,
       model: 'irodori-tts',
       voice: 'kotone',
@@ -58,9 +58,9 @@ export class TtsConfigStore {
       ...defaults,
       ...saved,
       provider:
-        saved.provider === 'off' || saved.provider === 'irodori_http' || saved.provider === 'bibibobo'
+        saved.provider === 'off' || saved.provider === 'irodori_http'
           ? saved.provider
-          : defaults.provider,
+          : 'irodori_http',
       speed:
         typeof saved.speed === 'number' && Number.isFinite(saved.speed)
           ? Math.max(0.25, Math.min(4.0, saved.speed))

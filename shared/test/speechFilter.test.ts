@@ -1,65 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   CompanionReplyStreamParser,
-  DualChannelStreamParser,
   sanitizeForSpeech,
-  splitEnglishWordToSyllables,
   stripIrodoriTags,
-  tokenizeForBibibobo,
 } from '../src/speechFilter.js';
 
-describe('DualChannelStreamParser', () => {
-  it('extracts mood cues, strips code fences and URLs, and splits sentences across chunks', () => {
-    const parser = new DualChannelStreamParser();
-
-    const first = parser.push('[mood:happy] Hello! Check https://docs.google.com/doc/1 for ');
-    expect(first.moods).toEqual(['happy']);
-    expect(first.displayText).toBe('Hello! Check https://docs.google.com/doc/1 for ');
-    expect(first.speakableSentences).toEqual(['Hello!']);
-
-    const second = parser.push('details.\n```ts\nconst secret = 42;\n```\nReady for tomorrow? See you soon');
-    expect(second.speakableSentences).toEqual(['Check for details.', 'Ready for tomorrow?']);
-
-    const flushed = parser.flush();
-    expect(flushed).toEqual(['See you soon']);
-  });
-
-  it('splits multi-syllable English words when syllable splitter is enabled and keeps contractions intact', () => {
-    expect(splitEnglishWordToSyllables('congratulations').length).toBeGreaterThanOrEqual(4);
-    expect(splitEnglishWordToSyllables('cat')).toEqual(['cat']);
-
-    const stock = tokenizeForBibibobo("I don't know congratulations", {
-      splitEnglishSyllables: false,
-    });
-    expect(stock).toEqual(['I', 'dont', 'know', 'congratulations']);
-
-    const syllabic = tokenizeForBibibobo("I don't know congratulations", {
-      splitEnglishSyllables: true,
-    });
-    expect(syllabic.length).toBeGreaterThan(stock.length);
-  });
-
+describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
   it('strips markdown formatting cleanly from speech text', () => {
     expect(sanitizeForSpeech('**Meeting** at [Calendar](https://calendar.google.com) `3pm`')).toBe(
       'Meeting at Calendar',
     );
-  });
-});
-
-describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
-  it('keeps pure-kana Japanese lines and handles split mood tags in DualChannelStreamParser', () => {
-    const parser = new DualChannelStreamParser();
-    const a = parser.push('[mo');
-    const b = parser.push('od:happy] おはよう！カタカナ。');
-    expect(a.moods).toEqual([]);
-    expect(b.moods).toEqual(['happy']);
-    expect(b.speakableSentences).toEqual(['おはよう！カタカナ。']);
-    expect(tokenizeForBibibobo('おはよう', { splitEnglishSyllables: false })).toEqual([
-      'お',
-      'は',
-      'よ',
-      'う',
-    ]);
   });
 
   it('preserves Irodori free-form and scoped tags when preserveIrodoriTags is enabled', () => {

@@ -11,7 +11,6 @@ import {
   type TtsHealth,
   type TtsProvider,
 } from '@astra/shared';
-import type { VoicePresetName } from '../audio/bibibobo.js';
 import type { GakumasIdolOption } from '../avatar/AvatarAdapter.js';
 import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
 import type {
@@ -587,11 +586,10 @@ export function TweakPanel(props: TweakPanelProps) {
         {tab === 'voice' && (
           <div className="control-group">
             <label className="field-label">Companion voice engine</label>
-            <div className="segmented">
+            <div className="segmented segmented--two">
               {(
                 [
                   ['irodori_http', 'Irodori-TTS'],
-                  ['bibibobo', 'bibibobo'],
                   ['off', 'Off'],
                 ] as readonly (readonly [TtsProvider, string])[]
               ).map(([provider, label]) => (
@@ -771,94 +769,6 @@ export function TweakPanel(props: TweakPanelProps) {
                   </button>
                 </div>
               </div>
-            )}
-
-            {ttsConfig.provider === 'bibibobo' && (
-              <>
-                <label className="field-label">bibibobo voice preset</label>
-                <div className="segmented">
-                  {(['astra', 'fish', 'lumo'] as VoicePresetName[]).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={settings.voice.preset === preset ? 'active' : ''}
-                      onClick={() =>
-                        props.onUpdate({ voice: { ...settings.voice, preset } })
-                      }
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-
-                <label className="toggle-row highlight-toggle">
-                  <div>
-                    <strong>English syllable splitter</strong>
-                    <span className="toggle-sub">
-                      Splits long English words into syllable blips instead of 1 blip per word
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.voice.splitEnglishSyllables}
-                    onChange={(e) =>
-                      props.onUpdate({
-                        voice: { ...settings.voice, splitEnglishSyllables: e.target.checked },
-                      })
-                    }
-                  />
-                </label>
-
-                <label className="slider-row">
-                  <span>
-                    Pitch shift ({settings.voice.pitchShift > 0 ? '+' : ''}
-                    {settings.voice.pitchShift} st)
-                  </span>
-                  <input
-                    type="range"
-                    min={-6}
-                    max={6}
-                    step={1}
-                    value={settings.voice.pitchShift}
-                    onChange={(e) =>
-                      props.onUpdate({
-                        voice: { ...settings.voice, pitchShift: Number(e.target.value) },
-                      })
-                    }
-                  />
-                </label>
-
-                <label className="slider-row">
-                  <span>Cadence step ({settings.voice.step.toFixed(3)}s)</span>
-                  <input
-                    type="range"
-                    min={0.075}
-                    max={0.22}
-                    step={0.005}
-                    value={settings.voice.step}
-                    onChange={(e) =>
-                      props.onUpdate({
-                        voice: { ...settings.voice, step: Number(e.target.value) },
-                      })
-                    }
-                  />
-                </label>
-
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={() =>
-                      props.onTestVoice(
-                        'おはよう、プロデューサー！今日もがんばろうね！',
-                        'Good morning, プロデューサー!',
-                      )
-                    }
-                  >
-                    Test voice
-                  </button>
-                </div>
-              </>
             )}
 
             <label className="slider-row">

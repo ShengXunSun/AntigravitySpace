@@ -1,13 +1,8 @@
 import type { AvatarMood, MouthVowel } from '@astra/shared';
-import type { VoicePresetName } from './bibibobo.js';
 
 export interface VoiceSettings {
-  readonly preset: VoicePresetName;
-  readonly pitchShift: number;
-  readonly step: number;
   readonly volume: number;
   readonly muted: boolean;
-  readonly splitEnglishSyllables: boolean;
 }
 
 export interface VoiceUtterance {

@@ -69,6 +69,8 @@ const EXCLUDED_IDENTIFIERS = [
   'tailwindcss.com',
   'Kotone-protocol',
   'live-export-server',
+  // Legacy Gemini Interface exclusions
+  'bibibobo',
 ];
 
 const BLOCKLIST_SELF_FILES = new Set([
@@ -153,8 +155,9 @@ for (const rel of tracked) {
   }
 
   if (!BLOCKLIST_SELF_FILES.has(rel)) {
+    const lowerText = text.toLowerCase();
     for (const ident of EXCLUDED_IDENTIFIERS) {
-      if (text.includes(ident)) {
+      if (lowerText.includes(ident.toLowerCase())) {
         findings.push(`Excluded identifier (${ident}) found in ${rel}`);
       }
     }
@@ -183,6 +186,10 @@ if (stagedDiff.length > 0) {
       findings.push(`Secret pattern (${name}) in staged diff: ${match[0].slice(0, 24)}...`);
     }
   }
+}
+
+if (trackedSet.has('web/public/assets/avatar-default.png') || existsSync(resolve(repoRoot, 'web/public/assets/avatar-default.png'))) {
+  findings.push('Legacy asset web/public/assets/avatar-default.png must stay deleted.');
 }
 
 if (findings.length > 0) {

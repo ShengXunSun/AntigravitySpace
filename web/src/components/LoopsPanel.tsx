@@ -140,7 +140,7 @@ export function LoopsPanel(props: LoopsPanelProps) {
               onChange={(e) => setPrompt(e.target.value)}
             />
             <label className="toggle-row">
-              <span>Play bibibobo announcement when finished</span>
+              <span>Play voice announcement when finished</span>
               <input
                 type="checkbox"
                 checked={announceAudio}

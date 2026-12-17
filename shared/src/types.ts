@@ -182,8 +182,15 @@ export const PermissionOptionSchema = z.object({
 });
 export type PermissionOption = z.infer<typeof PermissionOptionSchema>;
 
+export const ChannelPermissionsSchema = z.object({
+  geminiTurbo: z.boolean().default(false),
+  companionTurbo: z.boolean().default(false),
+});
+export type ChannelPermissions = z.infer<typeof ChannelPermissionsSchema>;
+
 export const PermissionRequestSchema = z.object({
   requestId: z.string(),
+  channel: ChatChannelSchema.optional(),
   title: z.string(),
   description: z.string(),
   options: z.array(PermissionOptionSchema).min(1),
@@ -414,6 +421,13 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     optionId: z.string().min(1),
   }),
   z.object({
+    kind: z.literal('set_channel_permissions'),
+    patch: z.object({
+      geminiTurbo: z.boolean().optional(),
+      companionTurbo: z.boolean().optional(),
+    }),
+  }),
+  z.object({
     kind: z.literal('set_model'),
     model: z.string().min(1),
   }),
@@ -642,6 +656,12 @@ export const CompanionStateEventSchema = z.object({
   state: CompanionStateSnapshotSchema,
 });
 
+export const CompanionPermissionRequestEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_permission_request'),
+  request: PermissionRequestSchema,
+});
+
 export const CompanionServerEventSchema = z.discriminatedUnion('kind', [
   CompanionDisplayDeltaEventSchema,
   CompanionMoodChangeEventSchema,
@@ -650,6 +670,7 @@ export const CompanionServerEventSchema = z.discriminatedUnion('kind', [
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,
   CompanionStateEventSchema,
+  CompanionPermissionRequestEventSchema,
 ]);
 export type CompanionServerEvent = z.infer<typeof CompanionServerEventSchema>;
 
@@ -719,6 +740,11 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,
   CompanionStateEventSchema,
+  CompanionPermissionRequestEventSchema,
+  z.object({
+    kind: z.literal('permissions_updated'),
+    permissions: ChannelPermissionsSchema,
+  }),
   z.object({
     kind: z.literal('loops_updated'),
     loops: z.array(LoopJobSchema),

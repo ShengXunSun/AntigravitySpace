@@ -13,6 +13,7 @@ import {
 } from '@antigravity-space/shared';
 import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
 import { CompanionSessionStore } from '../acp/companionSessions.js';
+import { PermissionsStore } from '../acp/permissionsStore.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import { CompanionService } from '../companion/companionService.js';
 import {
@@ -492,40 +493,46 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   const url = `http://127.0.0.1:${actualPort}`;
   logEvent('info', 'bridge_listening', { url });
 
+  const permissionsStore = new PermissionsStore(options.dataDir);
+  const initialPermissions = permissionsStore.get();
+  const sharedAutoApproveMcpServers = [
+    {
+      serverName: SPACE_DAILY_MCP_SERVER_NAME,
+      tools: SPACE_DAILY_MCP_TOOLS,
+    },
+  ];
+  const sharedMcpServers = options.acpSpawner
+    ? []
+    : [
+        {
+          type: 'http' as const,
+          name: SPACE_AUTOMATIONS_MCP_SERVER_NAME,
+          url: `${url}/mcp`,
+          headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+        },
+        {
+          type: 'http' as const,
+          name: SPACE_WORKSPACE_MCP_SERVER_NAME,
+          url: `${url}/mcp/workspace`,
+          headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+        },
+        {
+          type: 'http' as const,
+          name: SPACE_DAILY_MCP_SERVER_NAME,
+          url: `${url}/mcp/space`,
+          headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+        },
+      ];
+
   const acpClient = new AcpClient({
     cwd: options.cwd,
     channel: 'gemini',
     systemPromptAppend: GEMINI_SYSTEM_PROMPT,
     enableSpeechParser: false,
+    autoApproveAll: initialPermissions.geminiTurbo,
     spawner: options.acpSpawner,
-    autoApproveMcpServers: [
-      {
-        serverName: SPACE_DAILY_MCP_SERVER_NAME,
-        tools: SPACE_DAILY_MCP_TOOLS,
-      },
-    ],
-    mcpServers: options.acpSpawner
-      ? []
-      : [
-          {
-            type: 'http',
-            name: SPACE_AUTOMATIONS_MCP_SERVER_NAME,
-            url: `${url}/mcp`,
-            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
-          },
-          {
-            type: 'http',
-            name: SPACE_WORKSPACE_MCP_SERVER_NAME,
-            url: `${url}/mcp/workspace`,
-            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
-          },
-          {
-            type: 'http',
-            name: SPACE_DAILY_MCP_SERVER_NAME,
-            url: `${url}/mcp/space`,
-            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
-          },
-        ],
+    autoApproveMcpServers: sharedAutoApproveMcpServers,
+    mcpServers: sharedMcpServers,
     onScheduleToolDetected: (call) => {
       void mirrorFallbackSchedule(call);
     },
@@ -538,10 +545,14 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     channel: 'companion',
     systemPromptAppend: DEFAULT_COMPANION_PROMPT,
     enableSpeechParser: true,
-    denyUnexpectedPermissions: true,
+    autoApproveAll: initialPermissions.companionTurbo,
     suppressTurnCompleteEmit: true,
     spawner: options.companionAcpSpawner ?? options.acpSpawner,
-    mcpServers: [],
+    autoApproveMcpServers: sharedAutoApproveMcpServers,
+    mcpServers: options.companionAcpSpawner ? [] : sharedMcpServers,
+    onScheduleToolDetected: (call) => {
+      void mirrorFallbackSchedule(call);
+    },
     onSessionCreated: (sessionId) => {
       void companionSessions.add(sessionId).catch((err: unknown) => {
         logEvent('warn', 'companion_session_save_failed', { error: String(err) });
@@ -640,6 +651,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       kind: 'space_updated',
       snapshot: spaceSnap,
       hasLegacyData: spaceService.hasLegacyPluginData(),
+    });
+    send({
+      kind: 'permissions_updated',
+      permissions: permissionsStore.get(),
     });
     if (!cachedQuota && !options.acpSpawner) {
       void refreshQuota();
@@ -771,8 +786,17 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             await companionService.rotateNow();
             break;
           case 'permission_response':
-            acpClient.respondToPermission(cmd.requestId, cmd.optionId);
+            if (!acpClient.respondToPermission(cmd.requestId, cmd.optionId)) {
+              companionClient.respondToPermission(cmd.requestId, cmd.optionId);
+            }
             break;
+          case 'set_channel_permissions': {
+            const next = permissionsStore.update(cmd.patch);
+            acpClient.setAutoApproveAll(next.geminiTurbo);
+            companionClient.setAutoApproveAll(next.companionTurbo);
+            broadcast({ kind: 'permissions_updated', permissions: next });
+            break;
+          }
           case 'set_model': {
             await acpClient.setModel(cmd.model);
             const sList = await listTitledSessions();

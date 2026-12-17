@@ -175,7 +175,7 @@ export function assembleTurnPrompt(params: {
       l3.push(`[Live State (${render('{{time}}')} ${render('{{date}}')})]\n${stateParts.join(' | ')}`);
     }
     if (dailySummary && dailySummary.trim()) {
-      l3.push(`[Read-only Daily Space Today]\n${dailySummary.trim().slice(0, 600)}`);
+      l3.push(`[Daily Space Today]\n${dailySummary.trim().slice(0, 600)}`);
     }
     if (card.authorsNoteEnabled && card.authorsNote.trim()) {
       l3.push(`[Author's Note]\n${render(card.authorsNote)}`);
@@ -192,7 +192,7 @@ export function assembleTurnPrompt(params: {
     );
     blocks.push(l3.join('\n\n'));
   } else if (dailySummary && dailySummary.trim()) {
-    blocks.push(`[Read-only Daily Space Today]\n${dailySummary.trim().slice(0, 400)}`);
+    blocks.push(`[Daily Space Today]\n${dailySummary.trim().slice(0, 400)}`);
   }
 
   blocks.push(`${macros.user}: ${userMessage.trim()}`);

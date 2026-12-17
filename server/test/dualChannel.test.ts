@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -144,7 +144,7 @@ describe('dual-channel ACP isolation', () => {
     expect(invalidCue).toBeDefined();
   });
 
-  it('spawns companion lazily, runs concurrently with stalled gemini, denies permissions, and hides companion sessions', async () => {
+  it('spawns companion lazily, runs concurrently with stalled gemini, relays companion permissions independently, and enforces separate turbo toggles', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agyspace-dual-'));
     let geminiSpawns = 0;
     let companionSpawns = 0;
@@ -219,10 +219,21 @@ describe('dual-channel ACP isolation', () => {
       await held;
 
       ws.send(JSON.stringify({ kind: 'companion_prompt', text: 'Hi Kotone!' }));
-      const compDone = await waitFor((e) => e.kind === 'companion_turn_complete');
+      const permEv = await waitFor((e) => e.kind === 'companion_permission_request');
       expect(companionSpawns).toBe(1);
       expect(events.some((e) => e.kind === 'turn_complete')).toBe(false);
       expect(events.some((e) => e.kind === 'permission_request')).toBe(false);
+      if (permEv.kind === 'companion_permission_request') {
+        expect(permEv.request.channel).toBe('companion');
+        ws.send(
+          JSON.stringify({
+            kind: 'permission_response',
+            requestId: permEv.request.requestId,
+            optionId: 'reject_once',
+          }),
+        );
+      }
+      const compDone = await waitFor((e) => e.kind === 'companion_turn_complete');
       expect(companionMock.getPermissionOutcome()).toEqual({
         outcome: { outcome: 'selected', optionId: 'reject_once' },
       });
@@ -251,6 +262,48 @@ describe('dual-channel ACP isolation', () => {
       }
       expect(events.filter((e) => e.kind === 'companion_speakable_utterance')).toHaveLength(1);
       expect(events.filter((e) => e.kind === 'companion_motion_cue')).toHaveLength(1);
+
+      // Enable turbo ONLY for companion and confirm it auto-approves while gemini stays off.
+      const permUpdate = waitFor(
+        (e) => e.kind === 'permissions_updated' && e.permissions.companionTurbo === true,
+      );
+      ws.send(
+        JSON.stringify({
+          kind: 'set_channel_permissions',
+          patch: { companionTurbo: true },
+        }),
+      );
+      const updated = await permUpdate;
+      if (updated.kind === 'permissions_updated') {
+        expect(updated.permissions).toEqual({ geminiTurbo: false, companionTurbo: true });
+      }
+      const beforePermCount = events.filter((e) => e.kind === 'companion_permission_request').length;
+      const beforeDoneCount = events.filter((e) => e.kind === 'companion_turn_complete').length;
+      ws.send(JSON.stringify({ kind: 'companion_prompt', text: 'Run it now!' }));
+      await new Promise<void>((resolve) => {
+        const handler = (raw: WebSocket.RawData) => {
+          const ev = JSON.parse(raw.toString()) as ServerEvent;
+          if (ev.kind === 'companion_turn_complete') {
+            ws.off('message', handler);
+            resolve();
+          }
+        };
+        if (events.filter((e) => e.kind === 'companion_turn_complete').length > beforeDoneCount) {
+          resolve();
+          return;
+        }
+        ws.on('message', handler);
+      });
+      expect(events.filter((e) => e.kind === 'companion_permission_request')).toHaveLength(beforePermCount);
+      expect(companionMock.getPermissionOutcome()).toEqual({
+        outcome: { outcome: 'selected', optionId: 'allow_once' },
+      });
+
+      const persisted = JSON.parse(readFileSync(join(dir, 'agent-permissions.json'), 'utf8')) as {
+        geminiTurbo: boolean;
+        companionTurbo: boolean;
+      };
+      expect(persisted).toEqual({ geminiTurbo: false, companionTurbo: true });
     } finally {
       ws.close();
       await bridge.close();

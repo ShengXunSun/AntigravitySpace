@@ -440,14 +440,27 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         />
       )}
 
-      {c.turnState.pendingPermission && activeTool !== 'gemini' && (
+      {(c.companionPendingPermission ||
+        (c.turnState.pendingPermission && activeTool !== 'gemini')) && (
         <div className="stage-permission-float">
-          <PermissionCard
-            request={c.turnState.pendingPermission}
-            onSelect={(optionId) =>
-              c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
-            }
-          />
+          {c.companionPendingPermission && (
+            <PermissionCard
+              request={c.companionPendingPermission}
+              channelLabel={characterName}
+              onSelect={(optionId) =>
+                c.answerPermission(c.companionPendingPermission!.requestId, optionId)
+              }
+            />
+          )}
+          {c.turnState.pendingPermission && activeTool !== 'gemini' && (
+            <PermissionCard
+              request={c.turnState.pendingPermission}
+              channelLabel="Gemini"
+              onSelect={(optionId) =>
+                c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
+              }
+            />
+          )}
         </div>
       )}
 
@@ -638,6 +651,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             {c.turnState.pendingPermission && (
               <PermissionCard
                 request={c.turnState.pendingPermission}
+                channelLabel="Gemini"
                 onSelect={(optionId) =>
                   c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
                 }
@@ -744,6 +758,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           models={c.models}
           currentThoughtLevel={c.currentThoughtLevel}
           thoughtLevels={c.thoughtLevels}
+          channelPermissions={c.channelPermissions}
           sessions={c.sessions}
           sessionId={c.sessionId}
           canLogout={c.canLogout}
@@ -778,6 +793,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           onRestartTtsServer={c.restartTtsServer}
           onSetModel={c.setModel}
           onSetThoughtLevel={c.setThoughtLevel}
+          onUpdateChannelPermissions={c.updateChannelPermissions}
           onNewSession={c.startNewSession}
           onLoadSession={(sid) => {
             c.loadSession(sid);

@@ -89,6 +89,7 @@ export interface AcpClientOptions {
   readonly systemPromptAppend?: string;
   readonly enableSpeechParser?: boolean;
   readonly denyUnexpectedPermissions?: boolean;
+  readonly autoApproveAll?: boolean;
   readonly suppressTurnCompleteEmit?: boolean;
   readonly autoApproveMcpServers?: readonly AcpAutoApproveRule[];
   readonly onSessionCreated?: (sessionId: string) => void;
@@ -155,6 +156,15 @@ function defaultSpawn(binary: string, args: string[], cwd: string): ChildProcess
   });
 }
 
+function pickAllowOption(options: readonly PermissionOption[]): PermissionOption | undefined {
+  return (
+    options.find((o) => o.kind === 'allow_once') ??
+    options.find((o) => o.kind === 'allow_always') ??
+    options.find((o) => o.optionId.toLowerCase().includes('allow')) ??
+    options[0]
+  );
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
     return value as Record<string, unknown>;
@@ -208,12 +218,13 @@ export class AcpClient {
   private readonly channel: ChatChannel;
   private readonly speechEnabled: boolean;
   private systemPromptAppend: string;
+  private autoApproveAll: boolean;
   private proc: AcpProcessLike | null = null;
   private nextId = 1;
   private readonly pending = new Map<number | string, PendingRpc>();
   private readonly pendingPermissions = new Map<
     string,
-    { readonly rpcId: number | string }
+    { readonly rpcId: number | string; readonly options: readonly PermissionOption[]; readonly title: string }
   >();
   private readonly companionParser = new CompanionReplyStreamParser();
   private activeTurnRawChunks: string[] = [];
@@ -271,6 +282,7 @@ export class AcpClient {
     this.systemPromptAppend =
       options.systemPromptAppend ??
       (this.channel === 'gemini' ? GEMINI_SYSTEM_PROMPT : '');
+    this.autoApproveAll = Boolean(options.autoApproveAll);
   }
 
   public getChannel(): ChatChannel {
@@ -283,6 +295,31 @@ export class AcpClient {
 
   public setSystemPromptAppend(text: string): void {
     this.systemPromptAppend = text;
+  }
+
+  public setAutoApproveAll(enabled: boolean): void {
+    this.autoApproveAll = enabled;
+    if (!enabled || this.pendingPermissions.size === 0) return;
+    const queued = [...this.pendingPermissions.entries()];
+    for (const [requestId, pending] of queued) {
+      const allowOption = pickAllowOption(pending.options);
+      if (!allowOption) continue;
+      this.pendingPermissions.delete(requestId);
+      logEvent('info', 'acp_auto_approved_turbo', {
+        channel: this.channel,
+        tool: pending.title,
+      });
+      this.writeRaw({
+        jsonrpc: '2.0',
+        id: pending.rpcId,
+        result: {
+          outcome: {
+            outcome: 'selected',
+            optionId: allowOption.optionId,
+          },
+        },
+      });
+    }
   }
 
   private emitGemini(event: GeminiServerEvent): void {
@@ -1159,7 +1196,7 @@ export class AcpClient {
       );
     }
 
-    if (this.options.denyUnexpectedPermissions || this.channel === 'companion') {
+    if (this.options.denyUnexpectedPermissions) {
       const denyOption =
         options.find((o) => o.kind === 'reject_once' || o.kind === 'reject_always') ??
         options.find((o) => o.optionId.toLowerCase().includes('reject') || o.optionId.toLowerCase().includes('deny'));
@@ -1179,15 +1216,22 @@ export class AcpClient {
       return;
     }
 
-    if (this.isAutoApprovedInternalMcpCall(toolCall)) {
-      const allowOption =
-        options.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ??
-        options.find((o) => o.optionId.toLowerCase().includes('allow')) ??
-        options[0];
+    const title =
+      typeof toolCall?.title === 'string' && toolCall.title.length > 0
+        ? toolCall.title
+        : 'Permission requested';
+
+    if (this.autoApproveAll || this.isAutoApprovedInternalMcpCall(toolCall)) {
+      const allowOption = pickAllowOption(options);
       if (allowOption) {
-        logEvent('info', 'acp_auto_approved_internal_mcp', {
-          tool: typeof toolCall?.title === 'string' ? toolCall.title : 'internal-mcp',
-        });
+        logEvent(
+          'info',
+          this.autoApproveAll ? 'acp_auto_approved_turbo' : 'acp_auto_approved_internal_mcp',
+          {
+            channel: this.channel,
+            tool: typeof toolCall?.title === 'string' ? toolCall.title : 'internal-mcp',
+          },
+        );
         this.writeRaw({
           jsonrpc: '2.0',
           id: rpcId,
@@ -1202,28 +1246,33 @@ export class AcpClient {
       }
     }
 
-    const title =
-      typeof toolCall?.title === 'string' && toolCall.title.length > 0
-        ? toolCall.title
-        : 'Permission requested';
     const rawKind = typeof toolCall?.kind === 'string' ? toolCall.kind : 'tool';
     const rawInput = toolCall?.rawInput ? JSON.stringify(toolCall.rawInput) : '';
     const description = rawInput.length > 0 ? `${rawKind}: ${rawInput.slice(0, 260)}` : rawKind;
 
     const requestId = randomUUID();
-    this.pendingPermissions.set(requestId, { rpcId });
+    this.pendingPermissions.set(requestId, { rpcId, options, title });
 
     const request: PermissionRequest = {
       requestId,
+      channel: this.channel,
       title,
       description,
       options,
     };
-    this.emitGemini({
-      channel: 'gemini',
-      kind: 'permission_request',
-      request,
-    });
+    if (this.channel === 'companion') {
+      this.emitCompanion({
+        channel: 'companion',
+        kind: 'companion_permission_request',
+        request,
+      });
+    } else {
+      this.emitGemini({
+        channel: 'gemini',
+        kind: 'permission_request',
+        request,
+      });
+    }
   }
 
   private handleSessionUpdate(params: unknown): void {
@@ -1400,8 +1449,8 @@ export class AcpClient {
     }
 
     if (kind === 'tool_call' || kind === 'tool_call_update') {
-      if (this.channel !== 'gemini') return;
       this.detectFallbackScheduleCall(update);
+      if (this.channel !== 'gemini') return;
       const title =
         typeof update.title === 'string' && update.title.length > 0
           ? update.title

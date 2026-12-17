@@ -55,8 +55,9 @@ async function shutdownAndExit(exitCode: number): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
 
+  const active = bridge;
   const failsafe = setTimeout(() => {
-    bridge?.forceStopSync();
+    active?.forceStopSync();
     app.exit(exitCode);
   }, 2500);
   failsafe.unref();
@@ -67,8 +68,6 @@ async function shutdownAndExit(exitCode: number): Promise<void> {
     }
     mainWindow = null;
 
-    const active = bridge;
-    bridge = null;
     if (active) {
       await active.close();
     }
@@ -76,6 +75,7 @@ async function shutdownAndExit(exitCode: number): Promise<void> {
     const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
     process.stderr.write(`Error during shutdown: ${message}\n`);
   } finally {
+    bridge = null;
     clearTimeout(failsafe);
     app.exit(exitCode);
   }

@@ -22,6 +22,7 @@ AntigravitySpace-Portable\data\
 | `companion\state.json` | Active character card, user persona (defaults to `プロデューサー`), pinned and keyword memories, and rotation settings |
 | `companion\stories\*.jsonl` | Append-only companion conversation history and turn summaries |
 | `tts-config.json` | Loopback voice engine settings, model selection, device, steps, voice ID, volume, and DPAPI-encrypted optional bearer token |
+| `agent-permissions.json` | Separate turbo local permission flags for Gemini and character chat (both default to off) |
 | `workspace-auth.json` | Local Google Workspace OAuth client configuration (never committed) |
 | `gakumas-cache\` | SHA-256 verified 3D models, textures, and motions downloaded on demand |
 

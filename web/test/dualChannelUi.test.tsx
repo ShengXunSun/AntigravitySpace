@@ -201,4 +201,68 @@ describe('Dual-channel UI isolation', () => {
     walk(root);
     expect(matches).toEqual([]);
   });
+
+  it('renders separate turbo local permission toggles and companion permission card independently', () => {
+    render(<App companionOptions={{ createVoiceOutput: () => createSpyVoice() }} />);
+    const ws = MockWebSocket.instances[0]!;
+    act(() => {
+      ws.onopen?.();
+    });
+
+    // Open Tweaks -> Agent tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Tweaks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+
+    const geminiToggle = screen.getByLabelText(/Gemini turbo local permissions/i) as HTMLInputElement;
+    const charToggle = screen.getByLabelText(
+      /Character chat turbo local permissions/i,
+    ) as HTMLInputElement;
+    expect(geminiToggle.checked).toBe(false);
+    expect(charToggle.checked).toBe(false);
+
+    fireEvent.click(charToggle);
+    expect(charToggle.checked).toBe(true);
+    expect(geminiToggle.checked).toBe(false);
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'set_channel_permissions',
+      patch: { companionTurbo: true },
+    });
+
+    fireEvent.click(geminiToggle);
+    expect(geminiToggle.checked).toBe(true);
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'set_channel_permissions',
+      patch: { geminiTurbo: true },
+    });
+
+    // Close Tweaks, emit companion permission request, verify label and Allow click.
+    fireEvent.click(screen.getByTitle('Close (Esc)'));
+    act(() => {
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_permission_request',
+        request: {
+          requestId: 'req-c1',
+          channel: 'companion',
+          title: 'Create Calendar Event',
+          description: 'gcal_create_event',
+          options: [
+            { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
+          ],
+        },
+      });
+    });
+
+    const card = screen.getByRole('alertdialog', { name: 'Create Calendar Event' });
+    expect(card.textContent).toContain('Fujita Kotone');
+    expect(card.textContent).toContain('Approval Needed');
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'permission_response',
+      requestId: 'req-c1',
+      optionId: 'allow_once',
+    });
+  });
 });

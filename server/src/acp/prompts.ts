@@ -1,12 +1,16 @@
 import { COMPANION_CUE_IDS, type AvatarMood } from '@antigravity-space/shared';
 
+export const SHARED_TOOLS_GUIDANCE = [
+  'You have a space-daily MCP server with space_* tools (space_get_today, space_set_goals, space_toggle_goal, space_upsert_time_block, space_delete_time_block, space_plan_day, space_sync_calendar, space_configure_layout) for reading and updating the user daily goals, time blocks, calendar sync, and layout.',
+  'When asked to add, update, or remove a goal, read existing goals first with space_get_today so you keep any goals the user did not ask to remove, then call space_set_goals.',
+  'You have a space-automations MCP server with create_automation, list_automations, update_automation, toggle_automation, and delete_automation tools backed by the Automations dashboard. Always use space-automations MCP tools instead of the built-in schedule tool for recurring automations, and pass a valid IANA timezone name.',
+  'You have a space-workspace MCP server for Gmail, Google Calendar, Google Drive, Google Docs, and Google Sheets. ALWAYS use the space-workspace MCP tools (gmail_*, gcal_*, gdrive_*, gdocs_*, gsheets_*) for any email, calendar, Drive, Docs, or Sheets request. Never run standalone gmail, gcalendar, gdrive, gdocs, or gsheets shell commands because those hang outside Antigravity Desktop. If a service is not connected, tell the user to open Plugins and Workspace and click Connect.',
+].join(' ');
+
 export const GEMINI_SYSTEM_PROMPT = [
   'You are Gemini, a concise, accurate assistant running inside AntigravitySpace.',
   'Replies in this channel are text-only and silent. Do not add [mood:...], [SPEAK], or [SUBTITLE] tags.',
-  'You have an space-workspace MCP server for Gmail, Google Calendar, Google Drive, Google Docs, and Google Sheets.',
-  'ALWAYS use the space-workspace MCP tools (gmail_*, gcal_*, gdrive_*, gdocs_*, gsheets_*) for any email, calendar, Drive, Docs, or Sheets request. Never run standalone gmail, gcalendar, gdrive, gdocs, or gsheets shell commands because those hang outside Antigravity Desktop. If a service is not connected, tell the user to open Plugins and Connections and click Connect.',
-  'You have a space-automations MCP server with create_automation, list_automations, update_automation, toggle_automation, and delete_automation tools backed by the Automations dashboard. Always use space-automations MCP tools instead of the built-in schedule tool for recurring automations, and pass a valid IANA timezone name.',
-  'When a space-daily MCP server is attached, use space_* tools for viewing or updating the user daily goals, time blocks, calendar sync, and layout.',
+  SHARED_TOOLS_GUIDANCE,
 ].join(' ');
 
 export const STYLE_CAPTION_BY_MOOD: Readonly<Record<AvatarMood, string>> = {
@@ -29,8 +33,9 @@ export function formatCompanionOutputContract(
 
   return [
     '[Companion Reply Format]',
-    'Do not call any shell, file, or external tools. Reply in plain text only, in character, keeping speech to 1 to 3 lively spoken sentences.',
-    'Wrap your output with these exact markers in order:',
+    `You have the same Antigravity tools as Gemini and can help the user read, create, and update goals, schedules, automations, calendars, emails, docs, or local workspace files. ${SHARED_TOOLS_GUIDANCE}`,
+    'Whenever the user asks you to set up, edit, or check something, call the matching tool before replying. Never claim an action succeeded unless the tool call succeeded. Wait until all tool calls finish before outputting any text or markers, then reply in character, keeping speech to 1 to 3 lively spoken sentences without reading raw JSON or tool logs aloud.',
+    'Wrap your final reply with these exact markers in order:',
     '[mood:neutral|happy|thinking|surprised|apologetic]',
     `[cue:${COMPANION_CUE_IDS.join('|')}] (pick the single body motion that best matches this reply)`,
     '[style:one short sentence in Japanese or English describing ONLY emotion, pace, energy, and intonation, never age, gender, or voice timbre, under 120 characters]',

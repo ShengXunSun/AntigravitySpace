@@ -2,14 +2,24 @@ import type { PermissionRequest } from '@antigravity-space/shared';
 
 export interface PermissionCardProps {
   readonly request: PermissionRequest;
+  readonly channelLabel?: string;
   onSelect(optionId: string): void;
 }
 
-export function PermissionCard({ request, onSelect }: PermissionCardProps) {
+export function PermissionCard({ request, channelLabel, onSelect }: PermissionCardProps) {
+  const source =
+    channelLabel ??
+    (request.channel === 'companion'
+      ? 'Character'
+      : request.channel === 'gemini'
+        ? 'Gemini'
+        : undefined);
   return (
     <div className="permission-card" role="alertdialog" aria-label={request.title}>
       <div className="permission-header">
-        <span className="permission-badge">Approval Needed</span>
+        <span className="permission-badge">
+          {source ? `${source} · Approval Needed` : 'Approval Needed'}
+        </span>
         <strong>{request.title}</strong>
       </div>
       <p className="permission-desc">{request.description}</p>

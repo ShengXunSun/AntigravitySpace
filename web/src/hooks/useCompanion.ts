@@ -16,6 +16,7 @@ import {
   type AutomationUpdateInput,
   type AvatarClickZone,
   type AvatarMood,
+  type ChannelPermissions,
   type CharacterProfile,
   type CliPluginSummary,
   type ClientCommand,
@@ -31,6 +32,7 @@ import {
   type MemoryEntry,
   type ModelOption,
   type MouthVowel,
+  type PermissionRequest,
   type PlanQuota,
   type SessionSummary,
   type StageConfig,
@@ -391,6 +393,8 @@ export interface CompanionController {
   readonly authPrompt: AuthPromptState | null;
   readonly setupPrompt: SetupPromptState | null;
   readonly turnState: TurnState;
+  readonly channelPermissions: ChannelPermissions;
+  readonly companionPendingPermission: PermissionRequest | null;
   readonly messages: readonly ChatMessage[];
   readonly subtitle: string;
   readonly loops: readonly LoopJob[];
@@ -441,6 +445,10 @@ export interface CompanionController {
   sendPrompt(text: string): void;
   bargeInStop(): void;
   answerPermission(requestId: string, optionId: string): void;
+  updateChannelPermissions(patch: {
+    readonly geminiTurbo?: boolean;
+    readonly companionTurbo?: boolean;
+  }): void;
   setModel(model: string): void;
   setThoughtLevel(level: string): void;
   startNewSession(): void;
@@ -544,6 +552,12 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [authPrompt, setAuthPrompt] = useState<AuthPromptState | null>(null);
   const [setupPrompt, setSetupPrompt] = useState<SetupPromptState | null>(null);
   const [turnState, setTurnState] = useState<TurnState>(INITIAL_TURN_STATE);
+  const [channelPermissions, setChannelPermissions] = useState<ChannelPermissions>({
+    geminiTurbo: false,
+    companionTurbo: false,
+  });
+  const [companionPendingPermission, setCompanionPendingPermission] =
+    useState<PermissionRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loops, setLoops] = useState<LoopJob[]>([]);
   const [automationRunsById, setAutomationRunsById] = useState<Record<string, readonly AutomationRun[]>>({});
@@ -592,6 +606,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const mouthListenersRef = useRef(new Set<(amount: number, vowel?: MouthVowel) => void>());
   const settingsRef = useRef(settings);
   const turnStateRef = useRef(turnState);
+  const companionPendingPermissionRef = useRef<PermissionRequest | null>(null);
   const companionTurnPhaseRef = useRef(companionTurnPhase);
   const companionActiveTurnRef = useRef<string | null>(null);
   const companionBubbleRef = useRef(companionBubble);
@@ -615,6 +630,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   settingsRef.current = settings;
   turnStateRef.current = turnState;
+  companionPendingPermissionRef.current = companionPendingPermission;
   companionTurnPhaseRef.current = companionTurnPhase;
   companionBubbleRef.current = companionBubble;
   spaceSnapshotRef.current = spaceSnapshot;
@@ -1104,6 +1120,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             triggerCue(event.cue);
             break;
 
+          case 'companion_permission_request':
+            setCompanionPendingPermission(event.request);
+            break;
+
           case 'companion_display_delta': {
             const cleanDisplay = stripMemorySummaryForUi(event.text);
             const cleanSpoken = event.spokenPreview
@@ -1175,12 +1195,14 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
               displayText: finalDisplay ?? prev.displayText,
             }));
             const busy = voiceRef.current?.isBusy() ?? false;
+            setCompanionPendingPermission(null);
             setCompanionTurnPhase(busy ? 'speaking' : 'idle');
             break;
           }
 
           case 'companion_error':
             companionActiveTurnRef.current = null;
+            setCompanionPendingPermission(null);
             setCompanionTurnPhase(voiceRef.current?.isBusy() ? 'speaking' : 'idle');
             setCompanionError(event.message);
             break;
@@ -1270,6 +1292,16 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             }
             break;
           }
+
+          case 'permissions_updated':
+            setChannelPermissions(event.permissions);
+            if (event.permissions.geminiTurbo) {
+              setTurnState((prev) => reduceTurnState(prev, { kind: 'permission_decided' }));
+            }
+            if (event.permissions.companionTurbo) {
+              setCompanionPendingPermission(null);
+            }
+            break;
 
           case 'loops_updated':
             setLoops(event.loops);
@@ -1435,8 +1467,24 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const answerPermission = useCallback(
     (requestId: string, optionId: string) => {
-      setTurnState((prev) => reduceTurnState(prev, { kind: 'permission_decided' }));
+      if (companionPendingPermissionRef.current?.requestId === requestId) {
+        setCompanionPendingPermission(null);
+      } else {
+        setTurnState((prev) => reduceTurnState(prev, { kind: 'permission_decided' }));
+      }
       sendCommand({ kind: 'permission_response', requestId, optionId });
+    },
+    [sendCommand],
+  );
+
+  const updateChannelPermissions = useCallback(
+    (patch: { readonly geminiTurbo?: boolean; readonly companionTurbo?: boolean }) => {
+      if (sendCommand({ kind: 'set_channel_permissions', patch })) {
+        setChannelPermissions((prev) => ({
+          geminiTurbo: patch.geminiTurbo ?? prev.geminiTurbo,
+          companionTurbo: patch.companionTurbo ?? prev.companionTurbo,
+        }));
+      }
     },
     [sendCommand],
   );
@@ -1502,6 +1550,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       const pendingId = `pending-${Date.now()}`;
       companionActiveTurnRef.current = pendingId;
       setCompanionError(null);
+      setCompanionPendingPermission(null);
       setCompanionTurnPhase('thinking');
       setCompanionMood('thinking');
       triggerCue('think');
@@ -1520,6 +1569,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const cancelCompanion = useCallback(() => {
     voiceRef.current?.interrupt();
     companionActiveTurnRef.current = null;
+    setCompanionPendingPermission(null);
     setCompanionTurnPhase('idle');
     sendCommand({ kind: 'companion_cancel' });
   }, [sendCommand]);
@@ -2022,6 +2072,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     authPrompt,
     setupPrompt,
     turnState,
+    channelPermissions,
+    companionPendingPermission,
     messages,
     subtitle: companionBubble.displayText,
     loops,
@@ -2066,6 +2118,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     sendPrompt,
     bargeInStop,
     answerPermission,
+    updateChannelPermissions,
     setModel,
     setThoughtLevel,
     startNewSession,

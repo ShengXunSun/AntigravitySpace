@@ -1637,9 +1637,23 @@ html[data-lighting='day'] #root {
   position: fixed;
   bottom: 84px;
   right: 92px;
-  z-index: 35;
+  z-index: 42;
   width: min(400px, calc(100vw - 110px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   color: #f4f3ff;
+}
+
+.permission-turbo-warn {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 /* Compact desktop window (down to 840x580) */

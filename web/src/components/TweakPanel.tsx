@@ -3,6 +3,7 @@ import {
   COMPANION_CUE_IDS,
   CUE_LABELS,
   type AvatarMood,
+  type ChannelPermissions,
   type CompanionCue,
   type IrodoriProcessStatus,
   type IrodoriTtsConfig,
@@ -27,6 +28,7 @@ export interface TweakPanelProps {
   readonly models: readonly ModelOption[];
   readonly currentThoughtLevel: string;
   readonly thoughtLevels: readonly ModelOption[];
+  readonly channelPermissions: ChannelPermissions;
   readonly sessions: readonly SessionSummary[];
   readonly sessionId: string;
   readonly canLogout: boolean;
@@ -62,6 +64,10 @@ export interface TweakPanelProps {
   onRestartTtsServer?(): Promise<void>;
   onSetModel(model: string): void;
   onSetThoughtLevel(level: string): void;
+  onUpdateChannelPermissions(patch: {
+    readonly geminiTurbo?: boolean;
+    readonly companionTurbo?: boolean;
+  }): void;
   onNewSession(): void;
   onLoadSession(sessionId: string): void;
   onLogout(): void;
@@ -1024,6 +1030,53 @@ export function TweakPanel(props: TweakPanelProps) {
                 </option>
               ))}
             </select>
+
+            <div className="tts-section">
+              <label className="field-label">Local permissions</label>
+              <label className="toggle-row">
+                <div>
+                  <strong>Gemini turbo local permissions</strong>
+                  <span className="toggle-sub">
+                    Auto-approve all local tools, files, commands, and Workspace requests for Gemini
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={props.channelPermissions.geminiTurbo}
+                  onChange={(e) =>
+                    props.onUpdateChannelPermissions({ geminiTurbo: e.target.checked })
+                  }
+                />
+              </label>
+
+              <label className="toggle-row">
+                <div>
+                  <strong>Character chat turbo local permissions</strong>
+                  <span className="toggle-sub">
+                    Auto-approve all local tools, files, commands, and Workspace requests for Kotone
+                    and other characters
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={props.channelPermissions.companionTurbo}
+                  onChange={(e) =>
+                    props.onUpdateChannelPermissions({ companionTurbo: e.target.checked })
+                  }
+                />
+              </label>
+
+              {(props.channelPermissions.geminiTurbo || props.channelPermissions.companionTurbo) && (
+                <p className="permission-turbo-warn">
+                  Turbo mode skips confirmation prompts for the enabled channel. Turn it off anytime
+                  to return to per-action prompts.
+                </p>
+              )}
+              <p className="hint-text">
+                When off, Daily Space, Automations, and read-only Workspace lookups are approved
+                automatically and other actions ask first.
+              </p>
+            </div>
 
             <div className="row-actions">
               <button type="button" className="btn-primary" onClick={props.onNewSession}>

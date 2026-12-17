@@ -238,6 +238,161 @@ html[data-lighting='day'] #root {
   object-position: bottom center;
 }
 
+/* 3D Gakumas stage iframe + instant 2D loading placeholder */
+.stage-avatar-container--3d .stage-avatar-host {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.28s ease;
+}
+
+.stage-avatar-container--3d .stage-avatar-host.is-hidden-3d {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gakumas-stage-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: light;
+  background: transparent;
+  pointer-events: auto;
+  display: block;
+}
+
+.stage-3d-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.stage-3d-placeholder.is-visible {
+  opacity: 1;
+}
+
+.stage-3d-placeholder-img {
+  pointer-events: none;
+  cursor: default;
+}
+
+.stage-3d-status-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--stage-glass-strong);
+  border: 1px solid var(--stage-border);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--stage-shadow-soft);
+  color: var(--stage-ink);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: auto;
+  max-width: min(440px, calc(100vw - 48px));
+}
+
+.stage-3d-status-pill--error {
+  border-color: rgba(220, 38, 38, 0.5);
+}
+
+.stage-3d-status-btn {
+  border: 1px solid var(--stage-border-strong);
+  background: var(--stage-accent-soft);
+  color: var(--stage-ink);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segmented--two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.segmented--two button {
+  text-transform: none;
+}
+
+.gakumas-fallback-note {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cue-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 5px;
+  max-height: 164px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cue-preview-btn {
+  padding: 5px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gakumas-cache-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.gakumas-cache-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.gakumas-cache-row strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.gakumas-cache-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.gakumas-cache-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #a78bfa, #f472b6);
+  transition: width 0.25s ease;
+}
+
 /* Top-left floating clock pill */
 .floating-clock-pill {
   position: absolute;
@@ -321,9 +476,9 @@ html[data-lighting='day'] #root {
 /* Tailed speech bubble anchored above-left of character */
 .stage-bubble-anchor {
   position: absolute;
-  top: 24px;
-  left: clamp(248px, 27vw, 370px);
-  max-width: min(510px, calc(100vw - 360px));
+  top: 18px;
+  left: clamp(244px, 21vw, 310px);
+  max-width: min(440px, calc(100vw - 380px));
   z-index: 10;
   pointer-events: auto;
 }
@@ -1459,6 +1614,14 @@ html[data-lighting='day'] #root {
 
   .floating-clock-hm {
     font-size: 32px;
+  }
+
+  .stage-bubble-anchor {
+    top: 8px;
+  }
+
+  .speech-bubble {
+    padding: 9px 13px;
   }
 
   .launcher-rail--left {

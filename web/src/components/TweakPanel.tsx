@@ -1,16 +1,24 @@
 import { useEffect, useState } from 'react';
-import type {
-  AvatarMood,
-  IrodoriTtsConfig,
-  ModelOption,
-  SessionSummary,
-  StageConfig,
-  TtsHealth,
-  TtsProvider,
+import {
+  COMPANION_CUE_IDS,
+  CUE_LABELS,
+  type AvatarMood,
+  type CompanionCue,
+  type IrodoriTtsConfig,
+  type ModelOption,
+  type SessionSummary,
+  type StageConfig,
+  type TtsHealth,
+  type TtsProvider,
 } from '@astra/shared';
 import type { VoicePresetName } from '../audio/bibibobo.js';
+import type { GakumasIdolOption } from '../avatar/AvatarAdapter.js';
 import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
-import type { CompanionSettings, TtsConfigPatch } from '../hooks/useCompanion.js';
+import type {
+  CompanionSettings,
+  GakumasCacheStats,
+  TtsConfigPatch,
+} from '../hooks/useCompanion.js';
 
 export interface TweakPanelProps {
   readonly settings: CompanionSettings;
@@ -26,6 +34,10 @@ export interface TweakPanelProps {
   readonly ttsVoices: readonly string[];
   readonly ttsError: string | null;
   readonly ttsBusy: boolean;
+  readonly gakumasCatalog: readonly GakumasIdolOption[];
+  readonly rendererFallbackReason: string | null;
+  readonly gakumasCache: GakumasCacheStats | null;
+  readonly gakumasCacheBusy: boolean;
   readonly embedded?: boolean;
   onUpdate(patch: Partial<CompanionSettings>): void;
   onUpdateStage(patch: Partial<StageConfig>): void;
@@ -33,6 +45,11 @@ export interface TweakPanelProps {
   onUploadWallpaper(file: File): Promise<void>;
   onUploadAvatar(file: File): Promise<void>;
   onPreviewMood(mood: AvatarMood): void;
+  onTriggerCue(cue: CompanionCue): void;
+  onClearFallback(): void;
+  onRefreshGakumasCache(): Promise<void>;
+  onPrefetchGakumasStarter(): Promise<void>;
+  onClearGakumasCache(): Promise<void>;
   onTestVoice(sample: string, subtitle?: string): void;
   onUpdateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
   onRefreshTtsHealth(): Promise<void>;
@@ -69,6 +86,18 @@ export function TweakPanel(props: TweakPanelProps) {
   useEffect(() => {
     setVoiceDraft(ttsConfig.voice);
   }, [ttsConfig.voice]);
+
+  useEffect(() => {
+    if (tab === 'avatar') {
+      void props.onRefreshGakumasCache();
+    }
+    // Refresh disk cache stats whenever the Avatar tab becomes active.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  const selectedIdol =
+    props.gakumasCatalog.find((item) => item.id === settings.idolId) ?? null;
+  const formatMb = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
   const saveIrodoriConnection = async () => {
     const ok = await props.onUpdateTtsConfig({
@@ -226,7 +255,203 @@ export function TweakPanel(props: TweakPanelProps) {
 
         {tab === 'avatar' && (
           <div className="control-group">
-            <label className="field-label">Character cutout (transparent PNG or WebP)</label>
+            <label className="field-label">Character renderer</label>
+            <div className="segmented segmented--two">
+              <button
+                type="button"
+                className={settings.avatarRenderer === '3d' ? 'active' : ''}
+                onClick={() => {
+                  props.onClearFallback();
+                  props.onUpdate({ avatarRenderer: '3d' });
+                }}
+              >
+                3D (Gakumas)
+              </button>
+              <button
+                type="button"
+                className={settings.avatarRenderer === '2d' ? 'active' : ''}
+                onClick={() => props.onUpdate({ avatarRenderer: '2d' })}
+              >
+                2D (Sprite)
+              </button>
+            </div>
+
+            {props.rendererFallbackReason && (
+              <div className="gakumas-fallback-note" role="status">
+                {props.rendererFallbackReason}
+              </div>
+            )}
+
+            {settings.avatarRenderer === '3d' && (
+              <>
+                <label className="field-label" htmlFor="gakumas-idol-select">
+                  Idol ({props.gakumasCatalog.length || 16} available)
+                </label>
+                <select
+                  id="gakumas-idol-select"
+                  className="select-input"
+                  value={settings.idolId}
+                  onChange={(e) =>
+                    props.onUpdate({ idolId: e.target.value, costume: 'Default' })
+                  }
+                >
+                  {props.gakumasCatalog.length > 0 ? (
+                    props.gakumasCatalog.map((idol) => (
+                      <option key={idol.id} value={idol.id}>
+                        {idol.name} ({idol.id}) - {idol.costumes.length} outfits
+                      </option>
+                    ))
+                  ) : (
+                    <option value={settings.idolId}>{settings.idolId} (loading catalog...)</option>
+                  )}
+                </select>
+
+                {selectedIdol && !selectedIdol.hasDedicatedVisemes && (
+                  <p className="hint-text">
+                    Lip-sync uses fallback mouth morph profiles for this idol. Only Fujita Kotone
+                    has explicit A/I/U/E/O visemes in the upstream catalog.
+                  </p>
+                )}
+
+                <label className="field-label" htmlFor="gakumas-costume-select">
+                  Outfit ({selectedIdol?.costumes.length ?? 1})
+                </label>
+                <select
+                  id="gakumas-costume-select"
+                  className="select-input"
+                  value={settings.costume}
+                  onChange={(e) => props.onUpdate({ costume: e.target.value })}
+                >
+                  {selectedIdol ? (
+                    selectedIdol.costumes.map((outfit) => (
+                      <option key={outfit.id} value={outfit.id}>
+                        {outfit.label}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={settings.costume}>{settings.costume}</option>
+                  )}
+                </select>
+
+                <label className="field-label">3D texture quality</label>
+                <div className="segmented segmented--two">
+                  <button
+                    type="button"
+                    className={settings.rendererQuality === 'high' ? 'active' : ''}
+                    onClick={() => props.onUpdate({ rendererQuality: 'high' })}
+                  >
+                    High (2K)
+                  </button>
+                  <button
+                    type="button"
+                    className={settings.rendererQuality === 'balanced' ? 'active' : ''}
+                    onClick={() => props.onUpdate({ rendererQuality: 'balanced' })}
+                  >
+                    Balanced (1K)
+                  </button>
+                </div>
+
+                <label className="field-label">Preview motion cue</label>
+                <div className="cue-preview-grid">
+                  {COMPANION_CUE_IDS.map((cue) => (
+                    <button
+                      key={cue}
+                      type="button"
+                      className="btn-secondary cue-preview-btn"
+                      onClick={() => props.onTriggerCue(cue)}
+                    >
+                      {CUE_LABELS[cue]}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="field-label">3D asset cache</label>
+                <div className="gakumas-cache-box">
+                  {props.gakumasCache ? (
+                    <>
+                      <div className="gakumas-cache-row">
+                        <span>Stored on disk</span>
+                        <strong>
+                          {formatMb(props.gakumasCache.totalBytes)} ({props.gakumasCache.fileCount}{' '}
+                          files)
+                        </strong>
+                      </div>
+                      <div className="gakumas-cache-row">
+                        <span>Kotone starter pack</span>
+                        <span>
+                          {props.gakumasCache.starterCachedFiles}/
+                          {props.gakumasCache.starterTotalFiles} (
+                          {formatMb(props.gakumasCache.starterCachedBytes)} /{' '}
+                          {formatMb(props.gakumasCache.starterTotalBytes)})
+                        </span>
+                      </div>
+                      <div className="gakumas-cache-bar" aria-hidden="true">
+                        <div
+                          className="gakumas-cache-fill"
+                          style={{
+                            width: `${
+                              props.gakumasCache.starterTotalBytes > 0
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      (props.gakumasCache.starterCachedBytes /
+                                        props.gakumasCache.starterTotalBytes) *
+                                        100,
+                                    ),
+                                  )
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                      {props.gakumasCache.prefetching && (
+                        <p className="hint-text">
+                          Downloading starter pack ({props.gakumasCache.prefetchDone}/
+                          {props.gakumasCache.prefetchTotal})...
+                        </p>
+                      )}
+                      {props.gakumasCache.prefetchError && (
+                        <div className="tts-error-box">{props.gakumasCache.prefetchError}</div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="hint-text">Cache status unavailable.</p>
+                  )}
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={
+                        props.gakumasCacheBusy ||
+                        Boolean(props.gakumasCache?.prefetching) ||
+                        Boolean(props.gakumasCache?.starterReady)
+                      }
+                      onClick={() => void props.onPrefetchGakumasStarter()}
+                    >
+                      {props.gakumasCache?.starterReady
+                        ? 'Starter cached'
+                        : props.gakumasCache?.prefetching
+                          ? 'Downloading...'
+                          : 'Download starter pack'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={props.gakumasCacheBusy || Boolean(props.gakumasCache?.prefetching)}
+                      onClick={() => void props.onClearGakumasCache()}
+                    >
+                      Clear cache
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <label className="field-label">
+              {settings.avatarRenderer === '3d'
+                ? '2D fallback cutout (PNG or WebP)'
+                : 'Character cutout (transparent PNG or WebP)'}
+            </label>
             <div className="row-actions">
               <label className="btn-primary file-btn">
                 Replace PNG

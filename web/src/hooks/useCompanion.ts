@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CLICK_ZONE_CUES,
+  CUE_TO_MOUTH_HINT,
   INITIAL_TURN_STATE,
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
+  pickCueFromPool,
   reduceTurnState,
   stripIrodoriTags,
+  type AvatarClickZone,
   type AvatarMood,
   type CharacterProfile,
   type CliPluginSummary,
   type ClientCommand,
+  type CompanionCue,
   type CompanionMemoryConfig,
   type CompanionStateSnapshot,
   type ContextUsage,
@@ -41,9 +46,14 @@ import { BibiboboVoiceOutput } from '../audio/BibiboboVoiceOutput.js';
 import { IrodoriVoiceOutput } from '../audio/IrodoriVoiceOutput.js';
 import { SilentVoiceOutput } from '../audio/SilentVoiceOutput.js';
 import type { VoiceOutput, VoiceSettings } from '../audio/VoiceOutput.js';
-import type { AvatarTransformConfig } from '../avatar/AvatarAdapter.js';
+import type {
+  AvatarRendererMode,
+  AvatarRendererQuality,
+  AvatarTransformConfig,
+  GakumasIdolOption,
+} from '../avatar/AvatarAdapter.js';
 import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
-import { pickNextPetQuip } from '../avatar/petQuips.js';
+import { pickNextZoneQuip } from '../avatar/petQuips.js';
 import type { AuthPromptState, SetupPromptState } from '../components/AuthGate.js';
 
 export interface ChatMessage {
@@ -67,9 +77,29 @@ export interface CompanionSettings {
   readonly glassOpacity: number;
   readonly wallpaper: WallpaperSettings;
   readonly avatarUrl: string;
+  readonly avatarRenderer: AvatarRendererMode;
+  readonly idolId: string;
+  readonly costume: string;
+  readonly rendererQuality: AvatarRendererQuality;
   readonly avatarTransform: AvatarTransformConfig;
   readonly voice: VoiceSettings;
   readonly stage: StageConfig;
+}
+
+export interface GakumasCacheStats {
+  readonly cacheDir: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly starterIdol: string;
+  readonly starterTotalFiles: number;
+  readonly starterCachedFiles: number;
+  readonly starterTotalBytes: number;
+  readonly starterCachedBytes: number;
+  readonly starterReady: boolean;
+  readonly prefetching: boolean;
+  readonly prefetchDone: number;
+  readonly prefetchTotal: number;
+  readonly prefetchError: string | null;
 }
 
 export interface LoopToast {
@@ -144,6 +174,10 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
     fit: 'cover',
   },
   avatarUrl: DEFAULT_KOTONE_AVATAR_URL,
+  avatarRenderer: '3d',
+  idolId: 'fktn',
+  costume: 'Default',
+  rendererQuality: 'high',
   avatarTransform: {
     scale: 1,
     offsetX: 0,
@@ -357,9 +391,16 @@ export interface CompanionController {
 
   readonly companionTurnPhase: CompanionTurnPhase;
   readonly companionMood: AvatarMood;
+  readonly companionCue: { readonly id: number; readonly cue: CompanionCue } | null;
+  readonly mouthProfileHint: string;
   readonly companionState: CompanionStateSnapshot | null;
   readonly companionBubble: CompanionBubbleState;
   readonly companionError: string | null;
+
+  readonly gakumasCatalog: readonly GakumasIdolOption[];
+  readonly rendererFallbackReason: string | null;
+  readonly gakumasCache: GakumasCacheStats | null;
+  readonly gakumasCacheBusy: boolean;
 
   readonly ttsConfig: IrodoriTtsConfig;
   readonly ttsHealth: TtsHealth | null;
@@ -428,7 +469,15 @@ export interface CompanionController {
   deleteLoop(id: string): void;
   dismissToast(id: string): void;
   previewMood(mood: AvatarMood): void;
+  triggerCue(cue: CompanionCue): void;
   pokePet(): void;
+  pokeZone(zone: AvatarClickZone): void;
+  setGakumasCatalog(idols: readonly GakumasIdolOption[]): void;
+  handleRendererFallback(reason: string): void;
+  clearRendererFallback(): void;
+  refreshGakumasCache(): Promise<void>;
+  prefetchGakumasStarter(): Promise<void>;
+  clearGakumasCache(): Promise<void>;
   testVoice(sampleText: string, subtitle?: string): void;
   subscribeMouth(cb: (amount: number, vowel?: MouthVowel) => void): () => void;
   uploadWallpaper(file: File): Promise<void>;
@@ -484,9 +533,16 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const [companionTurnPhase, setCompanionTurnPhase] = useState<CompanionTurnPhase>('idle');
   const [companionMood, setCompanionMood] = useState<AvatarMood>('neutral');
+  const [companionCue, setCompanionCue] = useState<{ readonly id: number; readonly cue: CompanionCue } | null>(null);
+  const [mouthProfileHint, setMouthProfileHint] = useState<string>('');
   const [companionState, setCompanionState] = useState<CompanionStateSnapshot | null>(null);
   const [companionBubble, setCompanionBubble] = useState<CompanionBubbleState>(EMPTY_BUBBLE);
   const [companionError, setCompanionError] = useState<string | null>(null);
+
+  const [gakumasCatalog, setGakumasCatalog] = useState<readonly GakumasIdolOption[]>([]);
+  const [rendererFallbackReason, setRendererFallbackReason] = useState<string | null>(null);
+  const [gakumasCache, setGakumasCache] = useState<GakumasCacheStats | null>(null);
+  const [gakumasCacheBusy, setGakumasCacheBusy] = useState(false);
 
   const [ttsConfig, setTtsConfig] = useState<IrodoriTtsConfig>(() => ({
     ...DEFAULT_TTS_CONFIG,
@@ -518,7 +574,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const spaceSnapshotRef = useRef<SpaceSnapshot | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
-  const lastQuipIdxRef = useRef(-1);
+  const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
+  const cueSeqRef = useRef(0);
+  const lastCueRef = useRef<CompanionCue | null>(null);
 
   const pendingMutationsRef = useRef<Array<(ok: boolean) => void>>([]);
   const pendingSpaceResolversRef = useRef<Array<() => void>>([]);
@@ -531,6 +589,77 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   companionTurnPhaseRef.current = companionTurnPhase;
   companionBubbleRef.current = companionBubble;
   spaceSnapshotRef.current = spaceSnapshot;
+
+  const triggerCue = useCallback((cue: CompanionCue) => {
+    cueSeqRef.current += 1;
+    lastCueRef.current = cue;
+    setCompanionCue({ id: cueSeqRef.current, cue });
+    setMouthProfileHint(CUE_TO_MOUTH_HINT[cue] ?? '');
+  }, []);
+
+  const refreshGakumasCache = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    try {
+      const res = await fetch('/api/gakumas/cache');
+      if (res.ok) {
+        const data = (await res.json()) as GakumasCacheStats;
+        setGakumasCache(data);
+      }
+    } catch {
+      // Ignore offline probe.
+    }
+  }, []);
+
+  const prefetchGakumasStarter = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    setGakumasCacheBusy(true);
+    try {
+      const res = await fetch('/api/gakumas/cache/prefetch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idolId: settingsRef.current.idolId, includeMotions: true }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as GakumasCacheStats;
+        setGakumasCache(data);
+      }
+    } finally {
+      setGakumasCacheBusy(false);
+    }
+  }, []);
+
+  const clearGakumasCache = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    setGakumasCacheBusy(true);
+    try {
+      const res = await fetch('/api/gakumas/cache', { method: 'DELETE' });
+      if (res.ok) {
+        const data = (await res.json()) as GakumasCacheStats;
+        setGakumasCache(data);
+      }
+    } finally {
+      setGakumasCacheBusy(false);
+    }
+  }, []);
+
+  const handleRendererFallback = useCallback((reason: string) => {
+    setRendererFallbackReason(reason);
+    setSettings((prev) =>
+      prev.avatarRenderer === '2d' ? prev : { ...prev, avatarRenderer: '2d' },
+    );
+  }, []);
+
+  const clearRendererFallback = useCallback(() => {
+    setRendererFallbackReason(null);
+  }, []);
+
+  useEffect(() => {
+    if (!gakumasCache?.prefetching) return;
+    const timer = window.setInterval(() => {
+      void refreshGakumasCache();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [gakumasCache?.prefetching, refreshGakumasCache]);
 
   const flushDeferredToasts = useCallback(() => {
     const queued = deferredToastsRef.current;
@@ -865,6 +994,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             break;
 
           case 'companion_motion_cue':
+            triggerCue(event.cue);
             break;
 
           case 'companion_display_delta': {
@@ -1090,7 +1220,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       resolvePendingSpace();
       wsRef.current?.close();
     };
-  }, [flushDeferredToasts]);
+  }, [flushDeferredToasts, triggerCue]);
 
   const updateSettings = useCallback((patch: Partial<CompanionSettings>) => {
     setSettings((prev) => ({
@@ -1262,6 +1392,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       setCompanionError(null);
       setCompanionTurnPhase('thinking');
       setCompanionMood('thinking');
+      triggerCue('think');
       setCompanionBubble({
         turnId: pendingId,
         spokenPreview: '',
@@ -1271,7 +1402,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       });
       sendCommand({ kind: 'companion_prompt', text });
     },
-    [sendCommand],
+    [sendCommand, triggerCue],
   );
 
   const cancelCompanion = useCallback(() => {
@@ -1539,23 +1670,34 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     setCompanionMood(mood);
   }, []);
 
+  const pokeZone = useCallback(
+    (zone: AvatarClickZone) => {
+      if (companionTurnPhaseRef.current === 'thinking') {
+        return;
+      }
+      const next = pickNextZoneQuip(zone, lastQuipIdxRef.current[zone]);
+      lastQuipIdxRef.current[zone] = next.index;
+      const cue = pickCueFromPool(CLICK_ZONE_CUES[zone], lastCueRef.current);
+      const mood: AvatarMood =
+        zone === 'head' ? 'happy' : cue === 'odoroku' ? 'surprised' : 'happy';
+      voiceRef.current?.interrupt();
+      setCompanionMood(mood);
+      triggerCue(cue);
+      setCompanionBubble({
+        turnId: `quip-${Date.now()}`,
+        spokenPreview: '',
+        spokenRaw: next.text,
+        displayText: next.text,
+        mood,
+      });
+      voiceRef.current?.enqueue({ text: next.text, mood });
+    },
+    [triggerCue],
+  );
+
   const pokePet = useCallback(() => {
-    if (companionTurnPhaseRef.current === 'thinking') {
-      return;
-    }
-    const next = pickNextPetQuip(lastQuipIdxRef.current);
-    lastQuipIdxRef.current = next.index;
-    voiceRef.current?.interrupt();
-    setCompanionMood('happy');
-    setCompanionBubble({
-      turnId: `quip-${Date.now()}`,
-      spokenPreview: '',
-      spokenRaw: next.text,
-      displayText: next.text,
-      mood: 'happy',
-    });
-    voiceRef.current?.enqueue({ text: next.text, mood: 'happy' });
-  }, []);
+    pokeZone('body');
+  }, [pokeZone]);
 
   const testVoice = useCallback((sampleText: string, subtitle?: string) => {
     const clean = stripIrodoriTags(sampleText);
@@ -1716,9 +1858,15 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     errorBanner,
     companionTurnPhase,
     companionMood,
+    companionCue,
+    mouthProfileHint,
     companionState,
     companionBubble,
     companionError,
+    gakumasCatalog,
+    rendererFallbackReason,
+    gakumasCache,
+    gakumasCacheBusy,
     ttsConfig,
     ttsHealth,
     ttsVoices,
@@ -1779,7 +1927,15 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     deleteLoop,
     dismissToast,
     previewMood,
+    triggerCue,
     pokePet,
+    pokeZone,
+    setGakumasCatalog,
+    handleRendererFallback,
+    clearRendererFallback,
+    refreshGakumasCache,
+    prefetchGakumasStarter,
+    clearGakumasCache,
     testVoice,
     subscribeMouth,
     uploadWallpaper,

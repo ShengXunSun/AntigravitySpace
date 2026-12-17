@@ -1,5 +1,5 @@
-import type { AvatarMood, MouthVowel } from '@astra/shared';
-import type { AvatarAdapter, AvatarTransformConfig } from './AvatarAdapter.js';
+import type { AvatarClickZone, AvatarMood, MouthVowel } from '@astra/shared';
+import type { AvatarAdapter, AvatarStatusEvent, AvatarTransformConfig } from './AvatarAdapter.js';
 
 export const DEFAULT_KOTONE_AVATAR_URL = '/assets/companion/kotone-default.png';
 export const FALLBACK_AVATAR_URL = '/assets/avatar-default.png';
@@ -37,6 +37,8 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
   private rafId: number | null = null;
   private startTime = performance.now();
   private clickHandler: (() => void) | null = null;
+  private clickZoneHandler: ((zone: AvatarClickZone) => void) | null = null;
+  private statusHandler: ((status: AvatarStatusEvent) => void) | null = null;
   private reducedMotion = false;
   private triedFallback = false;
   private lastGlowKey = '';
@@ -73,9 +75,15 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
       this.triedFallback = true;
       this.img.src = FALLBACK_AVATAR_URL;
     });
-    img.addEventListener('click', () => {
+    img.addEventListener('click', (ev) => {
       this.moodPulse = 1;
-      this.clickHandler?.();
+      if (this.clickZoneHandler) {
+        const rect = img.getBoundingClientRect();
+        const relY = rect.height > 0 ? (ev.clientY - rect.top) / rect.height : 0.5;
+        this.clickZoneHandler(relY < 0.36 ? 'head' : 'body');
+      } else {
+        this.clickHandler?.();
+      }
       if (this.reducedMotion) {
         this.applyStaticVisuals();
       }
@@ -90,6 +98,7 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
     this.img = img;
     this.startTime = performance.now();
     this.applyStaticVisuals();
+    this.statusHandler?.({ state: 'ready' });
     if (!this.reducedMotion) {
       this.startLoop();
     }
@@ -135,6 +144,17 @@ export class SpriteAvatarAdapter implements AvatarAdapter {
 
   public setClickHandler(handler: (() => void) | null): void {
     this.clickHandler = handler;
+  }
+
+  public setClickZoneHandler(handler: ((zone: AvatarClickZone) => void) | null): void {
+    this.clickZoneHandler = handler;
+  }
+
+  public setStatusHandler(handler: ((status: AvatarStatusEvent) => void) | null): void {
+    this.statusHandler = handler;
+    if (this.container && handler) {
+      handler({ state: 'ready' });
+    }
   }
 
   public dispose(): void {

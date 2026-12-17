@@ -1,31 +1,110 @@
-import { useEffect, useRef } from 'react';
-import type { AvatarMood, MouthVowel, TurnPhase } from '@astra/shared';
-import type { AvatarTransformConfig } from '../avatar/AvatarAdapter.js';
+import { useEffect, useRef, useState } from 'react';
+import type { AvatarClickZone, AvatarMood, CompanionCue, MouthVowel, TurnPhase } from '@astra/shared';
+import type {
+  AvatarAdapter,
+  AvatarRendererMode,
+  AvatarRendererQuality,
+  AvatarStatusEvent,
+  AvatarTransformConfig,
+  GakumasIdolOption,
+} from '../avatar/AvatarAdapter.js';
+import { Gakumas3dAvatarAdapter } from '../avatar/Gakumas3dAvatarAdapter.js';
 import { SpriteAvatarAdapter } from '../avatar/SpriteAvatarAdapter.js';
+
+export interface CueTrigger {
+  readonly id: number;
+  readonly cue: CompanionCue;
+}
 
 export interface StageAvatarProps {
   readonly avatarUrl: string;
+  readonly rendererMode?: AvatarRendererMode;
+  readonly idolId?: string;
+  readonly costume?: string;
+  readonly quality?: AvatarRendererQuality;
+  readonly lighting?: 'day' | 'night';
   readonly transform: AvatarTransformConfig;
   readonly mood: AvatarMood;
   readonly phase: TurnPhase;
+  readonly cueTrigger?: CueTrigger | null;
+  readonly mouthProfileHint?: string;
   readonly activeTool?: string | null;
   readonly subscribeMouth: (cb: (amount: number, vowel?: MouthVowel) => void) => () => void;
   readonly onPetClick: () => void;
+  readonly onClickZone?: (zone: AvatarClickZone) => void;
+  readonly onCatalogLoaded?: (idols: readonly GakumasIdolOption[]) => void;
+  readonly onRendererFallback?: (reason: string) => void;
+  readonly onSwitchTo2d?: () => void;
+  readonly create3dAdapter?: () => AvatarAdapter;
 }
 
 export function StageAvatar(props: StageAvatarProps) {
+  const mode: AvatarRendererMode = props.rendererMode ?? '2d';
+  const idolId = props.idolId ?? 'fktn';
+  const costume = props.costume ?? 'Default';
+  const quality: AvatarRendererQuality = props.quality ?? 'high';
+  const lighting = props.lighting ?? 'day';
+  const isTalking = props.phase === 'speaking';
+  const mouthProfileHint = props.mouthProfileHint ?? '';
+
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const adapterRef = useRef<SpriteAvatarAdapter | null>(null);
+  const adapterRef = useRef<AvatarAdapter | null>(null);
+  const lastCueIdRef = useRef<number>(-1);
+  const [status, setStatus] = useState<AvatarStatusEvent>(() =>
+    mode === '3d' ? { state: 'loading', message: 'Starting 3D stage...' } : { state: 'ready' },
+  );
+
+  const onPetClickRef = useRef(props.onPetClick);
+  const onClickZoneRef = useRef(props.onClickZone);
+  const onCatalogRef = useRef(props.onCatalogLoaded);
+  const onFallbackRef = useRef(props.onRendererFallback);
+  const create3dRef = useRef(props.create3dAdapter);
+  onPetClickRef.current = props.onPetClick;
+  onClickZoneRef.current = props.onClickZone;
+  onCatalogRef.current = props.onCatalogLoaded;
+  onFallbackRef.current = props.onRendererFallback;
+  create3dRef.current = props.create3dAdapter;
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const adapter = new SpriteAvatarAdapter();
+    lastCueIdRef.current = -1;
+
+    const adapter: AvatarAdapter =
+      mode === '3d'
+        ? (create3dRef.current?.() ?? new Gakumas3dAvatarAdapter())
+        : new SpriteAvatarAdapter();
+
+    adapter.setStatusHandler?.((next) => {
+      setStatus(next);
+      if (next.state === 'fallback') {
+        onFallbackRef.current?.(next.reason);
+      }
+    });
+    adapter.setCatalogHandler?.((idols) => {
+      onCatalogRef.current?.(idols);
+    });
+    adapter.setClickHandler(() => onPetClickRef.current());
+    adapter.setClickZoneHandler?.((zone) => {
+      if (onClickZoneRef.current) onClickZoneRef.current(zone);
+      else onPetClickRef.current();
+    });
+
+    if (mode === '3d') {
+      setStatus({ state: 'loading', message: 'Starting 3D stage...' });
+    } else {
+      setStatus({ state: 'ready' });
+    }
+
     adapter.mount(host);
     adapter.setImageSource(props.avatarUrl);
     adapter.setTransform(props.transform);
     adapter.setMood(props.mood);
-    adapter.setClickHandler(props.onPetClick);
+    adapter.setLighting?.(lighting);
+    adapter.setTalking?.(isTalking, mouthProfileHint);
+    if (mode === '3d') {
+      adapter.setCharacter?.(idolId, costume, quality);
+    }
     adapterRef.current = adapter;
 
     const unsubMouth = props.subscribeMouth((amount, vowel) => {
@@ -43,9 +122,13 @@ export function StageAvatar(props: StageAvatarProps) {
       window.removeEventListener('mousemove', onPointerMove);
       unsubMouth();
       adapter.dispose();
-      adapterRef.current = null;
+      if (adapterRef.current === adapter) {
+        adapterRef.current = null;
+      }
     };
-  }, [props.subscribeMouth]);
+    // Intentionally recreate the adapter only when rendererMode or mouth subscription changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, props.subscribeMouth]);
 
   useEffect(() => {
     adapterRef.current?.setImageSource(props.avatarUrl);
@@ -60,12 +143,78 @@ export function StageAvatar(props: StageAvatarProps) {
   }, [props.mood]);
 
   useEffect(() => {
-    adapterRef.current?.setClickHandler(props.onPetClick);
-  }, [props.onPetClick]);
+    adapterRef.current?.setLighting?.(lighting);
+  }, [lighting]);
+
+  useEffect(() => {
+    if (mode === '3d') {
+      adapterRef.current?.setCharacter?.(idolId, costume, quality);
+    }
+  }, [mode, idolId, costume, quality]);
+
+  useEffect(() => {
+    adapterRef.current?.setTalking?.(isTalking, mouthProfileHint);
+  }, [isTalking, mouthProfileHint]);
+
+  useEffect(() => {
+    const trigger = props.cueTrigger;
+    if (!trigger || trigger.id === lastCueIdRef.current) return;
+    lastCueIdRef.current = trigger.id;
+    adapterRef.current?.playCue?.(trigger.cue, {
+      returnToIdle: trigger.cue !== 'think' && trigger.cue !== 'sit' && trigger.cue !== 'idle',
+    });
+  }, [props.cueTrigger]);
+
+  const show3dPlaceholder = mode === '3d' && status.state !== 'ready';
 
   return (
-    <div className="stage-avatar-container">
-      <div ref={hostRef} className="stage-avatar-host" />
+    <div className={`stage-avatar-container ${mode === '3d' ? 'stage-avatar-container--3d' : ''}`}>
+      <div
+        ref={hostRef}
+        className={`stage-avatar-host ${mode === '3d' && status.state !== 'ready' ? 'is-hidden-3d' : ''}`}
+      />
+      {mode === '3d' && (
+        <div
+          className={`stage-3d-placeholder ${show3dPlaceholder ? 'is-visible' : ''}`}
+          aria-hidden={!show3dPlaceholder}
+        >
+          <div className="sprite-avatar-wrapper">
+            <img
+              className="sprite-avatar-image stage-3d-placeholder-img"
+              src={props.avatarUrl}
+              alt=""
+              draggable={false}
+            />
+          </div>
+          {status.state === 'loading' && (
+            <div className="stage-3d-status-pill" role="status" aria-live="polite">
+              <span className="spinner-dot" />
+              <span>{status.message}</span>
+            </div>
+          )}
+          {status.state === 'error' && (
+            <div className="stage-3d-status-pill stage-3d-status-pill--error" role="status">
+              <span>{status.message}</span>
+              <button
+                type="button"
+                className="stage-3d-status-btn"
+                onClick={() => adapterRef.current?.setCharacter?.(idolId, costume, quality)}
+              >
+                Retry
+              </button>
+              {props.onSwitchTo2d && (
+                <button
+                  type="button"
+                  className="stage-3d-status-btn"
+                  onClick={props.onSwitchTo2d}
+                >
+                  Use 2D
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {(props.phase === 'thinking' || props.activeTool) && (
         <div className="avatar-activity-chip">
           <span className="spinner-dot" />

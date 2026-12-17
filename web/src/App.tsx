@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
 import { BackgroundLayer } from './components/BackgroundLayer.js';
 import { ChatTranscript, ComposerBar } from './components/ChatPanel.js';
@@ -96,9 +97,10 @@ function GaugeIcon() {
 
 export interface AppProps {
   readonly companionOptions?: UseCompanionOptions;
+  readonly create3dAdapter?: () => AvatarAdapter;
 }
 
-export function App({ companionOptions }: AppProps = {}) {
+export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   const c = useCompanion(companionOptions);
   const [activeTool, setActiveTool] = useState<ActiveToolId | null>(null);
   const [geminiShowSessions, setGeminiShowSessions] = useState(false);
@@ -366,11 +368,23 @@ export function App({ companionOptions }: AppProps = {}) {
           <div className="stage-character-layer">
             <StageAvatar
               avatarUrl={c.settings.avatarUrl}
+              rendererMode={c.settings.avatarRenderer}
+              idolId={c.settings.idolId}
+              costume={c.settings.costume}
+              quality={c.settings.rendererQuality}
+              lighting={resolvedLighting}
               transform={c.settings.avatarTransform}
               mood={c.companionMood}
               phase={c.companionTurnPhase}
+              cueTrigger={c.companionCue}
+              mouthProfileHint={c.mouthProfileHint}
               subscribeMouth={c.subscribeMouth}
               onPetClick={c.pokePet}
+              onClickZone={c.pokeZone}
+              onCatalogLoaded={c.setGakumasCatalog}
+              onRendererFallback={c.handleRendererFallback}
+              onSwitchTo2d={() => c.updateSettings({ avatarRenderer: '2d' })}
+              create3dAdapter={create3dAdapter}
             />
           </div>
 
@@ -720,12 +734,21 @@ export function App({ companionOptions }: AppProps = {}) {
           ttsVoices={c.ttsVoices}
           ttsError={c.ttsError}
           ttsBusy={c.ttsBusy}
+          gakumasCatalog={c.gakumasCatalog}
+          rendererFallbackReason={c.rendererFallbackReason}
+          gakumasCache={c.gakumasCache}
+          gakumasCacheBusy={c.gakumasCacheBusy}
           onUpdate={c.updateSettings}
           onUpdateStage={c.updateStage}
           onReset={c.resetSettings}
           onUploadWallpaper={c.uploadWallpaper}
           onUploadAvatar={c.uploadAvatar}
           onPreviewMood={c.previewMood}
+          onTriggerCue={c.triggerCue}
+          onClearFallback={c.clearRendererFallback}
+          onRefreshGakumasCache={c.refreshGakumasCache}
+          onPrefetchGakumasStarter={c.prefetchGakumasStarter}
+          onClearGakumasCache={c.clearGakumasCache}
           onTestVoice={c.testVoice}
           onUpdateTtsConfig={c.updateTtsConfig}
           onRefreshTtsHealth={c.refreshTtsHealth}

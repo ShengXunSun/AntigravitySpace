@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { App } from '../src/App.js';
 import type { VoiceOutput } from '../src/audio/VoiceOutput.js';
+import type { AvatarAdapter } from '../src/avatar/AvatarAdapter.js';
 
 class MockWebSocket {
   public static readonly OPEN = 1;
@@ -70,8 +71,29 @@ describe('Dual-channel UI isolation', () => {
   }
 
   it('keeps Gemini silent, speaks only companion utterances, hides memory_summary, and renders zero mic controls', () => {
+    const playCueSpy = vi.fn();
+    const createSpyAdapter = (): AvatarAdapter => ({
+      mount: vi.fn(),
+      setImageSource: vi.fn(),
+      setTransform: vi.fn(),
+      setMood: vi.fn(),
+      setMouth: vi.fn(),
+      setPointerTarget: vi.fn(),
+      setClickHandler: vi.fn(),
+      setClickZoneHandler: vi.fn(),
+      setStatusHandler: vi.fn(),
+      setCatalogHandler: vi.fn(),
+      playCue: playCueSpy,
+      setLighting: vi.fn(),
+      setCharacter: vi.fn(),
+      setTalking: vi.fn(),
+      dispose: vi.fn(),
+    });
     const { container } = render(
-      <App companionOptions={{ createVoiceOutput: () => createSpyVoice() }} />,
+      <App
+        companionOptions={{ createVoiceOutput: () => createSpyVoice() }}
+        create3dAdapter={createSpyAdapter}
+      />,
     );
     const ws = MockWebSocket.instances[0]!;
     act(() => {
@@ -106,11 +128,19 @@ describe('Dual-channel UI isolation', () => {
 
     expect(enqueueSpy).toHaveBeenCalledTimes(0);
     expect(interruptSpy).toHaveBeenCalledTimes(0);
+    expect(playCueSpy).toHaveBeenCalledTimes(0);
     expect(screen.getByText('You have two tasks today.')).not.toBeNull();
     expect(screen.queryByTestId('speech-bubble')).toBeNull();
 
-    // Emit a companion utterance plus a delta containing a <memory_summary> tag.
+    // Emit a companion utterance plus a motion cue and a delta containing a <memory_summary> tag.
     act(() => {
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_motion_cue',
+        turnId: 'c-1',
+        cue: 'piece',
+        source: 'model',
+      });
       ws.emit({
         channel: 'companion',
         kind: 'companion_display_delta',
@@ -136,6 +166,8 @@ describe('Dual-channel UI isolation', () => {
     });
 
     expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(playCueSpy).toHaveBeenCalledTimes(1);
+    expect(playCueSpy).toHaveBeenCalledWith('piece', { returnToIdle: true });
     expect(enqueueSpy).toHaveBeenCalledWith({
       text: '[cheerful]おはよう！',
       styleCaption: 'cheerful, warm',

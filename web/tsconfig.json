@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "paths": {
+      "@astra/shared": ["../shared/src/index.ts"],
+      "@daily-space/core": ["../space-core/src/index.ts"],
+      "@daily-space/core/browser": ["../space-core/src/browser.ts"],
+      "@daily-space/core/schema": ["../space-core/src/schema.ts"],
+      "@daily-space/core/schedule": ["../space-core/src/schedule.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+}

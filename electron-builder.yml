@@ -1,0 +1,19 @@
+appId: com.shengxunsun.antigravityspace
+productName: AntigravitySpace
+directories:
+  output: release
+asar: true
+files:
+  - package.json
+  - electron/dist/main.cjs
+  - electron/preload.cjs
+  - web/dist/**/*
+  - "!node_modules/**/*"
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+  signAndEditExecutable: false
+portable:
+  artifactName: AntigravitySpace-${version}-portable.exe

@@ -1,0 +1,181 @@
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  SpaceDomainError,
+  SpaceStore,
+  createDefaultCache,
+  resolveDefaultDataDir,
+} from '@daily-space/core';
+
+async function exists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('SpaceStore', () => {
+  let tempRoot: string;
+
+  beforeEach(async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'daily-space-store-'));
+  });
+
+  afterEach(async () => {
+    await rm(tempRoot, { recursive: true, force: true });
+  });
+
+  it('resolves data dir from DAILY_SPACE_DATA_DIR when set', () => {
+    expect(resolveDefaultDataDir({ DAILY_SPACE_DATA_DIR: '  C:\\custom\\space  ' })).toBe(
+      'C:\\custom\\space',
+    );
+    expect(resolveDefaultDataDir({})).toContain('daily-space');
+  });
+
+  it('round-trips mutations atomically without leaving temp files', async () => {
+    const store = new SpaceStore(tempRoot);
+    await store.mutate(
+      { kind: 'update_settings', settings: { timezone: 'UTC' } },
+      '2026-12-17T00:00:00.000Z',
+    );
+    await store.mutate(
+      {
+        kind: 'upsert_goal',
+        date: '2026-12-17',
+        goal: { id: 'g1', title: 'Finish PR-1', priority: 'high' },
+      },
+      '2026-12-17T01:00:00.000Z',
+    );
+    await store.mutate(
+      {
+        kind: 'upsert_block',
+        date: '2026-12-17',
+        block: {
+          id: 'b1',
+          startTime: '09:00',
+          endTime: '10:30',
+          title: 'Build space-core',
+          instruction: 'Write schemas and tests',
+          goalId: 'g1',
+        },
+      },
+      '2026-12-17T01:05:00.000Z',
+    );
+
+    const files = await readdir(tempRoot);
+    expect(files).toEqual(['spaces.json']);
+
+    const reopened = new SpaceStore(tempRoot);
+    const snapshot = await reopened.getSnapshot({
+      date: '2026-12-17',
+      now: new Date('2026-12-17T09:30:00.000Z'), // 09:30 UTC
+    });
+    expect(snapshot.todayDate).toBe('2026-12-17');
+    expect(snapshot.activeProfile.id).toBe('workday');
+    expect(snapshot.plan.goals).toHaveLength(1);
+    expect(snapshot.nowAndNext.activeBlock?.id).toBe('b1');
+    expect(snapshot.nowAndNext.activeRemainingMinutes).toBe(60);
+  });
+
+  it('backs up corrupt spaces.json and recovers defaults on loadState', async () => {
+    const store = new SpaceStore(tempRoot);
+    await writeFile(store.statePath, '{not valid json', 'utf8');
+
+    const recovered = await store.loadState();
+    expect(recovered.schemaVersion).toBe(1);
+    expect(recovered.settings.locationName).toBe('London');
+
+    const files = await readdir(tempRoot);
+    const backups = files.filter((name) => /^spaces\.corrupt\..+\.json$/.test(name));
+    expect(backups).toHaveLength(1);
+    const backupName = backups[0];
+    expect(backupName).toBeDefined();
+    if (backupName) {
+      expect(await readFile(join(tempRoot, backupName), 'utf8')).toBe('{not valid json');
+    }
+    expect(JSON.parse(await readFile(store.statePath, 'utf8')).schemaVersion).toBe(1);
+  });
+
+  it('also recovers when spaces.json fails schema validation', async () => {
+    const store = new SpaceStore(tempRoot);
+    await writeFile(store.statePath, JSON.stringify({ schemaVersion: 999 }), 'utf8');
+
+    const recovered = await store.loadState();
+    expect(recovered.schemaVersion).toBe(1);
+    const files = await readdir(tempRoot);
+    expect(files.some((name) => name.startsWith('spaces.corrupt.'))).toBe(true);
+  });
+
+  it('serializes 20 concurrent mutate calls without losing updates or poisoning queue on error', async () => {
+    const store = new SpaceStore(tempRoot);
+    const operations = Array.from({ length: 20 }, (_, index) =>
+      store.mutate(
+        {
+          kind: 'upsert_goal',
+          date: '2026-12-17',
+          goal: { id: `g_${index}`, title: `Goal ${index}` },
+        },
+        '2026-12-17T01:00:00.000Z',
+      ),
+    );
+    const failing = store.mutate(
+      { kind: 'toggle_goal', date: '2026-12-17', goalId: 'does_not_exist' },
+      '2026-12-17T01:00:00.000Z',
+    );
+    const afterFailure = store.mutate(
+      {
+        kind: 'upsert_goal',
+        date: '2026-12-17',
+        goal: { id: 'g_after', title: 'After failure' },
+      },
+      '2026-12-17T01:00:00.000Z',
+    );
+
+    await Promise.all(operations);
+    await expect(failing).rejects.toBeInstanceOf(SpaceDomainError);
+    await afterFailure;
+
+    const finalState = await new SpaceStore(tempRoot).readStateReadOnly();
+    expect(finalState.days['2026-12-17']?.goals).toHaveLength(21);
+  });
+
+  it('readStateReadOnly never creates directories, writes files, or renames corrupt data', async () => {
+    const missingDir = join(tempRoot, 'never-created');
+    const missingStore = new SpaceStore(missingDir);
+    const defaults = await missingStore.readStateReadOnly();
+    expect(defaults.schemaVersion).toBe(1);
+    expect(await exists(missingDir)).toBe(false);
+
+    const corruptStore = new SpaceStore(tempRoot);
+    await writeFile(corruptStore.statePath, '{corrupt', 'utf8');
+    const fallback = await corruptStore.readStateReadOnly();
+    expect(fallback.schemaVersion).toBe(1);
+    expect(await readdir(tempRoot)).toEqual(['spaces.json']);
+    expect(await readFile(corruptStore.statePath, 'utf8')).toBe('{corrupt');
+  });
+
+  it('round-trips cache and tolerates corrupt cache.json without backup files', async () => {
+    const store = new SpaceStore(tempRoot);
+    expect(await store.loadCache()).toEqual(createDefaultCache());
+
+    const cache = createDefaultCache();
+    const updated = {
+      ...cache,
+      news: {
+        fetchedAt: '2026-12-17T01:00:00.000Z',
+        headlines: [],
+        errors: [],
+      },
+    };
+    await store.saveCache(updated);
+    expect(await store.loadCache()).toEqual(updated);
+
+    await writeFile(store.cachePath, 'not-json', 'utf8');
+    expect(await store.loadCache()).toEqual(createDefaultCache());
+    expect((await readdir(tempRoot)).some((name) => name.includes('corrupt'))).toBe(false);
+  });
+});

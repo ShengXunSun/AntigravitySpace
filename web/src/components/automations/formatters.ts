@@ -54,7 +54,7 @@ export function formatRelativeTime(iso: string | null | undefined, nowMs = Date.
     return past ? `${d}d ago` : `in ${d}d`;
   }
   try {
-    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(ts));
+    return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(ts));
   } catch {
     return iso.slice(0, 10);
   }
@@ -69,17 +69,18 @@ export function formatDateTime(
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return iso;
   try {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: timezone || undefined,
       weekday: 'short',
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      hourCycle: 'h23',
       ...(opts?.includeSeconds ? { second: '2-digit' } : {}),
     }).format(new Date(ts));
   } catch {
-    return new Date(ts).toLocaleString();
+    return new Date(ts).toLocaleString('en-US', { hourCycle: 'h23' });
   }
 }
 

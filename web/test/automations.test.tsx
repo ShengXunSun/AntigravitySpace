@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { AutomationCreateInput, AutomationJob, AutomationRun } from '@antigravity-space/shared';
 import { AutomationsDashboard } from '../src/components/automations/AutomationsDashboard.js';
+import { formatDateTime } from '../src/components/automations/formatters.js';
 
 function makeJob(overrides: Partial<AutomationJob> = {}): AutomationJob {
   return {
@@ -183,5 +184,11 @@ describe('AutomationsDashboard', () => {
 
     // No legacy wording remains in rendered UI.
     expect(document.body.textContent?.toLowerCase()).not.toContain(['bibi', 'bobo'].join(''));
+
+    // Date labels always use English weekday and month names in 24-hour time.
+    const formatted = formatDateTime('2026-12-18T00:00:00.000Z', 'Asia/Shanghai');
+    expect(formatted).toContain('Fri');
+    expect(formatted).toContain('Dec');
+    expect(formatted).toContain('08:00');
   });
 });

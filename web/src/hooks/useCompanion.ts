@@ -864,6 +864,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             setCompanionMood(event.mood);
             break;
 
+          case 'companion_motion_cue':
+            break;
+
           case 'companion_display_delta': {
             const cleanDisplay = stripMemorySummaryForUi(event.text);
             const cleanSpoken = event.spokenPreview

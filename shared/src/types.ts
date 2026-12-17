@@ -5,6 +5,7 @@ import {
   SpaceMutationSchema,
   SpaceSnapshotSchema,
 } from '@daily-space/core/schema';
+import { CompanionCueSchema, CompanionCueSourceSchema } from './cues.js';
 
 export const ChatChannelSchema = z.enum(['gemini', 'companion']);
 export type ChatChannel = z.infer<typeof ChatChannelSchema>;
@@ -573,6 +574,14 @@ export const CompanionMoodChangeEventSchema = z.object({
   mood: AvatarMoodSchema,
 });
 
+export const CompanionMotionCueEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_motion_cue'),
+  turnId: z.string(),
+  cue: CompanionCueSchema,
+  source: CompanionCueSourceSchema,
+});
+
 export const CompanionSpeakableUtteranceEventSchema = z.object({
   channel: z.literal('companion'),
   kind: z.literal('companion_speakable_utterance'),
@@ -609,6 +618,7 @@ export const CompanionStateEventSchema = z.object({
 export const CompanionServerEventSchema = z.discriminatedUnion('kind', [
   CompanionDisplayDeltaEventSchema,
   CompanionMoodChangeEventSchema,
+  CompanionMotionCueEventSchema,
   CompanionSpeakableUtteranceEventSchema,
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,
@@ -677,6 +687,7 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
   GeminiTurnCompleteEventSchema,
   CompanionDisplayDeltaEventSchema,
   CompanionMoodChangeEventSchema,
+  CompanionMotionCueEventSchema,
   CompanionSpeakableUtteranceEventSchema,
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,

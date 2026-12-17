@@ -603,9 +603,6 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const acpStartPromise = acpClient
     .start()
-    .then(async () => {
-      await emitReadyOrAuth();
-    })
     .catch((err: unknown) => {
       if (acpClient.isMissingBinary() || acpClient.isAuthRequired()) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -624,14 +621,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       }
     },
   });
-  wss.on('connection', async (ws) => {
+  wss.on('connection', (ws) => {
     clients.add(ws);
     ws.on('close', () => {
       clients.delete(ws);
     });
-
-    await acpStartPromise;
-    await emitReadyOrAuth(ws);
 
     ws.on('message', async (raw) => {
       let json: unknown;
@@ -925,6 +919,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         );
       }
     });
+
+    void acpStartPromise
+      .then(() => (clients.has(ws) ? emitReadyOrAuth(ws) : undefined))
+      .catch((err: unknown) => {
+        logEvent('warn', 'ws_ready_emit_failed', { error: String(err) });
+      });
   });
 
   let closed = false;

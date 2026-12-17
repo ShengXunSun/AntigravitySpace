@@ -11,10 +11,13 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   CompanionReplyStreamParser,
+  MOOD_TO_DEFAULT_CUES,
+  pickCueFromPool,
   stripIrodoriTags,
   type AuthMethod,
   type AvatarMood,
   type ChatChannel,
+  type CompanionCue,
   type CompanionServerEvent,
   type ContextUsage,
   type GeminiServerEvent,
@@ -211,6 +214,8 @@ export class AcpClient {
   private readonly companionParser = new CompanionReplyStreamParser();
   private activeTurnRawChunks: string[] = [];
   private activeTurnMood: AvatarMood = 'neutral';
+  private activeTurnCue: CompanionCue | null = null;
+  private lastEmittedCue: CompanionCue | null = null;
 
   private activeSessionId: string | null = null;
   private activeTurnId: string | null = null;
@@ -873,6 +878,7 @@ export class AcpClient {
     this.lastUserPrompt = text;
     this.activeTurnRawChunks = [];
     this.activeTurnMood = 'neutral';
+    this.activeTurnCue = null;
     this.companionParser.reset();
     const startedAtMs = performance.now();
 
@@ -894,6 +900,20 @@ export class AcpClient {
       if (this.channel === 'companion') {
         const finalized = this.companionParser.flush();
         this.activeTurnMood = finalized.mood;
+        if (!this.activeTurnCue) {
+          const fallbackCue =
+            finalized.cue ??
+            pickCueFromPool(MOOD_TO_DEFAULT_CUES[finalized.mood], this.lastEmittedCue);
+          this.activeTurnCue = fallbackCue;
+          this.lastEmittedCue = fallbackCue;
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_motion_cue',
+            turnId,
+            cue: fallbackCue,
+            source: finalized.cue ? 'model' : 'mood_fallback',
+          });
+        }
         if (this.speechEnabled) {
           for (const utterance of finalized.speakableUtterances) {
             this.emitCompanion({
@@ -1237,6 +1257,17 @@ export class AcpClient {
               channel: 'companion',
               kind: 'companion_mood_change',
               mood,
+            });
+          }
+          for (const cue of split.cues) {
+            this.activeTurnCue = cue;
+            this.lastEmittedCue = cue;
+            this.emitCompanion({
+              channel: 'companion',
+              kind: 'companion_motion_cue',
+              turnId,
+              cue,
+              source: 'model',
             });
           }
           if (split.displayDelta.length > 0 || split.spokenPreviewDelta.length > 0) {

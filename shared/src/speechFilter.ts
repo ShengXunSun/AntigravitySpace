@@ -1,3 +1,4 @@
+import { CompanionCueSchema, type CompanionCue } from './cues.js';
 import { AvatarMoodSchema, type AvatarMood } from './types.js';
 
 export interface SpeechChunkOutput {
@@ -12,6 +13,7 @@ export interface SanitizeSpeechOptions {
 
 export interface CompanionStreamDelta {
   readonly moods: readonly AvatarMood[];
+  readonly cues: readonly CompanionCue[];
   readonly displayDelta: string;
   readonly spokenPreviewDelta: string;
   readonly speakableUtterances: readonly string[];
@@ -19,6 +21,7 @@ export interface CompanionStreamDelta {
 
 export interface CompanionStreamFinal {
   readonly mood: AvatarMood;
+  readonly cue: CompanionCue | null;
   readonly spokenText: string;
   readonly displayText: string;
   readonly memorySummary: string;
@@ -26,6 +29,7 @@ export interface CompanionStreamFinal {
 }
 
 const MOOD_TAG_PATTERN = /\[mood:([a-z]+)\]\s*/gi;
+const CUE_TAG_PATTERN = /\[cue:[^\]\r\n]{0,48}\]\s*/gi;
 const SENTENCE_END_PATTERN = /^([\s\S]*?(?:\.\.\.|……|[.!?。！？\n]+))(\s+|$)/;
 const SPEAKABLE_CHAR_PATTERN = /[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]/;
 const MEMORY_SUMMARY_PATTERN = /<memory_summary\b[^>]*>[\s\S]*?<\/memory_summary>/gi;
@@ -49,6 +53,7 @@ export function sanitizeForSpeech(
   let out = raw
     .replace(MEMORY_SUMMARY_PATTERN, ' ')
     .replace(MOOD_TAG_PATTERN, ' ')
+    .replace(CUE_TAG_PATTERN, ' ')
     .replace(STRUCTURAL_TAG_PATTERN, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`]*`/g, ' ')
@@ -225,6 +230,7 @@ type CompanionParseMode = 'free' | 'speak' | 'subtitle' | 'memory';
 
 const MARKER_PREFIXES = [
   '[mood:',
+  '[cue:',
   '[speak]',
   '[/speak]',
   '[subtitle]',
@@ -236,13 +242,16 @@ const MARKER_PREFIXES = [
 
 function findPartialMarkerStart(buf: string): number {
   const lower = buf.toLowerCase();
-  const maxCheck = Math.min(buf.length, 32);
+  const maxCheck = Math.min(buf.length, 48);
   const startFloor = buf.length - maxCheck;
   for (let i = startFloor; i < buf.length; i++) {
     const ch = lower[i];
     if (ch !== '[' && ch !== '<') continue;
     const tail = lower.slice(i);
     if (tail.startsWith('[mood:') && !tail.includes(']') && tail.length <= 24) {
+      return i;
+    }
+    if (tail.startsWith('[cue:') && !tail.includes(']') && tail.length <= 48) {
       return i;
     }
     if (tail.startsWith('<memory_summary') && !tail.includes('>') && tail.length <= 32) {
@@ -261,6 +270,7 @@ export class CompanionReplyStreamParser {
   private mode: CompanionParseMode = 'free';
   private carry = '';
   private currentMood: AvatarMood = 'neutral';
+  private currentCue: CompanionCue | null = null;
   private sawStructuredTag = false;
   private spokenRaw = '';
   private spokenEmitted = false;
@@ -270,6 +280,7 @@ export class CompanionReplyStreamParser {
 
   public push(chunk: string): CompanionStreamDelta {
     const moods: AvatarMood[] = [];
+    const cues: CompanionCue[] = [];
     const speakableUtterances: string[] = [];
     let displayDelta = '';
     let spokenPreviewDelta = '';
@@ -311,6 +322,26 @@ export class CompanionReplyStreamParser {
         if (parsed.success) {
           this.currentMood = parsed.data;
           moods.push(parsed.data);
+        }
+        let nextPos = close + 1;
+        while (nextPos < buf.length && (buf[nextPos] === ' ' || buf[nextPos] === '\r' || buf[nextPos] === '\n')) {
+          nextPos += 1;
+        }
+        buf = buf.slice(nextPos);
+        continue;
+      }
+
+      if (lower.startsWith('[cue:')) {
+        const close = buf.indexOf(']');
+        if (close === -1) {
+          this.carry = buf;
+          break;
+        }
+        const rawCue = buf.slice(5, close).trim().toLowerCase();
+        const parsed = CompanionCueSchema.safeParse(rawCue);
+        if (parsed.success) {
+          this.currentCue = parsed.data;
+          cues.push(parsed.data);
         }
         let nextPos = close + 1;
         while (nextPos < buf.length && (buf[nextPos] === ' ' || buf[nextPos] === '\r' || buf[nextPos] === '\n')) {
@@ -369,7 +400,7 @@ export class CompanionReplyStreamParser {
       buf = buf.slice(1);
     }
 
-    return { moods, displayDelta, spokenPreviewDelta, speakableUtterances };
+    return { moods, cues, displayDelta, spokenPreviewDelta, speakableUtterances };
   }
 
   public flush(): CompanionStreamFinal {
@@ -399,6 +430,7 @@ export class CompanionReplyStreamParser {
 
     return {
       mood: this.currentMood,
+      cue: this.currentCue,
       spokenText: spokenClean,
       displayText,
       memorySummary: this.memoryRaw.trim(),
@@ -410,6 +442,7 @@ export class CompanionReplyStreamParser {
     this.mode = 'free';
     this.carry = '';
     this.currentMood = 'neutral';
+    this.currentCue = null;
     this.sawStructuredTag = false;
     this.spokenRaw = '';
     this.spokenEmitted = false;
@@ -461,6 +494,7 @@ export class CompanionReplyStreamParser {
     };
 
     consider(lower.indexOf('[mood:'));
+    consider(lower.indexOf('[cue:'));
     consider(lower.indexOf('[speak]'));
     consider(lower.indexOf('[/speak]'));
     consider(lower.indexOf('[subtitle]'));

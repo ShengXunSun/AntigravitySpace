@@ -132,7 +132,16 @@ describe('dual-channel ACP isolation', () => {
       text: 'nope',
       mood: 'happy',
     };
+    const invalidCue: GeminiServerEvent = {
+      channel: 'gemini',
+      // @ts-expect-error GeminiServerEvent cannot carry companion_motion_cue
+      kind: 'companion_motion_cue',
+      turnId: 't1',
+      cue: 'piece',
+      source: 'model',
+    };
     expect(invalid).toBeDefined();
+    expect(invalidCue).toBeDefined();
   });
 
   it('spawns companion lazily, runs concurrently with stalled gemini, denies permissions, and hides companion sessions', async () => {
@@ -153,7 +162,7 @@ describe('dual-channel ACP isolation', () => {
       sessionId: 'comp-1',
       requestPermission: true,
       replyText:
-        '[mood:happy]\n[SPEAK]おはよう！[/SPEAK]\n[SUBTITLE]Morning![/SUBTITLE]\n<memory_summary>Greeted.</memory_summary>',
+        '[mood:happy]\n[cue:glad]\n[SPEAK]おはよう！[/SPEAK]\n[SUBTITLE]Morning![/SUBTITLE]\n<memory_summary>Greeted.</memory_summary>',
     });
 
     const bridge = await startBridgeServer({
@@ -226,6 +235,11 @@ describe('dual-channel ACP isolation', () => {
           .filter((e) => e.kind === 'companion_speakable_utterance')
           .map((e) => e.text),
       ).toEqual(['おはよう！']);
+      expect(
+        events
+          .filter((e) => e.kind === 'companion_motion_cue')
+          .map((e) => ({ cue: e.cue, source: e.source })),
+      ).toEqual([{ cue: 'glad', source: 'model' }]);
 
       const sessionsUpdated = waitFor((e) => e.kind === 'sessions_updated');
       const gemDone = waitFor((e) => e.kind === 'turn_complete');
@@ -236,6 +250,7 @@ describe('dual-channel ACP isolation', () => {
         expect(su.sessions.map((s) => s.sessionId)).toEqual(['gem-1']);
       }
       expect(events.filter((e) => e.kind === 'companion_speakable_utterance')).toHaveLength(1);
+      expect(events.filter((e) => e.kind === 'companion_motion_cue')).toHaveLength(1);
     } finally {
       ws.close();
       await bridge.close();

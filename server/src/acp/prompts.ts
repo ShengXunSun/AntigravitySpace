@@ -1,4 +1,4 @@
-import type { AvatarMood } from '@astra/shared';
+import { COMPANION_CUE_IDS, type AvatarMood } from '@astra/shared';
 
 export const GEMINI_SYSTEM_PROMPT = [
   'You are Gemini, a concise, accurate assistant running inside AntigravitySpace.',
@@ -32,6 +32,7 @@ export function formatCompanionOutputContract(
     'Do not call any shell, file, or external tools. Reply in plain text only, in character, keeping speech to 1 to 3 lively spoken sentences.',
     'Wrap your output with these exact markers in order:',
     '[mood:neutral|happy|thinking|surprised|apologetic]',
+    `[cue:${COMPANION_CUE_IDS.join('|')}] (pick the single body motion that best matches this reply)`,
     '[SPEAK]Natural Japanese line for voice synthesis. You may include a brief English delivery tag like [cheerful] or scoped tag like <whisper>...</whisper>.[/SPEAK]',
     ...(subtitleLine ? [subtitleLine] : []),
     `<memory_summary>Objective summary in under ${summaryLengthHint} characters noting key facts, preferences, plans, or promises from this turn.</memory_summary>`,

@@ -106,4 +106,35 @@ describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
     expect(final.displayText).toBe('Morning! Let us do our best!');
     expect(final.memorySummary).toBe('User greeted Kotone [mood:neutral] in the morning.');
   });
+
+  it('extracts chunk-split and mixed-case [cue:...] tags, drops unknown cues, and keeps [SPEAK]/[SUBTITLE] clean', () => {
+    const parser = new CompanionReplyStreamParser();
+    const chunks = [
+      '[mood:happy]\n[cu',
+      'e:piece]\n[CUE:Ter',
+      'eru]\n[cue:secret_dance]\n',
+      '[SPEAK][cheerful]えへへ、やったね！[/SPEAK]\n',
+      '[SUBTITLE]Hehe, we did it![/SUBTITLE]\n<memory_summary>Ignored [cue:cry] tag.</memory_summary>',
+    ];
+
+    let display = '';
+    const utterances: string[] = [];
+    const cues: string[] = [];
+    for (const chunk of chunks) {
+      const delta = parser.push(chunk);
+      display += delta.displayDelta;
+      utterances.push(...delta.speakableUtterances);
+      cues.push(...delta.cues);
+    }
+    const final = parser.flush();
+
+    expect(cues).toEqual(['piece', 'tereru']);
+    expect(final.cue).toBe('tereru');
+    expect(display).toBe('Hehe, we did it!');
+    expect(display).not.toContain('cue:');
+    expect(display).not.toContain('secret_dance');
+    expect(utterances).toEqual(['[cheerful]えへへ、やったね！']);
+    expect(utterances.join(' ')).not.toContain('cue:');
+    expect(utterances.join(' ')).not.toContain('secret_dance');
+  });
 });

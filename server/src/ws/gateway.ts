@@ -11,7 +11,9 @@ import {
   type ServerEvent,
   type SessionSummary,
 } from '@astra/shared';
-import { AcpClient, type DetectedScheduleCall } from '../acp/client.js';
+import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
+import { CompanionSessionStore } from '../acp/companionSessions.js';
+import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import {
   installAgyPlugin,
   listAgyPlugins,
@@ -42,7 +44,8 @@ export interface BridgeServerOptions {
   readonly webDistDir?: string;
   readonly secretBox?: SecretBox;
   readonly allowDevOrigin?: boolean;
-  readonly acpSpawner?: import('../acp/client.js').AcpSpawner;
+  readonly acpSpawner?: AcpSpawner;
+  readonly companionAcpSpawner?: AcpSpawner;
 }
 
 export interface RunningBridge {
@@ -127,6 +130,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const titleStore = new SessionTitleStore(options.dataDir);
   await titleStore.load();
+  const companionSessions = new CompanionSessionStore(options.dataDir);
+  await companionSessions.load();
   await loops.init();
 
   const workspaceAuth = new GoogleWorkspaceAuth({
@@ -163,7 +168,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         cron: call.cron,
         timezone,
         prompt: call.prompt,
-        announceAudio: true,
+        announceAudio: false,
       });
       logEvent('info', 'loop_mirrored_from_schedule_tool', {
         cron: call.cron,
@@ -314,6 +319,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const acpClient = new AcpClient({
     cwd: options.cwd,
+    channel: 'gemini',
+    systemPromptAppend: GEMINI_SYSTEM_PROMPT,
+    enableSpeechParser: false,
     spawner: options.acpSpawner,
     mcpServers: options.acpSpawner
       ? []
@@ -337,6 +345,22 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     onEvent: broadcast,
   });
   acp = acpClient;
+
+  const companionClient = new AcpClient({
+    cwd: options.cwd,
+    channel: 'companion',
+    systemPromptAppend: DEFAULT_COMPANION_PROMPT,
+    enableSpeechParser: true,
+    denyUnexpectedPermissions: true,
+    spawner: options.companionAcpSpawner ?? options.acpSpawner,
+    mcpServers: [],
+    onSessionCreated: (sessionId) => {
+      void companionSessions.add(sessionId).catch((err: unknown) => {
+        logEvent('warn', 'companion_session_save_failed', { error: String(err) });
+      });
+    },
+    onEvent: broadcast,
+  });
 
   const refreshPlugins = async (): Promise<CliPluginSummary[]> => {
     if (options.acpSpawner) return cachedPlugins;
@@ -362,10 +386,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const listTitledSessions = async (): Promise<SessionSummary[]> => {
     const list = await acpClient.listSessions();
-    return list.map((s) => ({
-      ...s,
-      title: titleStore.get(s.sessionId) ?? s.title,
-    }));
+    return list
+      .filter((s) => !companionSessions.has(s.sessionId))
+      .map((s) => ({
+        ...s,
+        title: titleStore.get(s.sessionId) ?? s.title,
+      }));
   };
 
   const emitReadyOrAuth = async (target?: WebSocket): Promise<void> => {
@@ -485,6 +511,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             break;
           case 'cancel':
             await acpClient.cancel();
+            break;
+          case 'companion_prompt':
+            await companionClient.prompt(cmd.text);
+            break;
+          case 'companion_cancel':
+            await companionClient.cancel();
             break;
           case 'permission_response':
             acpClient.respondToPermission(cmd.requestId, cmd.optionId);
@@ -663,6 +695,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       await Promise.race([
         Promise.allSettled([
           acpClient.stop(),
+          companionClient.stop(),
+          companionSessions.flush(),
           new Promise<void>((resolveClose) => server.close(() => resolveClose())),
         ]),
         new Promise<void>((resolveTimeout) => {
@@ -671,6 +705,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         }),
       ]);
       acpClient.forceKillSync();
+      companionClient.forceKillSync();
     },
     forceStopSync(): void {
       closed = true;
@@ -685,6 +720,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       clients.clear();
       server.closeAllConnections();
       acpClient.forceKillSync();
+      companionClient.forceKillSync();
     },
   };
 }

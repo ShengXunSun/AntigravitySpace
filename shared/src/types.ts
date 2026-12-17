@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const ChatChannelSchema = z.enum(['gemini', 'companion']);
+export type ChatChannel = z.infer<typeof ChatChannelSchema>;
+
 export const AvatarMoodSchema = z.enum([
   'neutral',
   'happy',
@@ -127,7 +130,7 @@ export const LoopCreateInputSchema = z.object({
   cron: z.string().trim().min(5).max(80),
   timezone: z.string().trim().min(1).max(60),
   prompt: z.string().trim().min(1).max(2000),
-  announceAudio: z.boolean().default(true),
+  announceAudio: z.boolean().default(false),
 });
 export type LoopCreateInput = z.infer<typeof LoopCreateInputSchema>;
 
@@ -179,6 +182,13 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('cancel'),
+  }),
+  z.object({
+    kind: z.literal('companion_prompt'),
+    text: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('companion_cancel'),
   }),
   z.object({
     kind: z.literal('permission_response'),
@@ -279,6 +289,102 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
 ]);
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;
 
+export const GeminiTextDeltaEventSchema = z.object({
+  channel: z.literal('gemini'),
+  kind: z.literal('text_delta'),
+  turnId: z.string(),
+  text: z.string(),
+});
+
+export const GeminiThoughtDeltaEventSchema = z.object({
+  channel: z.literal('gemini'),
+  kind: z.literal('thought_delta'),
+  turnId: z.string(),
+  text: z.string(),
+});
+
+export const GeminiToolUpdateEventSchema = z.object({
+  channel: z.literal('gemini'),
+  kind: z.literal('tool_update'),
+  turnId: z.string(),
+  toolName: z.string(),
+  status: z.string(),
+});
+
+export const GeminiPermissionRequestEventSchema = z.object({
+  channel: z.literal('gemini'),
+  kind: z.literal('permission_request'),
+  request: PermissionRequestSchema,
+});
+
+export const GeminiTurnCompleteEventSchema = z.object({
+  channel: z.literal('gemini'),
+  kind: z.literal('turn_complete'),
+  turnId: z.string(),
+  stopReason: z.string(),
+  usedTokens: z.number().optional(),
+  contextSize: z.number().optional(),
+});
+
+export const GeminiServerEventSchema = z.discriminatedUnion('kind', [
+  GeminiTextDeltaEventSchema,
+  GeminiThoughtDeltaEventSchema,
+  GeminiToolUpdateEventSchema,
+  GeminiPermissionRequestEventSchema,
+  GeminiTurnCompleteEventSchema,
+]);
+export type GeminiServerEvent = z.infer<typeof GeminiServerEventSchema>;
+
+export const CompanionDisplayDeltaEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_display_delta'),
+  turnId: z.string(),
+  text: z.string(),
+  spokenPreview: z.string().optional(),
+});
+
+export const CompanionMoodChangeEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_mood_change'),
+  mood: AvatarMoodSchema,
+});
+
+export const CompanionSpeakableUtteranceEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_speakable_utterance'),
+  turnId: z.string(),
+  text: z.string(),
+  styleCaption: z.string().optional(),
+  mood: AvatarMoodSchema,
+});
+
+export const CompanionTurnCompleteEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_turn_complete'),
+  turnId: z.string(),
+  stopReason: z.string(),
+  spokenText: z.string().optional(),
+  displayText: z.string().optional(),
+  summary: z.string().optional(),
+  rotatedSession: z.boolean().default(false),
+  totalTurns: z.number().optional(),
+});
+
+export const CompanionErrorEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_error'),
+  message: z.string(),
+});
+
+export const CompanionServerEventSchema = z.discriminatedUnion('kind', [
+  CompanionDisplayDeltaEventSchema,
+  CompanionMoodChangeEventSchema,
+  CompanionSpeakableUtteranceEventSchema,
+  CompanionTurnCompleteEventSchema,
+  CompanionErrorEventSchema,
+]);
+export type CompanionServerEvent = z.infer<typeof CompanionServerEventSchema>;
+
 export const ServerEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('session_ready'),
@@ -333,42 +439,16 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     message: z.string(),
     downloadUrl: z.string(),
   }),
-  z.object({
-    kind: z.literal('text_delta'),
-    turnId: z.string(),
-    text: z.string(),
-  }),
-  z.object({
-    kind: z.literal('speakable_sentence'),
-    turnId: z.string(),
-    sentence: z.string(),
-  }),
-  z.object({
-    kind: z.literal('thought_delta'),
-    turnId: z.string(),
-    text: z.string(),
-  }),
-  z.object({
-    kind: z.literal('tool_update'),
-    turnId: z.string(),
-    toolName: z.string(),
-    status: z.string(),
-  }),
-  z.object({
-    kind: z.literal('mood_change'),
-    mood: AvatarMoodSchema,
-  }),
-  z.object({
-    kind: z.literal('permission_request'),
-    request: PermissionRequestSchema,
-  }),
-  z.object({
-    kind: z.literal('turn_complete'),
-    turnId: z.string(),
-    stopReason: z.string(),
-    usedTokens: z.number().optional(),
-    contextSize: z.number().optional(),
-  }),
+  GeminiTextDeltaEventSchema,
+  GeminiThoughtDeltaEventSchema,
+  GeminiToolUpdateEventSchema,
+  GeminiPermissionRequestEventSchema,
+  GeminiTurnCompleteEventSchema,
+  CompanionDisplayDeltaEventSchema,
+  CompanionMoodChangeEventSchema,
+  CompanionSpeakableUtteranceEventSchema,
+  CompanionTurnCompleteEventSchema,
+  CompanionErrorEventSchema,
   z.object({
     kind: z.literal('loops_updated'),
     loops: z.array(LoopJobSchema),

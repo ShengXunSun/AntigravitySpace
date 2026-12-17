@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CompanionReplyStreamParser,
   DualChannelStreamParser,
   sanitizeForSpeech,
   splitEnglishWordToSyllables,
+  stripIrodoriTags,
   tokenizeForBibibobo,
 } from '../src/speechFilter.js';
 
@@ -41,5 +43,67 @@ describe('DualChannelStreamParser', () => {
     expect(sanitizeForSpeech('**Meeting** at [Calendar](https://calendar.google.com) `3pm`')).toBe(
       'Meeting at Calendar',
     );
+  });
+});
+
+describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
+  it('keeps pure-kana Japanese lines and handles split mood tags in DualChannelStreamParser', () => {
+    const parser = new DualChannelStreamParser();
+    const a = parser.push('[mo');
+    const b = parser.push('od:happy] おはよう！カタカナ。');
+    expect(a.moods).toEqual([]);
+    expect(b.moods).toEqual(['happy']);
+    expect(b.speakableSentences).toEqual(['おはよう！カタカナ。']);
+    expect(tokenizeForBibibobo('おはよう', { splitEnglishSyllables: false })).toEqual([
+      'お',
+      'は',
+      'よ',
+      'う',
+    ]);
+  });
+
+  it('preserves Irodori free-form and scoped tags when preserveIrodoriTags is enabled', () => {
+    const raw = '[soft breathy giggle] ねえ、<whisper>ひみつだよ</whisper> <b>ok</b>';
+    expect(sanitizeForSpeech(raw, { preserveIrodoriTags: true })).toBe(
+      '[soft breathy giggle] ねえ、<whisper>ひみつだよ</whisper> ok',
+    );
+    expect(stripIrodoriTags('[cheerful]おはよう！<whisper>またね</whisper>')).toBe(
+      'おはよう！またね',
+    );
+  });
+
+  it('parses [mood], [SPEAK], [SUBTITLE], and suppresses chunk-split <memory_summary>', () => {
+    const parser = new CompanionReplyStreamParser();
+    const chunks = [
+      '[mo',
+      'od:happy]\n[SP',
+      'EAK][cheerful]おはよう！',
+      '<whisper>がんばろうね</whisper>[/SPE',
+      'AK]\n[SUB',
+      'TITLE]Morning! Let us do our best![/SUB',
+      'TITLE]\n<memory_',
+      'summary>User greeted Kotone [mood:neutral] in the morning.</memory_',
+      'summary>',
+    ];
+
+    let display = '';
+    const utterances: string[] = [];
+    const moods: string[] = [];
+    for (const chunk of chunks) {
+      const delta = parser.push(chunk);
+      display += delta.displayDelta;
+      utterances.push(...delta.speakableUtterances);
+      moods.push(...delta.moods);
+    }
+    const final = parser.flush();
+
+    expect(moods).toEqual(['happy']);
+    expect(display).toBe('Morning! Let us do our best!');
+    expect(display).not.toContain('memory_summary');
+    expect(display).not.toContain('User greeted');
+    expect(utterances).toEqual(['[cheerful]おはよう！<whisper>がんばろうね</whisper>']);
+    expect(final.mood).toBe('happy');
+    expect(final.displayText).toBe('Morning! Let us do our best!');
+    expect(final.memorySummary).toBe('User greeted Kotone [mood:neutral] in the morning.');
   });
 });

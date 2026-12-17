@@ -10,9 +10,14 @@ import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  DualChannelStreamParser,
+  CompanionReplyStreamParser,
+  stripIrodoriTags,
   type AuthMethod,
+  type AvatarMood,
+  type ChatChannel,
+  type CompanionServerEvent,
   type ContextUsage,
+  type GeminiServerEvent,
   type HistoryMessage,
   type ModelOption,
   type PermissionOption,
@@ -27,6 +32,7 @@ import {
   ASTRA_WORKSPACE_MCP_SERVER_NAME,
   ASTRA_WORKSPACE_READONLY_TOOLS,
 } from '../mcp/workspaceMcp.js';
+import { GEMINI_SYSTEM_PROMPT, STYLE_CAPTION_BY_MOOD } from './prompts.js';
 
 export interface AcpMcpServerConfig {
   readonly type: 'http';
@@ -54,8 +60,31 @@ export interface AcpProcessLike {
 
 export type AcpSpawner = (binary: string, args: string[], cwd: string) => AcpProcessLike;
 
+export interface AcpAutoApproveRule {
+  readonly serverName: string;
+  readonly tools: readonly string[];
+}
+
+export interface AcpRawTurnResult {
+  readonly turnId: string;
+  readonly rawText: string;
+  readonly stopReason: string;
+  readonly mood: AvatarMood;
+  readonly spokenText: string;
+  readonly displayText: string;
+  readonly memorySummary: string;
+  readonly contextUsage: ContextUsage;
+}
+
 export interface AcpClientOptions {
   readonly cwd: string;
+  readonly channel?: ChatChannel;
+  readonly systemPromptAppend?: string;
+  readonly enableSpeechParser?: boolean;
+  readonly denyUnexpectedPermissions?: boolean;
+  readonly suppressTurnCompleteEmit?: boolean;
+  readonly autoApproveMcpServers?: readonly AcpAutoApproveRule[];
+  readonly onSessionCreated?: (sessionId: string) => void;
   readonly binaryPath?: string;
   readonly spawner?: AcpSpawner;
   readonly defaultModel?: string;
@@ -65,16 +94,7 @@ export interface AcpClientOptions {
   readonly onEvent: (event: ServerEvent) => void;
 }
 
-const COMPANION_PERSONA = [
-  'You are Astra, a warm, witty, capable desktop AI companion speaking to the user inside a visual companion stage.',
-  'Start replies with one optional mood tag on the first line when appropriate: [mood:neutral], [mood:happy], [mood:thinking], [mood:surprised], or [mood:apologetic].',
-  'Keep conversational replies concise, lively, and natural to read alongside character speech blips.',
-  'You have an astra-workspace MCP server for Gmail, Google Calendar, Google Drive, Google Docs, and Google Sheets.',
-  'ALWAYS use the astra-workspace MCP tools (gmail_*, gcal_*, gdrive_*, gdocs_*, gsheets_*) for any email, calendar, Drive, Docs, or Sheets request. Never run standalone gmail, gcalendar, gdrive, gdocs, or gsheets shell commands because those hang outside Antigravity Desktop. If a service is not connected, tell the user to open Plugins & Connections in the top bar and click Connect.',
-  'You have an astra-loops MCP server with create_loop, list_loops, toggle_loop, and delete_loop tools backed by the user Loops panel.',
-  'Whenever the user asks to create, schedule, list, pause, resume, or delete a recurring loop task, cron job, or daily reminder, ALWAYS use the astra-loops MCP tools (such as create_loop) instead of the built-in schedule tool. Never use the built-in schedule tool for recurring user loops because it is session-only and does not appear in the Loops panel.',
-  'Always pass a valid IANA timezone name to create_loop (for example Asia/Hong_Kong for Hong Kong time).',
-].join(' ');
+
 
 const JsonRpcEnvelopeSchema = z.object({
   jsonrpc: z.string().optional(),
@@ -178,6 +198,9 @@ function extractConfigOptions(
 
 export class AcpClient {
   private readonly options: AcpClientOptions;
+  private readonly channel: ChatChannel;
+  private readonly speechEnabled: boolean;
+  private systemPromptAppend: string;
   private proc: AcpProcessLike | null = null;
   private nextId = 1;
   private readonly pending = new Map<number | string, PendingRpc>();
@@ -185,7 +208,9 @@ export class AcpClient {
     string,
     { readonly rpcId: number | string }
   >();
-  private readonly parser = new DualChannelStreamParser();
+  private readonly companionParser = new CompanionReplyStreamParser();
+  private activeTurnRawChunks: string[] = [];
+  private activeTurnMood: AvatarMood = 'neutral';
 
   private activeSessionId: string | null = null;
   private activeTurnId: string | null = null;
@@ -230,6 +255,32 @@ export class AcpClient {
 
   public constructor(options: AcpClientOptions) {
     this.options = options;
+    this.channel = options.channel ?? 'gemini';
+    this.speechEnabled =
+      this.channel === 'companion' && options.enableSpeechParser !== false;
+    this.systemPromptAppend =
+      options.systemPromptAppend ??
+      (this.channel === 'gemini' ? GEMINI_SYSTEM_PROMPT : '');
+  }
+
+  public getChannel(): ChatChannel {
+    return this.channel;
+  }
+
+  public isRunning(): boolean {
+    return this.proc !== null && !this.procExited;
+  }
+
+  public setSystemPromptAppend(text: string): void {
+    this.systemPromptAppend = text;
+  }
+
+  private emitGemini(event: GeminiServerEvent): void {
+    this.options.onEvent(event);
+  }
+
+  private emitCompanion(event: CompanionServerEvent): void {
+    this.options.onEvent(event);
   }
 
   public async start(): Promise<void> {
@@ -239,11 +290,13 @@ export class AcpClient {
     const binary = resolveAgyBinary(this.options.binaryPath);
     const spawner = this.options.spawner ?? defaultSpawn;
 
-    this.options.onEvent({
-      kind: 'status',
-      state: 'connecting',
-      message: 'Starting agy acp runtime...',
-    });
+    if (this.channel === 'gemini') {
+      this.options.onEvent({
+        kind: 'status',
+        state: 'connecting',
+        message: 'Starting agy acp runtime...',
+      });
+    }
 
     const proc = spawner(binary, ['acp'], this.options.cwd);
     this.proc = proc;
@@ -265,13 +318,21 @@ export class AcpClient {
       const errCode = 'code' in err ? (err as NodeJS.ErrnoException).code : undefined;
       if (errCode === 'ENOENT') {
         this.missingBinary = true;
-        this.options.onEvent({
-          kind: 'setup_required',
-          reason: 'agy_not_found',
-          message:
-            'Antigravity CLI (agy) is not installed on this computer. Install it once, then click Check Again.',
-          downloadUrl: 'https://antigravity.google/download',
-        });
+        if (this.channel === 'gemini') {
+          this.options.onEvent({
+            kind: 'setup_required',
+            reason: 'agy_not_found',
+            message:
+              'Antigravity CLI (agy) is not installed on this computer. Install it once, then click Check Again.',
+            downloadUrl: 'https://antigravity.google/download',
+          });
+        } else {
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_error',
+            message: 'Antigravity CLI (agy) is not installed on this computer.',
+          });
+        }
       }
     });
 
@@ -292,11 +353,19 @@ export class AcpClient {
         this.activeSessionId = null;
       }
       if (!this.stopping && !this.missingBinary) {
-        this.options.onEvent({
-          kind: 'status',
-          state: 'error',
-          message: `agy acp exited (${String(code)})`,
-        });
+        if (this.channel === 'gemini') {
+          this.options.onEvent({
+            kind: 'status',
+            state: 'error',
+            message: `agy acp exited (${String(code)})`,
+          });
+        } else {
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_error',
+            message: `Companion runtime exited (${String(code)})`,
+          });
+        }
       }
     });
 
@@ -306,7 +375,7 @@ export class AcpClient {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: 'astra-companion', version: '0.2.0' },
+      clientInfo: { name: 'antigravity-space', version: '2.0.0' },
     });
 
     this.parseInitializeCapabilities(initRaw);
@@ -317,12 +386,20 @@ export class AcpClient {
     } catch (err) {
       if (isAuthRequiredError(err)) {
         this.authRequired = true;
-        this.options.onEvent({
-          kind: 'auth_required',
-          authMethods: this.authMethods,
-          message: 'Sign in with your own Google account or Gemini API key to start chatting.',
-          authenticating: false,
-        });
+        if (this.channel === 'gemini') {
+          this.options.onEvent({
+            kind: 'auth_required',
+            authMethods: this.authMethods,
+            message: 'Sign in with your own Google account or Gemini API key to start chatting.',
+            authenticating: false,
+          });
+        } else {
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_error',
+            message: 'Sign in through the Gemini assistant panel before chatting with your companion.',
+          });
+        }
         return;
       }
       throw err;
@@ -409,16 +486,24 @@ export class AcpClient {
   }
 
   public async createNewSession(): Promise<string> {
+    if (!this.proc) {
+      await this.start();
+      if (this.activeSessionId) return this.activeSessionId;
+    }
     const raw = await this.rpc('session/new', {
       cwd: this.options.cwd,
       mcpServers: this.getMcpServersPayload(),
-      _meta: {
-        antigravity: {
-          systemPrompt: {
-            append: COMPANION_PERSONA,
-          },
-        },
-      },
+      ...(this.systemPromptAppend.trim().length > 0
+        ? {
+            _meta: {
+              antigravity: {
+                systemPrompt: {
+                  append: this.systemPromptAppend,
+                },
+              },
+            },
+          }
+        : {}),
     });
 
     const rec = asRecord(raw);
@@ -428,6 +513,7 @@ export class AcpClient {
     }
     this.activeSessionId = sessionId;
     this.resetContextUsage();
+    this.options.onSessionCreated?.(sessionId);
 
     const cfg = extractConfigOptions(rec?.configOptions);
     if (cfg.models.length > 0) this.models = cfg.models;
@@ -574,10 +660,35 @@ export class AcpClient {
     };
   }
 
+  public async closeActiveSession(): Promise<string | null> {
+    const sid = this.activeSessionId;
+    this.activeSessionId = null;
+    if (sid && this.proc && !this.procExited) {
+      await this.rpc('session/close', { sessionId: sid }, 2_000).catch(() => undefined);
+    }
+    return sid;
+  }
+
   public prompt(text: string): Promise<void> {
-    const task = this.turnQueue.then(() => this.runInteractiveTurn(text));
+    return this.promptWithResult(text).then(() => undefined);
+  }
+
+  public promptWithResult(text: string): Promise<AcpRawTurnResult> {
+    let outcome: AcpRawTurnResult = {
+      turnId: '',
+      rawText: '',
+      stopReason: 'error',
+      mood: 'neutral',
+      spokenText: '',
+      displayText: '',
+      memorySummary: '',
+      contextUsage: { ...this.contextUsage },
+    };
+    const task = this.turnQueue.then(async () => {
+      outcome = await this.runInteractiveTurn(text);
+    });
     this.turnQueue = task.catch(() => undefined);
-    return task;
+    return task.then(() => outcome);
   }
 
   public runSerializedBackgroundPrompt(promptText: string): Promise<string> {
@@ -747,9 +858,12 @@ export class AcpClient {
     }
   }
 
-  private async runInteractiveTurn(text: string): Promise<void> {
-    if (!this.proc || !this.activeSessionId) {
+  private async runInteractiveTurn(text: string): Promise<AcpRawTurnResult> {
+    if (!this.proc) {
       await this.start();
+    }
+    if (!this.activeSessionId && this.proc && !this.authRequired && !this.missingBinary) {
+      await this.createNewSession();
     }
     const sid = this.activeSessionId;
     if (!sid) throw new Error('ACP session is not ready');
@@ -757,7 +871,9 @@ export class AcpClient {
     const turnId = randomUUID();
     this.activeTurnId = turnId;
     this.lastUserPrompt = text;
-    this.parser.reset();
+    this.activeTurnRawChunks = [];
+    this.activeTurnMood = 'neutral';
+    this.companionParser.reset();
     const startedAtMs = performance.now();
 
     try {
@@ -770,39 +886,108 @@ export class AcpClient {
         180_000,
       );
       const durationSec = Math.max(0.05, (performance.now() - startedAtMs) / 1000);
-
-      for (const tailSentence of this.parser.flush()) {
-        this.options.onEvent({
-          kind: 'speakable_sentence',
-          turnId,
-          sentence: tailSentence,
-        });
-      }
-
       const rec = asRecord(rawResult);
       const stopReason = typeof rec?.stopReason === 'string' ? rec.stopReason : 'end_turn';
       this.applyTurnUsage(rec?.usage, durationSec);
+      const rawText = this.activeTurnRawChunks.join('');
+
+      if (this.channel === 'companion') {
+        const finalized = this.companionParser.flush();
+        this.activeTurnMood = finalized.mood;
+        if (this.speechEnabled) {
+          for (const utterance of finalized.speakableUtterances) {
+            this.emitCompanion({
+              channel: 'companion',
+              kind: 'companion_speakable_utterance',
+              turnId,
+              text: utterance,
+              styleCaption: STYLE_CAPTION_BY_MOOD[finalized.mood],
+              mood: finalized.mood,
+            });
+          }
+        }
+        if (!this.options.suppressTurnCompleteEmit) {
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_turn_complete',
+            turnId,
+            stopReason,
+            spokenText: finalized.spokenText,
+            displayText: finalized.displayText,
+            summary: finalized.memorySummary || undefined,
+            rotatedSession: false,
+          });
+        }
+        return {
+          turnId,
+          rawText,
+          stopReason,
+          mood: finalized.mood,
+          spokenText: finalized.spokenText,
+          displayText: finalized.displayText,
+          memorySummary: finalized.memorySummary,
+          contextUsage: { ...this.contextUsage },
+        };
+      }
+
       this.options.onEvent({
         kind: 'usage_updated',
         contextUsage: { ...this.contextUsage },
       });
-      this.options.onEvent({
+      this.emitGemini({
+        channel: 'gemini',
         kind: 'turn_complete',
         turnId,
         stopReason,
         usedTokens: this.usedTokens,
         contextSize: this.contextSize,
       });
-    } catch (err) {
-      this.options.onEvent({
-        kind: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      });
-      this.options.onEvent({
-        kind: 'turn_complete',
+      return {
         turnId,
+        rawText,
+        stopReason,
+        mood: 'neutral',
+        spokenText: '',
+        displayText: rawText,
+        memorySummary: '',
+        contextUsage: { ...this.contextUsage },
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (this.channel === 'companion') {
+        this.emitCompanion({
+          channel: 'companion',
+          kind: 'companion_error',
+          message,
+        });
+        if (!this.options.suppressTurnCompleteEmit) {
+          this.emitCompanion({
+            channel: 'companion',
+            kind: 'companion_turn_complete',
+            turnId,
+            stopReason: 'error',
+            rotatedSession: false,
+          });
+        }
+      } else {
+        this.options.onEvent({ kind: 'error', message });
+        this.emitGemini({
+          channel: 'gemini',
+          kind: 'turn_complete',
+          turnId,
+          stopReason: 'error',
+        });
+      }
+      return {
+        turnId,
+        rawText: this.activeTurnRawChunks.join(''),
         stopReason: 'error',
-      });
+        mood: this.activeTurnMood,
+        spokenText: '',
+        displayText: '',
+        memorySummary: '',
+        contextUsage: { ...this.contextUsage },
+      };
     } finally {
       this.activeTurnId = null;
     }
@@ -882,6 +1067,26 @@ export class AcpClient {
       );
     }
 
+    if (this.options.denyUnexpectedPermissions || this.channel === 'companion') {
+      const denyOption =
+        options.find((o) => o.kind === 'reject_once' || o.kind === 'reject_always') ??
+        options.find((o) => o.optionId.toLowerCase().includes('reject') || o.optionId.toLowerCase().includes('deny'));
+      logEvent('warn', 'acp_denied_unexpected_permission', {
+        channel: this.channel,
+        tool: typeof toolCall?.title === 'string' ? toolCall.title : 'unknown',
+      });
+      this.writeRaw({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          outcome: denyOption
+            ? { outcome: 'selected', optionId: denyOption.optionId }
+            : { outcome: 'cancelled' },
+        },
+      });
+      return;
+    }
+
     if (this.isAutoApprovedInternalMcpCall(toolCall)) {
       const allowOption =
         options.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ??
@@ -922,7 +1127,8 @@ export class AcpClient {
       description,
       options,
     };
-    this.options.onEvent({
+    this.emitGemini({
+      channel: 'gemini',
       kind: 'permission_request',
       request,
     });
@@ -966,10 +1172,12 @@ export class AcpClient {
         this.contextSize = update.size;
         this.contextUsage = { ...this.contextUsage, size: update.size };
       }
-      this.options.onEvent({
-        kind: 'usage_updated',
-        contextUsage: { ...this.contextUsage },
-      });
+      if (this.channel === 'gemini') {
+        this.options.onEvent({
+          kind: 'usage_updated',
+          contextUsage: { ...this.contextUsage },
+        });
+      }
       return;
     }
 
@@ -1020,22 +1228,46 @@ export class AcpClient {
     if (kind === 'agent_message_chunk') {
       const content = asRecord(update.content);
       if (content?.type === 'text' && typeof content.text === 'string') {
-        const split = this.parser.push(content.text);
-        for (const mood of split.moods) {
-          this.options.onEvent({ kind: 'mood_change', mood });
-        }
-        if (split.displayText.length > 0) {
-          this.options.onEvent({
+        this.activeTurnRawChunks.push(content.text);
+        if (this.channel === 'companion') {
+          const split = this.companionParser.push(content.text);
+          for (const mood of split.moods) {
+            this.activeTurnMood = mood;
+            this.emitCompanion({
+              channel: 'companion',
+              kind: 'companion_mood_change',
+              mood,
+            });
+          }
+          if (split.displayDelta.length > 0 || split.spokenPreviewDelta.length > 0) {
+            this.emitCompanion({
+              channel: 'companion',
+              kind: 'companion_display_delta',
+              turnId,
+              text: split.displayDelta,
+              ...(split.spokenPreviewDelta.length > 0
+                ? { spokenPreview: stripIrodoriTags(split.spokenPreviewDelta) }
+                : {}),
+            });
+          }
+          if (this.speechEnabled) {
+            for (const utterance of split.speakableUtterances) {
+              this.emitCompanion({
+                channel: 'companion',
+                kind: 'companion_speakable_utterance',
+                turnId,
+                text: utterance,
+                styleCaption: STYLE_CAPTION_BY_MOOD[this.activeTurnMood],
+                mood: this.activeTurnMood,
+              });
+            }
+          }
+        } else {
+          this.emitGemini({
+            channel: 'gemini',
             kind: 'text_delta',
             turnId,
-            text: split.displayText,
-          });
-        }
-        for (const sentence of split.speakableSentences) {
-          this.options.onEvent({
-            kind: 'speakable_sentence',
-            turnId,
-            sentence,
+            text: content.text,
           });
         }
       }
@@ -1043,9 +1275,11 @@ export class AcpClient {
     }
 
     if (kind === 'agent_thought_chunk') {
+      if (this.channel !== 'gemini') return;
       const content = asRecord(update.content);
       if (content?.type === 'text' && typeof content.text === 'string') {
-        this.options.onEvent({
+        this.emitGemini({
+          channel: 'gemini',
           kind: 'thought_delta',
           turnId,
           text: content.text,
@@ -1055,6 +1289,7 @@ export class AcpClient {
     }
 
     if (kind === 'tool_call' || kind === 'tool_call_update') {
+      if (this.channel !== 'gemini') return;
       this.detectFallbackScheduleCall(update);
       const title =
         typeof update.title === 'string' && update.title.length > 0
@@ -1063,7 +1298,8 @@ export class AcpClient {
             ? update.toolCallId
             : 'tool';
       const status = typeof update.status === 'string' ? update.status : 'running';
-      this.options.onEvent({
+      this.emitGemini({
+        channel: 'gemini',
         kind: 'tool_update',
         turnId,
         toolName: title,
@@ -1095,6 +1331,13 @@ export class AcpClient {
       (ASTRA_WORKSPACE_READONLY_TOOLS as readonly string[]).includes(toolName)
     ) {
       return true;
+    }
+    if (this.options.autoApproveMcpServers) {
+      for (const rule of this.options.autoApproveMcpServers) {
+        if (serverName === rule.serverName && rule.tools.includes(toolName)) {
+          return true;
+        }
+      }
     }
     return false;
   }

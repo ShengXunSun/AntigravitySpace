@@ -117,7 +117,7 @@ const TOOL_DEFINITIONS = [
         },
         announceAudio: {
           type: 'boolean',
-          description: 'Whether Astra should speak the loop result aloud (default true).',
+          description: 'Whether to speak the loop result aloud (default false).',
         },
       },
       required: ['name', 'cron', 'timezone', 'prompt'],
@@ -356,7 +356,7 @@ export function createLoopsMcpHandler(
               timezone: normalizedTz,
               prompt: rawArgs.prompt,
               announceAudio:
-                typeof rawArgs.announceAudio === 'boolean' ? rawArgs.announceAudio : true,
+                typeof rawArgs.announceAudio === 'boolean' ? rawArgs.announceAudio : false,
             });
             if (!validated.success) {
               sendRpcJson(res, 200, {

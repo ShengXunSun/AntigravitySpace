@@ -478,9 +478,31 @@ export function useCompanion(): CompanionController {
             });
             break;
 
-          case 'speakable_sentence':
-            setSubtitle(event.sentence);
-            voiceRef.current?.enqueue(event.sentence);
+          case 'companion_speakable_utterance':
+            setSubtitle(event.text);
+            voiceRef.current?.enqueue(event.text);
+            break;
+
+          case 'companion_mood_change':
+            setTurnState((prev) =>
+              reduceTurnState(prev, { kind: 'mood_updated', mood: event.mood }),
+            );
+            break;
+
+          case 'companion_display_delta':
+            if (event.text) {
+              setSubtitle((prev) => (prev ? `${prev}${event.text}` : event.text));
+            }
+            break;
+
+          case 'companion_turn_complete':
+            if (event.displayText) {
+              setSubtitle(event.displayText);
+            }
+            break;
+
+          case 'companion_error':
+            setErrorBanner(event.message);
             break;
 
           case 'thought_delta':
@@ -489,12 +511,6 @@ export function useCompanion(): CompanionController {
           case 'tool_update':
             setTurnState((prev) =>
               reduceTurnState(prev, { kind: 'tool_started', toolName: event.toolName }),
-            );
-            break;
-
-          case 'mood_change':
-            setTurnState((prev) =>
-              reduceTurnState(prev, { kind: 'mood_updated', mood: event.mood }),
             );
             break;
 

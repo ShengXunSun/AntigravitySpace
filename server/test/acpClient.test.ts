@@ -108,12 +108,13 @@ function createMockAcpProcess() {
 }
 
 describe('AcpClient', () => {
-  it('relays permission requests, mood cues, and dual-channel speakable sentences', async () => {
+  it('relays permission requests on the gemini channel and emits zero speech events', async () => {
     const events: ServerEvent[] = [];
     const mock = createMockAcpProcess();
 
     const client = new AcpClient({
       cwd: process.cwd(),
+      channel: 'gemini',
       spawner: () => mock.proc,
       onEvent: (ev) => {
         events.push(ev);
@@ -127,13 +128,42 @@ describe('AcpClient', () => {
     await client.prompt('Book a meeting');
 
     expect(events.some((e) => e.kind === 'permission_request')).toBe(true);
-    expect(events.some((e) => e.kind === 'mood_change' && e.mood === 'happy')).toBe(true);
-    expect(
-      events.filter((e) => e.kind === 'speakable_sentence').map((e) => e.sentence),
-    ).toEqual(['All set!', 'Meeting added.']);
+    expect(events.some((e) => e.kind === 'companion_speakable_utterance')).toBe(false);
+    expect(events.some((e) => e.kind === 'companion_mood_change')).toBe(false);
     expect(events.some((e) => e.kind === 'turn_complete' && e.stopReason === 'end_turn')).toBe(
       true,
     );
+
+    await client.stop();
+  });
+
+  it('auto-denies permission requests and emits mood and speakable utterances on the companion channel', async () => {
+    const events: ServerEvent[] = [];
+    const mock = createMockAcpProcess();
+
+    const client = new AcpClient({
+      cwd: process.cwd(),
+      channel: 'companion',
+      denyUnexpectedPermissions: true,
+      spawner: () => mock.proc,
+      onEvent: (ev) => {
+        events.push(ev);
+      },
+    });
+
+    await client.start();
+    await client.prompt('Hello Kotone');
+
+    expect(events.some((e) => e.kind === 'permission_request')).toBe(false);
+    expect(events.some((e) => e.kind === 'companion_mood_change' && e.mood === 'happy')).toBe(true);
+    expect(
+      events
+        .filter((e) => e.kind === 'companion_speakable_utterance')
+        .map((e) => e.text),
+    ).toEqual(['All set! Meeting added.']);
+    expect(
+      events.some((e) => e.kind === 'companion_turn_complete' && e.stopReason === 'end_turn'),
+    ).toBe(true);
 
     await client.stop();
   });

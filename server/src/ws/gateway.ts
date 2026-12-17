@@ -29,10 +29,17 @@ import {
   normalizeTimezone,
 } from '../mcp/loopsMcp.js';
 import {
+  SPACE_DAILY_MCP_SERVER_NAME,
+  SPACE_DAILY_MCP_TOOLS,
+  createSpaceMcpHandler,
+} from '../mcp/spaceMcp.js';
+import {
   ASTRA_WORKSPACE_MCP_SERVER_NAME,
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
 import { LoopRunner } from '../scheduler/loopRunner.js';
+import { ReminderRunner } from '../scheduler/reminderRunner.js';
+import { SpaceService } from '../space/spaceService.js';
 import { GoogleWorkspaceApis } from '../workspace/googleApis.js';
 import { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 import type { SecretBox } from '../workspace/secretBox.js';
@@ -45,6 +52,7 @@ export interface BridgeServerOptions {
   readonly webDistDir?: string;
   readonly secretBox?: SecretBox;
   readonly allowDevOrigin?: boolean;
+  readonly onReminderNotify?: (notification: { readonly title: string; readonly body: string }) => void;
   readonly acpSpawner?: AcpSpawner;
   readonly companionAcpSpawner?: AcpSpawner;
 }
@@ -155,8 +163,47 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     auth: workspaceAuth,
     apis: workspaceApis,
     authToken: mcpToken,
-    version: '0.2.0',
+    version: '2.0.0',
   });
+
+  const spaceService = new SpaceService({
+    dataDir: options.dataDir,
+    calendarApis: workspaceApis,
+    isCalendarConnected: () =>
+      workspaceAuth.getStatus().services.some((s) => s.id === 'gcalendar' && s.connected),
+    onSnapshotChange: (snapshot) => {
+      broadcast({
+        kind: 'space_updated',
+        snapshot,
+        hasLegacyData: spaceService.hasLegacyPluginData(),
+      });
+    },
+  });
+  await spaceService.init();
+
+  const handleSpaceMcp = createSpaceMcpHandler({
+    space: spaceService,
+    authToken: mcpToken,
+    version: '2.0.0',
+  });
+
+  const reminderRunner = new ReminderRunner({
+    store: spaceService.store,
+    logDir: join(options.dataDir, 'reminders'),
+    onNotify: ({ title, body, reminder }) => {
+      broadcast({
+        kind: 'space_reminder_fired',
+        key: reminder.key,
+        title,
+        body,
+        firedAt: new Date().toISOString(),
+      });
+      options.onReminderNotify?.({ title, body });
+    },
+  });
+  if (!options.acpSpawner) {
+    reminderRunner.start();
+  }
 
   const mirrorFallbackSchedule = async (call: DetectedScheduleCall): Promise<void> => {
     const existing = loops.findMatching(call.cron, call.prompt);
@@ -200,6 +247,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
     if (urlPath === '/mcp/workspace') {
       await handleWorkspaceMcp(req, res);
+      return;
+    }
+
+    if (urlPath === '/mcp/space') {
+      await handleSpaceMcp(req, res);
       return;
     }
 
@@ -324,6 +376,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     systemPromptAppend: GEMINI_SYSTEM_PROMPT,
     enableSpeechParser: false,
     spawner: options.acpSpawner,
+    autoApproveMcpServers: [
+      {
+        serverName: SPACE_DAILY_MCP_SERVER_NAME,
+        tools: SPACE_DAILY_MCP_TOOLS,
+      },
+    ],
     mcpServers: options.acpSpawner
       ? []
       : [
@@ -337,6 +395,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             type: 'http',
             name: ASTRA_WORKSPACE_MCP_SERVER_NAME,
             url: `${url}/mcp/workspace`,
+            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+          },
+          {
+            type: 'http',
+            name: SPACE_DAILY_MCP_SERVER_NAME,
+            url: `${url}/mcp/space`,
             headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
           },
         ],
@@ -368,6 +432,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     dataDir: options.dataDir,
     client: companionClient,
     onEvent: broadcast,
+    getDailySummary: () => spaceService.getCachedTodaySummary(),
   });
 
   const refreshPlugins = async (): Promise<CliPluginSummary[]> => {
@@ -447,6 +512,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       channel: 'companion',
       kind: 'companion_state',
       state: companionService.getSnapshot(),
+    });
+    const spaceSnap = await spaceService.getSnapshot();
+    send({
+      kind: 'space_updated',
+      snapshot: spaceSnap,
+      hasLegacyData: spaceService.hasLegacyPluginData(),
     });
     if (!cachedQuota && !options.acpSpawner) {
       void refreshQuota();
@@ -721,6 +792,51 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             await installAgyPlugin(acpClient.getBinaryPath(), cmd.target, options.cwd);
             await refreshPlugins();
             break;
+          case 'space_get_snapshot': {
+            const snapshot = await spaceService.getSnapshot(cmd.date);
+            ws.send(
+              JSON.stringify({
+                kind: 'space_updated',
+                snapshot,
+                hasLegacyData: spaceService.hasLegacyPluginData(),
+              }),
+            );
+            break;
+          }
+          case 'space_mutate':
+            await spaceService.mutate(cmd.mutation, cmd.snapshotDate);
+            break;
+          case 'space_refresh_weather':
+            await spaceService.refreshWeather(Boolean(cmd.force));
+            break;
+          case 'space_refresh_news':
+            await spaceService.refreshNews(Boolean(cmd.force));
+            break;
+          case 'space_sync_calendar':
+            await spaceService.syncCalendarFromGoogle(cmd.date);
+            break;
+          case 'space_geocode_city': {
+            const results = await spaceService.searchCity(cmd.query);
+            ws.send(
+              JSON.stringify({
+                kind: 'space_geocode_result',
+                query: cmd.query,
+                results,
+              }),
+            );
+            break;
+          }
+          case 'space_import_legacy': {
+            const outcome = await spaceService.importLegacyPluginData();
+            ws.send(
+              JSON.stringify({
+                kind: 'space_import_result',
+                imported: outcome.imported,
+                message: outcome.message,
+              }),
+            );
+            break;
+          }
           default: {
             const _exhaustive: never = cmd;
             return _exhaustive;
@@ -746,6 +862,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       if (closed) return;
       closed = true;
       loops.stopAll();
+      reminderRunner.stop();
       for (const ws of clients) {
         try {
           ws.terminate();
@@ -775,6 +892,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     forceStopSync(): void {
       closed = true;
       loops.stopAll();
+      reminderRunner.stop();
       for (const ws of clients) {
         try {
           ws.terminate();

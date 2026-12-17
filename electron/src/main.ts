@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification, safeStorage, shell } from 'electron';
 import { join } from 'node:path';
 import { startBridgeServer, type RunningBridge, type SecretBox } from '@astra/server';
 
@@ -69,6 +69,11 @@ async function createAppWindow(): Promise<void> {
     dataDir,
     webDistDir,
     secretBox: createElectronSecretBox(),
+    onReminderNotify: ({ title, body }) => {
+      if (Notification.isSupported()) {
+        new Notification({ title, body }).show();
+      }
+    },
   });
 
   if (shuttingDown) {

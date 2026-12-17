@@ -1,0 +1,223 @@
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import {
+  SpaceMutationSchema,
+  SpaceStore,
+  SpaceStoreStateSchema,
+  fetchNewsHeadlines,
+  fetchWeather,
+  formatLocalDate,
+  formatTemperature,
+  geocodeCity,
+  resolveDefaultDataDir,
+  type CalendarEventInput,
+  type GeocodedCity,
+  type SpaceMutation,
+  type SpaceSnapshot,
+} from '@daily-space/core';
+import { fetchGoogleCalendarEventsForDate, type CalendarListClient } from './calendarSync.js';
+import { createDnsSafeFetch, type DnsLookupFn } from './dnsGuard.js';
+
+export interface SpaceServiceOptions {
+  readonly dataDir: string;
+  readonly calendarApis?: CalendarListClient;
+  readonly isCalendarConnected?: () => boolean;
+  readonly fetchImpl?: typeof fetch;
+  readonly dnsLookupFn?: DnsLookupFn;
+  readonly now?: () => Date;
+  readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+}
+
+export class SpaceService {
+  public readonly store: SpaceStore;
+  private readonly calendarApis?: CalendarListClient;
+  private readonly isCalendarConnected?: () => boolean;
+  private readonly fetchImpl: typeof fetch;
+  private readonly newsFetchImpl: typeof fetch;
+  private readonly now: () => Date;
+  private readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+  private cachedTodaySummary = '';
+
+  public constructor(options: SpaceServiceOptions) {
+    this.store = new SpaceStore(options.dataDir);
+    this.calendarApis = options.calendarApis;
+    this.isCalendarConnected = options.isCalendarConnected;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.newsFetchImpl = createDnsSafeFetch(this.fetchImpl, options.dnsLookupFn);
+    this.now = options.now ?? (() => new Date());
+    this.onSnapshotChange = options.onSnapshotChange;
+  }
+
+  public async init(): Promise<SpaceSnapshot> {
+    const snap = await this.store.getSnapshot({ now: this.now() });
+    this.updateCachedSummary(snap);
+    return snap;
+  }
+
+  public getCachedTodaySummary(): string {
+    return this.cachedTodaySummary;
+  }
+
+  public hasLegacyPluginData(sourceDir: string = resolveDefaultDataDir()): boolean {
+    const src = join(sourceDir, 'spaces.json');
+    return src !== this.store.statePath && existsSync(src);
+  }
+
+  public async importLegacyPluginData(
+    sourceDir: string = resolveDefaultDataDir(),
+  ): Promise<{ readonly imported: boolean; readonly message: string; readonly snapshot: SpaceSnapshot }> {
+    const src = join(sourceDir, 'spaces.json');
+    if (src === this.store.statePath || !existsSync(src)) {
+      const snapshot = await this.getSnapshot();
+      return { imported: false, message: 'No legacy Daily Space data found.', snapshot };
+    }
+    const raw = await readFile(src, 'utf8');
+    const parsed = SpaceStoreStateSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      const snapshot = await this.getSnapshot();
+      return { imported: false, message: 'Legacy spaces.json failed schema validation.', snapshot };
+    }
+    await mkdir(dirname(this.store.statePath), { recursive: true });
+    await copyFile(src, this.store.statePath);
+    const snapshot = await this.getSnapshot();
+    this.onSnapshotChange?.(snapshot);
+    return { imported: true, message: 'Imported legacy Daily Space data.', snapshot };
+  }
+
+  public async getSnapshot(date?: string): Promise<SpaceSnapshot> {
+    const snapshot = await this.store.getSnapshot({ date, now: this.now() });
+    if (snapshot.date === snapshot.todayDate) {
+      this.updateCachedSummary(snapshot);
+    }
+    return snapshot;
+  }
+
+  public async mutate(rawMutation: SpaceMutation, snapshotDate?: string): Promise<SpaceSnapshot> {
+    const mutation = SpaceMutationSchema.parse(rawMutation);
+    await this.store.mutate(mutation, this.now().toISOString());
+    const targetDate =
+      snapshotDate ?? ('date' in mutation ? mutation.date : 'toDate' in mutation ? mutation.toDate : undefined);
+    const snapshot = await this.getSnapshot(targetDate);
+    this.onSnapshotChange?.(snapshot);
+    return snapshot;
+  }
+
+  public async mutateMany(mutations: readonly SpaceMutation[], snapshotDate?: string): Promise<SpaceSnapshot> {
+    const nowIso = this.now().toISOString();
+    for (const m of mutations) {
+      await this.store.mutate(SpaceMutationSchema.parse(m), nowIso);
+    }
+    const snapshot = await this.getSnapshot(snapshotDate);
+    this.onSnapshotChange?.(snapshot);
+    return snapshot;
+  }
+
+  public async refreshWeather(force = false): Promise<SpaceSnapshot> {
+    const [state, cache] = await Promise.all([this.store.loadState(), this.store.loadCache()]);
+    const weather = await fetchWeather(
+      {
+        locationName: state.settings.locationName,
+        latitude: state.settings.latitude,
+        longitude: state.settings.longitude,
+      },
+      {
+        fetchImpl: this.fetchImpl,
+        now: this.now(),
+        cached: cache.weather,
+        force,
+      },
+    );
+    await this.store.saveCache({ ...cache, weather });
+    const snapshot = await this.getSnapshot();
+    this.onSnapshotChange?.(snapshot);
+    return snapshot;
+  }
+
+  public async refreshNews(force = false): Promise<SpaceSnapshot> {
+    const [state, cache] = await Promise.all([this.store.loadState(), this.store.loadCache()]);
+    const result = await fetchNewsHeadlines(state.newsLinks, {
+      fetchImpl: this.newsFetchImpl,
+      now: this.now(),
+      cached: cache.news.headlines,
+      cachedAt: cache.news.fetchedAt,
+      force,
+    });
+    await this.store.saveCache({
+      ...cache,
+      news: {
+        fetchedAt: result.fetchedAt,
+        headlines: [...result.headlines],
+        errors: [...result.errors],
+      },
+    });
+    const snapshot = await this.getSnapshot();
+    this.onSnapshotChange?.(snapshot);
+    return snapshot;
+  }
+
+  public async searchCity(query: string): Promise<GeocodedCity[]> {
+    const results = await geocodeCity(query, { fetchImpl: this.fetchImpl });
+    return [...results];
+  }
+
+  public async syncCalendarFromGoogle(date?: string): Promise<SpaceSnapshot> {
+    if (!this.calendarApis || (this.isCalendarConnected && !this.isCalendarConnected())) {
+      throw new Error('Google Calendar is not connected. Open Plugins and connect Google Calendar first.');
+    }
+    const state = await this.store.loadState();
+    const targetDate = date ?? formatLocalDate(this.now(), state.settings.timezone);
+    const events = await fetchGoogleCalendarEventsForDate({
+      apis: this.calendarApis,
+      date: targetDate,
+      timezone: state.settings.timezone,
+    });
+    return this.syncCalendarEvents(targetDate, events);
+  }
+
+  public async syncCalendarEvents(
+    date: string,
+    events: readonly CalendarEventInput[],
+  ): Promise<SpaceSnapshot> {
+    return this.mutate(
+      {
+        kind: 'sync_calendar',
+        date,
+        events: [...events],
+        syncedAt: this.now().toISOString(),
+      },
+      date,
+    );
+  }
+
+  private updateCachedSummary(snapshot: SpaceSnapshot): void {
+    const parts: string[] = [
+      `Date: ${snapshot.todayDate} (${snapshot.nowAndNext.currentTime} ${snapshot.settings.timezone})`,
+    ];
+    if (snapshot.weather) {
+      parts.push(
+        `Weather: ${snapshot.weather.locationName} ${formatTemperature(snapshot.weather.temperatureC, snapshot.settings.tempUnit)} ${snapshot.weather.conditionLabel}`,
+      );
+    }
+    if (snapshot.nowAndNext.activeBlock) {
+      const b = snapshot.nowAndNext.activeBlock;
+      parts.push(`Now: ${b.startTime}-${b.endTime} ${b.title}`);
+    } else if (snapshot.nowAndNext.nextBlock) {
+      const b = snapshot.nowAndNext.nextBlock;
+      parts.push(`Next: ${b.startTime}-${b.endTime} ${b.title}`);
+    }
+    const openGoals = snapshot.plan.goals.filter((g) => !g.done);
+    if (snapshot.plan.goals.length > 0) {
+      const done = snapshot.plan.goals.length - openGoals.length;
+      const titles = openGoals
+        .slice(0, 3)
+        .map((g) => g.title)
+        .join(', ');
+      parts.push(`Goals: ${done}/${snapshot.plan.goals.length} done${titles ? ` (open: ${titles})` : ''}`);
+    }
+    if (snapshot.plan.calendarEvents.length > 0) {
+      parts.push(`Calendar events today: ${snapshot.plan.calendarEvents.length}`);
+    }
+    this.cachedTodaySummary = parts.join(' | ');
+  }
+}

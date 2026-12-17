@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  GeocodedCitySchema,
+  LocalDateSchema,
+  SpaceMutationSchema,
+  SpaceSnapshotSchema,
+} from '@daily-space/core/schema';
 
 export const ChatChannelSchema = z.enum(['gemini', 'companion']);
 export type ChatChannel = z.infer<typeof ChatChannelSchema>;
@@ -442,6 +448,34 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     kind: z.literal('plugin_install'),
     target: z.string().trim().min(1),
   }),
+  z.object({
+    kind: z.literal('space_get_snapshot'),
+    date: LocalDateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('space_mutate'),
+    mutation: SpaceMutationSchema,
+    snapshotDate: LocalDateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('space_refresh_weather'),
+    force: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_refresh_news'),
+    force: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_sync_calendar'),
+    date: LocalDateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('space_geocode_city'),
+    query: z.string().trim().min(1).max(120),
+  }),
+  z.object({
+    kind: z.literal('space_import_legacy'),
+  }),
 ]);
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;
 
@@ -637,6 +671,28 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     summary: z.string(),
     announceAudio: z.boolean(),
     ranAt: z.string(),
+  }),
+  z.object({
+    kind: z.literal('space_updated'),
+    snapshot: SpaceSnapshotSchema,
+    hasLegacyData: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_geocode_result'),
+    query: z.string(),
+    results: z.array(GeocodedCitySchema),
+  }),
+  z.object({
+    kind: z.literal('space_reminder_fired'),
+    key: z.string(),
+    title: z.string(),
+    body: z.string(),
+    firedAt: z.string(),
+  }),
+  z.object({
+    kind: z.literal('space_import_result'),
+    imported: z.boolean(),
+    message: z.string(),
   }),
   z.object({
     kind: z.literal('status'),

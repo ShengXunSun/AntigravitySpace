@@ -506,6 +506,10 @@ export function useCompanion(): CompanionController {
             break;
 
           case 'companion_state':
+          case 'space_updated':
+          case 'space_geocode_result':
+          case 'space_reminder_fired':
+          case 'space_import_result':
             break;
 
           case 'thought_delta':

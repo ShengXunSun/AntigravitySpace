@@ -22,6 +22,11 @@ import {
 } from '../acp/plugins.js';
 import { deleteAgyConversation, fetchAgyPlanQuota } from '../acp/quota.js';
 import { SessionTitleStore } from '../acp/sessionTitles.js';
+import {
+  GakumasAssetCache,
+  createGakumasRoutesHandler,
+  serveCachedKey,
+} from '../gakumas/assetCache.js';
 import { logEvent } from '../logger.js';
 import {
   ASTRA_LOOPS_MCP_SERVER_NAME,
@@ -57,6 +62,7 @@ export interface BridgeServerOptions {
   readonly onReminderNotify?: (notification: { readonly title: string; readonly body: string }) => void;
   readonly acpSpawner?: AcpSpawner;
   readonly companionAcpSpawner?: AcpSpawner;
+  readonly gakumasExtraReadRoots?: readonly string[];
 }
 
 export interface RunningBridge {
@@ -69,14 +75,26 @@ export interface RunningBridge {
 const MIME_BY_EXT: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.vmd': 'application/octet-stream',
+  '.wasm': 'application/wasm',
+  '.obj': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
 };
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
@@ -192,6 +210,20 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   const ttsStore = new TtsConfigStore(options.dataDir, options.secretBox);
   const handleTtsRoute = createTtsRoutesHandler({ store: ttsStore });
 
+  const envGakumasRoots = (process.env.GAKUMAS_LOCAL_LIBRARY ?? '')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const gakumasStageDir = options.webDistDir
+    ? join(options.webDistDir, 'gakumas-stage')
+    : join(options.cwd, 'third_party', 'gakumas-stage');
+  const gakumasCache = new GakumasAssetCache({
+    stageDir: gakumasStageDir,
+    cacheDir: join(options.dataDir, 'gakumas-cache'),
+    extraReadRoots: [...(options.gakumasExtraReadRoots ?? []), ...envGakumasRoots],
+  });
+  const handleGakumasRoute = createGakumasRoutesHandler(gakumasCache);
+
   const reminderRunner = new ReminderRunner({
     store: spaceService.store,
     logDir: join(options.dataDir, 'reminders'),
@@ -299,6 +331,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       return;
     }
 
+    if (await handleGakumasRoute(req, res, urlPath, cors)) {
+      return;
+    }
+
     if (urlPath === '/api/upload/wallpaper' && req.method === 'POST') {
       try {
         const body = await readBody(req, MAX_UPLOAD_BYTES);
@@ -348,18 +384,47 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       return;
     }
 
-    if (options.webDistDir && req.method === 'GET') {
+    if (options.webDistDir && (req.method === 'GET' || req.method === 'HEAD')) {
       const rootDir = resolve(options.webDistDir);
-      const targetRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      let decodedPath = urlPath;
+      try {
+        decodedPath = decodeURIComponent(urlPath);
+      } catch {
+        res.writeHead(400);
+        res.end('Bad request');
+        return;
+      }
+      const targetRel = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
       let candidate = resolve(rootDir, targetRel);
-      if ((candidate !== rootDir && !candidate.startsWith(rootDir + sep)) || !existsSync(candidate)) {
+      const insideRoot = candidate === rootDir || candidate.startsWith(rootDir + sep);
+      const isGakumasPath = decodedPath.startsWith('/gakumas-stage/');
+      if (!insideRoot) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      if (!existsSync(candidate)) {
+        if (isGakumasPath) {
+          const manifestKey = decodedPath.slice('/gakumas-stage/'.length);
+          if (gakumasCache.getManifestEntry(manifestKey)) {
+            await serveCachedKey(gakumasCache, req, res, manifestKey, cors);
+            return;
+          }
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
+          return;
+        }
         candidate = join(rootDir, 'index.html');
       }
       if (existsSync(candidate)) {
         const content = await readFile(candidate);
         const mime = MIME_BY_EXT[extname(candidate).toLowerCase()] ?? 'application/octet-stream';
-        res.writeHead(200, { 'Content-Type': mime });
-        res.end(content);
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Content-Length': String(content.byteLength),
+        });
+        if (req.method === 'HEAD') res.end();
+        else res.end(content);
         return;
       }
     }

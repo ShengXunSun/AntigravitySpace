@@ -21,3 +21,5 @@ reminder-log.json
 *.safetensors
 *.exe
 *.wav
+*.vmd
+gakumas-cache/

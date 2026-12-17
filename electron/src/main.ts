@@ -63,11 +63,15 @@ async function createAppWindow(): Promise<void> {
   const dataDir = join(app.getPath('userData'), 'antigravity-space');
   const cwd = process.env.ASTRA_CWD ?? (app.isPackaged ? app.getPath('home') : process.cwd());
 
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR?.trim();
+  const gakumasExtraReadRoots = portableDir ? [join(portableDir, 'gakumas-cache')] : [];
+
   bridge = await startBridgeServer({
     port: 0,
     cwd,
     dataDir,
     webDistDir,
+    gakumasExtraReadRoots,
     secretBox: createElectronSecretBox(),
     onReminderNotify: ({ title, body }) => {
       if (Notification.isSupported()) {

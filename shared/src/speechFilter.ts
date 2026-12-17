@@ -32,6 +32,7 @@ const MOOD_TAG_PATTERN = /\[mood:([a-z]+)\]\s*/gi;
 const CUE_TAG_PATTERN = /\[cue:[^\]\r\n]{0,48}\]\s*/gi;
 const SENTENCE_END_PATTERN = /^([\s\S]*?(?:\.\.\.|……|[.!?。！？\n]+))(\s+|$)/;
 const SPEAKABLE_CHAR_PATTERN = /[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]/;
+const JAPANESE_CHAR_PATTERN = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]/;
 const MEMORY_SUMMARY_PATTERN = /<memory_summary\b[^>]*>[\s\S]*?<\/memory_summary>/gi;
 const IRODORI_SCOPED_TAG_PATTERN =
   /<(\/?)(whisper|emphasis|soft|fast|slow|stress|forceful)\s*>/gi;
@@ -77,6 +78,10 @@ export function sanitizeForSpeech(
   }
 
   return out.replace(/\s+/g, ' ').trim();
+}
+
+export function hasJapaneseText(raw: string): boolean {
+  return JAPANESE_CHAR_PATTERN.test(stripIrodoriTags(raw));
 }
 
 export function splitEnglishWordToSyllables(word: string): readonly string[] {
@@ -417,7 +422,7 @@ export class CompanionReplyStreamParser {
       speakableUtterances.push(fromSpeak);
     } else if (!this.sawStructuredTag) {
       const fallback = sanitizeForSpeech(this.freeRaw, { preserveIrodoriTags: true });
-      if (fallback.length > 0 && SPEAKABLE_CHAR_PATTERN.test(fallback)) {
+      if (fallback.length > 0 && hasJapaneseText(fallback)) {
         speakableUtterances.push(fallback);
         this.spokenRaw = fallback;
       }
@@ -454,7 +459,7 @@ export class CompanionReplyStreamParser {
   private finalizeSpokenIfReady(): string | null {
     if (this.spokenEmitted) return null;
     const cleaned = sanitizeForSpeech(this.spokenRaw, { preserveIrodoriTags: true });
-    if (cleaned.length > 0 && SPEAKABLE_CHAR_PATTERN.test(cleaned)) {
+    if (cleaned.length > 0 && hasJapaneseText(cleaned)) {
       this.spokenEmitted = true;
       return cleaned;
     }

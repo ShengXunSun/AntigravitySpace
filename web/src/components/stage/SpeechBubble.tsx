@@ -1,4 +1,4 @@
-import { stripIrodoriTags } from '@astra/shared';
+import { hasJapaneseText, stripIrodoriTags } from '@astra/shared';
 import {
   stripMemorySummaryForUi,
   type CompanionBubbleState,
@@ -32,7 +32,8 @@ export function SpeechBubble({
   const hasDistinctSubtitle =
     showSubtitles && subtitle.length > 0 && spoken.length > 0 && subtitle !== spoken;
   const primaryLine = spoken || subtitle;
-  const canReplay = (bubble.spokenRaw || spoken || subtitle).length > 0 && phase !== 'thinking';
+  const canReplay =
+    hasJapaneseText(bubble.spokenRaw || spoken || subtitle) && phase !== 'thinking';
 
   if (!primaryLine && phase !== 'thinking' && !companionError) {
     return null;

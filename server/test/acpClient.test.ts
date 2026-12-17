@@ -70,7 +70,10 @@ function createMockAcpProcess() {
                 sessionId: 'sess-1',
                 update: {
                   sessionUpdate: 'agent_message_chunk',
-                  content: { type: 'text', text: '[mood:happy] All set! Meeting added.' },
+                  content: {
+                    type: 'text',
+                    text: '[mood:happy] 準備ばっちりだよ、プロデューサー！予定を追加したね。',
+                  },
                 },
               },
             }) + '\n',
@@ -160,7 +163,7 @@ describe('AcpClient', () => {
       events
         .filter((e) => e.kind === 'companion_speakable_utterance')
         .map((e) => e.text),
-    ).toEqual(['All set! Meeting added.']);
+    ).toEqual(['準備ばっちりだよ、プロデューサー！予定を追加したね。']);
     expect(
       events.some((e) => e.kind === 'companion_turn_complete' && e.stopReason === 'end_turn'),
     ).toBe(true);

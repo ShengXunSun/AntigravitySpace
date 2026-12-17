@@ -120,7 +120,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
   const handleSavePersona = () => {
     props.onSavePersona({
       ...personaDraft,
-      name: personaDraft.name.trim() || 'Producer',
+      name: personaDraft.name.trim() || 'プロデューサー',
       updatedAt: new Date().toISOString(),
     });
     flash('Persona saved.');

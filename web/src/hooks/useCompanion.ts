@@ -6,6 +6,7 @@ import {
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
+  hasJapaneseText,
   pickCueFromPool,
   reduceTurnState,
   stripIrodoriTags,
@@ -219,7 +220,7 @@ export function stripMemorySummaryForUi(text: string): string {
 
 export function formatGreeting(template: string, charName: string, userName: string): string {
   const safeChar = charName.trim() || 'Kotone';
-  const safeUser = userName.trim() || 'Producer';
+  const safeUser = userName.trim() || 'プロデューサー';
   return template
     .replace(/\{\{\s*char\s*\}\}/gi, safeChar)
     .replace(/\{\{\s*user\s*\}\}/gi, safeUser)
@@ -345,10 +346,11 @@ function buildBubbleFromState(state: CompanionStateSnapshot): CompanionBubbleSta
   }
   const greeting = formatGreeting(state.card.firstMessage, state.card.name, state.persona.name);
   if (greeting) {
+    const speakableGreeting = hasJapaneseText(greeting) ? greeting : '';
     return {
       turnId: 'greeting',
-      spokenPreview: '',
-      spokenRaw: greeting,
+      spokenPreview: speakableGreeting,
+      spokenRaw: speakableGreeting,
       displayText: greeting,
       mood: 'happy',
     };
@@ -679,15 +681,18 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       ]);
       if (item.announceAudio) {
         const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
+        const spokenNotice = hasJapaneseText(item.summary)
+          ? `プロデューサー、${item.summary.slice(0, 120)}`
+          : 'プロデューサー、予定していたループタスクが完了したよ！';
         setCompanionBubble({
           turnId: item.id,
-          spokenPreview: line,
-          spokenRaw: line,
+          spokenPreview: spokenNotice,
+          spokenRaw: spokenNotice,
           displayText: line,
           mood: 'happy',
         });
         voiceRef.current?.enqueue({
-          text: `${item.jobName}! ${item.summary.slice(0, 120)}`,
+          text: spokenNotice,
           mood: 'happy',
         });
       }
@@ -1414,7 +1419,12 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const replayCompanionBubble = useCallback(() => {
     const bubble = companionBubbleRef.current;
-    const text = (bubble.spokenRaw || bubble.spokenPreview || bubble.displayText).trim();
+    const candidate = (bubble.spokenRaw || bubble.spokenPreview).trim();
+    const text = hasJapaneseText(candidate)
+      ? candidate
+      : hasJapaneseText(bubble.displayText)
+        ? bubble.displayText.trim()
+        : '';
     if (!text) return;
     voiceRef.current?.interrupt();
     voiceRef.current?.enqueue({
@@ -1685,12 +1695,12 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       triggerCue(cue);
       setCompanionBubble({
         turnId: `quip-${Date.now()}`,
-        spokenPreview: '',
-        spokenRaw: next.text,
-        displayText: next.text,
+        spokenPreview: next.spoken,
+        spokenRaw: next.spoken,
+        displayText: next.subtitle,
         mood,
       });
-      voiceRef.current?.enqueue({ text: next.text, mood });
+      voiceRef.current?.enqueue({ text: next.spoken, mood });
     },
     [triggerCue],
   );

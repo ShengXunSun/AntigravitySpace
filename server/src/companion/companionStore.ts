@@ -57,11 +57,17 @@ export class CompanionStore {
     const defLive = createDefaultLiveState();
     const saved = readJsonSafeSync<Partial<StoredCompanionData>>(this.filePath);
 
-    const cards =
+    const rawCards =
       Array.isArray(saved?.cards) && saved.cards.length > 0 ? saved.cards : [defCard];
-    const persona: UserPersona = saved?.persona?.name
-      ? { ...defPersona, ...saved.persona }
-      : defPersona;
+    const cards = rawCards.map((card) =>
+      card.id === defCard.id && card.updatedAt === defCard.updatedAt ? defCard : card,
+    );
+    const isUntouchedLegacyPersona =
+      saved?.persona?.name === 'Producer' && saved.persona.updatedAt === defPersona.updatedAt;
+    const persona: UserPersona =
+      saved?.persona?.name && !isUntouchedLegacyPersona
+        ? { ...defPersona, ...saved.persona }
+        : defPersona;
     const memories = Array.isArray(saved?.memories) ? saved.memories : [];
     const config: CompanionMemoryConfig = { ...defConfig, ...(saved?.config ?? {}) };
     const firstCardId = cards[0]?.id ?? defCard.id;

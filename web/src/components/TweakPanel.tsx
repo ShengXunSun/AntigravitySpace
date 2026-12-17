@@ -762,8 +762,8 @@ export function TweakPanel(props: TweakPanelProps) {
                     className="btn-primary"
                     onClick={() =>
                       props.onTestVoice(
-                        '[cheerful]おはよう！今日もいっしょにがんばろうね！',
-                        'Good morning! Let us do our best together today!',
+                        '[cheerful]おはよう、プロデューサー！今日もいっしょにがんばろうね！',
+                        'Good morning, プロデューサー! Let us do our best together today!',
                       )
                     }
                   >
@@ -849,7 +849,10 @@ export function TweakPanel(props: TweakPanelProps) {
                     type="button"
                     className="btn-primary"
                     onClick={() =>
-                      props.onTestVoice('おはよう！今日もがんばろうね！', 'Good morning!')
+                      props.onTestVoice(
+                        'おはよう、プロデューサー！今日もがんばろうね！',
+                        'Good morning, プロデューサー!',
+                      )
                     }
                   >
                     Test voice

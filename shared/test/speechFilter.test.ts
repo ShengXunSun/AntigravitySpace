@@ -137,4 +137,20 @@ describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
     expect(utterances.join(' ')).not.toContain('cue:');
     expect(utterances.join(' ')).not.toContain('secret_dance');
   });
+
+  it('suppresses English-only text from companion speakableUtterances so TTS stays Japanese-only', () => {
+    const parser1 = new CompanionReplyStreamParser();
+    const d1 = parser1.push('Hello Producer, how are you doing today?');
+    const f1 = parser1.flush();
+    expect(d1.speakableUtterances).toEqual([]);
+    expect(f1.speakableUtterances).toEqual([]);
+    expect(f1.displayText).toBe('Hello Producer, how are you doing today?');
+
+    const parser2 = new CompanionReplyStreamParser();
+    const d2 = parser2.push('[SPEAK][cheerful]Hello there![/SPEAK][SUBTITLE]Hello there![/SUBTITLE]');
+    const f2 = parser2.flush();
+    expect(d2.speakableUtterances).toEqual([]);
+    expect(f2.speakableUtterances).toEqual([]);
+    expect(f2.displayText).toBe('Hello there!');
+  });
 });

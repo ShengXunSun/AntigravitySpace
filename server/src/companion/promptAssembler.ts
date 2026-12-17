@@ -72,7 +72,7 @@ export function assembleL1SystemPrompt(params: {
   const { card, persona, pinnedMemories, config, now } = params;
   const macros: MacroValues = {
     char: card.name,
-    user: persona.name || 'User',
+    user: persona.name || 'プロデューサー',
     persona: persona.description,
     scenario: card.scenario,
     now,
@@ -145,7 +145,7 @@ export function assembleTurnPrompt(params: {
 
   const macros: MacroValues = {
     char: card.name,
-    user: persona.name || 'User',
+    user: persona.name || 'プロデューサー',
     persona: persona.description,
     scenario: card.scenario,
     now,

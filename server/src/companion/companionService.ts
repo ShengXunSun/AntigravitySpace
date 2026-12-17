@@ -136,7 +136,7 @@ export class CompanionService {
 
     const resumeBlock =
       rotatedSession && turns.length > 0
-        ? this.log.formatForResume(turns, card.name, persona.name || 'User', {
+        ? this.log.formatForResume(turns, card.name, persona.name || 'プロデューサー', {
             recentFullFloors: config.recentFullFloors,
             maxResumeTokens: config.maxResumeTokens,
             summaryLengthHint: config.summaryLengthHint,
@@ -174,7 +174,7 @@ export class CompanionService {
     if (result.stopReason !== 'error' || result.displayText || result.spokenText) {
       const saved = this.log.appendTurn(storyKey, {
         turnId: result.turnId || `turn-${Date.now()}`,
-        userName: persona.name || 'User',
+        userName: persona.name || 'プロデューサー',
         userMessage: trimmed,
         spokenText: result.spokenText,
         displayText: result.displayText,

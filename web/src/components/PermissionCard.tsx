@@ -1,4 +1,4 @@
-import type { PermissionRequest } from '@astra/shared';
+import type { PermissionRequest } from '@antigravity-space/shared';
 
 export interface PermissionCardProps {
   readonly request: PermissionRequest;

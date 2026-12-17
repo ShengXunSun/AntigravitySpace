@@ -3,9 +3,9 @@ import { z } from 'zod';
 import type { GoogleWorkspaceApis } from '../workspace/googleApis.js';
 import type { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 
-export const ASTRA_WORKSPACE_MCP_SERVER_NAME = 'astra-workspace';
+export const SPACE_WORKSPACE_MCP_SERVER_NAME = 'space-workspace';
 
-export const ASTRA_WORKSPACE_READONLY_TOOLS = [
+export const SPACE_WORKSPACE_READONLY_TOOLS = [
   'workspace_connection_status',
   'gmail_list_labels',
   'gmail_search',
@@ -426,7 +426,7 @@ const TOOL_DEFINITIONS = [
 ] as const;
 
 const MCP_INSTRUCTIONS = [
-  'Use astra-workspace MCP tools for ALL Gmail, Google Calendar, Google Drive, Google Docs, and Google Sheets requests.',
+  'Use space-workspace MCP tools for ALL Gmail, Google Calendar, Google Drive, Google Docs, and Google Sheets requests.',
   'Never run standalone gmail, gcalendar, gdrive, gdocs, or gsheets shell commands because they hang outside Antigravity Desktop.',
   'If a tool reports a service is not connected, ask the user to open Plugins & Connections in the top bar and click Connect.',
 ].join(' ');
@@ -453,7 +453,7 @@ function sendRpcJson(
   res: ServerResponse,
   status: number,
   body: unknown,
-  sessionId = 'astra-workspace-1',
+  sessionId = 'space-workspace-1',
 ): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -564,7 +564,7 @@ export function createWorkspaceMcpHandler(
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: ASTRA_WORKSPACE_MCP_SERVER_NAME, version },
+          serverInfo: { name: SPACE_WORKSPACE_MCP_SERVER_NAME, version },
           instructions: MCP_INSTRUCTIONS,
         },
       });

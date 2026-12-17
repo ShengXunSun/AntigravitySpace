@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, Notification, safeStorage, shell } from 'electron';
 import { join } from 'node:path';
-import { startBridgeServer, type RunningBridge, type SecretBox } from '@astra/server';
+import { startBridgeServer, type RunningBridge, type SecretBox } from '@antigravity-space/server';
 
 function createElectronSecretBox(): SecretBox | undefined {
   if (!safeStorage.isEncryptionAvailable()) return undefined;
@@ -61,7 +61,7 @@ async function createAppWindow(): Promise<void> {
   const webDistDir = join(appRoot, 'web', 'dist');
   const preloadPath = join(appRoot, 'electron', 'preload.cjs');
   const dataDir = join(app.getPath('userData'), 'antigravity-space');
-  const cwd = process.env.ASTRA_CWD ?? (app.isPackaged ? app.getPath('home') : process.cwd());
+  const cwd = process.env.ANTIGRAVITY_SPACE_CWD ?? (app.isPackaged ? app.getPath('home') : process.cwd());
 
   const portableDir = process.env.PORTABLE_EXECUTABLE_DIR?.trim();
   const gakumasExtraReadRoots = portableDir ? [join(portableDir, 'gakumas-cache')] : [];
@@ -135,11 +135,11 @@ if (!hasSingleInstanceLock) {
     mainWindow.focus();
   });
 
-  ipcMain.on('astra:minimize', () => {
+  ipcMain.on('antigravity-space:minimize', () => {
     mainWindow?.minimize();
   });
 
-  ipcMain.on('astra:toggle-maximize', () => {
+  ipcMain.on('antigravity-space:toggle-maximize', () => {
     if (!mainWindow) return;
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
@@ -148,7 +148,7 @@ if (!hasSingleInstanceLock) {
     }
   });
 
-  ipcMain.on('astra:close', () => {
+  ipcMain.on('antigravity-space:close', () => {
     mainWindow?.close();
   });
 

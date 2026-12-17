@@ -1,4 +1,4 @@
-import type { AvatarClickZone, AvatarMood, CompanionCue, MouthVowel } from '@astra/shared';
+import type { AvatarClickZone, AvatarMood, CompanionCue, MouthVowel } from '@antigravity-space/shared';
 
 export type AvatarRendererMode = '3d' | '2d';
 export type AvatarRendererQuality = 'high' | 'balanced';

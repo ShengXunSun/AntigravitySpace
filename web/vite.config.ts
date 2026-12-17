@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@astra/shared': resolve(__dirname, '../shared/src/index.ts'),
+      '@antigravity-space/shared': resolve(__dirname, '../shared/src/index.ts'),
       '@daily-space/core/browser': resolve(__dirname, '../space-core/src/browser.ts'),
       '@daily-space/core/schema': resolve(__dirname, '../space-core/src/schema.ts'),
       '@daily-space/core/schedule': resolve(__dirname, '../space-core/src/schedule.ts'),

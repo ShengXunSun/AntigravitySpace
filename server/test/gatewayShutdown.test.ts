@@ -50,7 +50,7 @@ function createHangingMockAcp(): { proc: AcpProcessLike; killed: () => boolean }
 
 describe('Bridge server shutdown', () => {
   it('terminates keep-alive HTTP, open WebSocket, and unresponsive ACP child promptly on close', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astra-shutdown-'));
+    const dir = await mkdtemp(join(tmpdir(), 'agyspace-shutdown-'));
     const mock = createHangingMockAcp();
     try {
       const bridge = await startBridgeServer({

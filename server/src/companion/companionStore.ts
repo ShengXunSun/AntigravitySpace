@@ -6,7 +6,7 @@ import type {
   CompanionMemoryConfig,
   MemoryEntry,
   UserPersona,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import { ensureDirSync, readJsonSafeSync, writeJsonAtomicSync } from './atomicFs.js';
 import {
   createDefaultKotoneCard,

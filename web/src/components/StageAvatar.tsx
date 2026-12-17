@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AvatarClickZone, AvatarMood, CompanionCue, MouthVowel, TurnPhase } from '@astra/shared';
+import type { AvatarClickZone, AvatarMood, CompanionCue, MouthVowel, TurnPhase } from '@antigravity-space/shared';
 import type {
   AvatarAdapter,
   AvatarRendererMode,

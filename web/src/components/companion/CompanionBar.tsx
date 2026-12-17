@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { TtsHealth, TtsProvider } from '@astra/shared';
+import type { TtsHealth, TtsProvider } from '@antigravity-space/shared';
 import type { CompanionTurnPhase } from '../../hooks/useCompanion.js';
 import { ClockIcon } from '../space/Icons.js';
 

@@ -1,7 +1,7 @@
 // Adapted from Tavern-In-AGY (Apache-2.0, commit 6def2f03) `src/core/card-parser.ts`.
 // Explicitly discards tavern_helper scripts, regex_scripts, customExtensions, and resourceOrigins.
 import { createHash } from 'node:crypto';
-import type { CharacterProfile, MemoryEntry } from '@astra/shared';
+import type { CharacterProfile, MemoryEntry } from '@antigravity-space/shared';
 import { safeFileKey } from './atomicFs.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

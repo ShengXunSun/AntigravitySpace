@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
-import type { LoopCreateInput, LoopJob, ServerEvent } from '@astra/shared';
+import type { LoopCreateInput, LoopJob, ServerEvent } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
 import { LoopStore } from './loopStore.js';
 

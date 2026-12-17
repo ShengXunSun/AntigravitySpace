@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { CompanionStateSnapshot } from '@astra/shared';
+import type { CompanionStateSnapshot } from '@antigravity-space/shared';
 import { App } from '../src/App.js';
 import type { VoiceOutput } from '../src/audio/VoiceOutput.js';
 

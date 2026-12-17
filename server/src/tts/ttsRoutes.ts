@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { TtsProviderSchema } from '@astra/shared';
+import { TtsProviderSchema } from '@antigravity-space/shared';
 import {
   MAX_TTS_AUDIO_BYTES,
   callIrodoriSpeech,

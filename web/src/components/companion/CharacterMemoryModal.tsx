@@ -5,7 +5,7 @@ import type {
   CompanionStateSnapshot,
   MemoryEntry,
   UserPersona,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import { PlusIcon, RefreshIcon, TrashIcon } from '../space/Icons.js';
 
 export interface CharacterMemoryModalProps {

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import type { WorkspaceServiceId } from '@astra/shared';
+import type { WorkspaceServiceId } from '@antigravity-space/shared';
 import type { GoogleWorkspaceAuth } from './googleAuth.js';
 
 export class GoogleWorkspaceApis {
@@ -590,7 +590,7 @@ export class GoogleWorkspaceApis {
       metadata.mimeType = 'application/vnd.google-apps.document';
     }
 
-    const boundary = `astra_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const boundary = `agyspace_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const bodyBuf = buildMultipartRelated(boundary, metadata, uploadMime, fileBuf);
 
     const data = await this.apiJson<{
@@ -643,7 +643,7 @@ export class GoogleWorkspaceApis {
     const metadata: Record<string, unknown> = {};
     if (args.newName && args.newName.trim()) metadata.name = args.newName.trim();
 
-    const boundary = `astra_upd_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const boundary = `agyspace_upd_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const bodyBuf = buildMultipartRelated(boundary, metadata, uploadMime, fileBuf);
 
     const data = await this.apiJson<{

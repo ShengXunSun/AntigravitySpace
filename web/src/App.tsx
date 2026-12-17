@@ -640,7 +640,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         )}
       </ToolModal>
 
-      {/* Existing Astra panels */}
+      {/* Side drawer panels */}
       <ToolModal
         open={activeTool === 'loops'}
         title="Loop Tasks"

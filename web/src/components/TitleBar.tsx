@@ -1,4 +1,4 @@
-interface AstraWindowBridge {
+interface AntigravitySpaceWindowBridge {
   minimize(): void;
   toggleMaximize(): void;
   close(): void;
@@ -6,7 +6,7 @@ interface AstraWindowBridge {
 
 declare global {
   interface Window {
-    astraWindow?: AstraWindowBridge;
+    antigravitySpaceWindow?: AntigravitySpaceWindowBridge;
   }
 }
 
@@ -31,7 +31,7 @@ const LIGHTING_LABEL: Record<LightingSetting, string> = {
 };
 
 export function TitleBar(props: TitleBarProps) {
-  const isElectron = typeof window !== 'undefined' && window.astraWindow !== undefined;
+  const isElectron = typeof window !== 'undefined' && window.antigravitySpaceWindow !== undefined;
 
   return (
     <header className="titlebar stage-titlebar">
@@ -91,7 +91,7 @@ export function TitleBar(props: TitleBarProps) {
             <button
               type="button"
               className="win-btn"
-              onClick={() => window.astraWindow?.minimize()}
+              onClick={() => window.antigravitySpaceWindow?.minimize()}
               aria-label="Minimize"
             >
               _
@@ -99,7 +99,7 @@ export function TitleBar(props: TitleBarProps) {
             <button
               type="button"
               className="win-btn"
-              onClick={() => window.astraWindow?.toggleMaximize()}
+              onClick={() => window.antigravitySpaceWindow?.toggleMaximize()}
               aria-label="Maximize"
             >
               []
@@ -107,7 +107,7 @@ export function TitleBar(props: TitleBarProps) {
             <button
               type="button"
               className="win-btn win-close"
-              onClick={() => window.astraWindow?.close()}
+              onClick={() => window.antigravitySpaceWindow?.close()}
               aria-label="Close"
             >
               X

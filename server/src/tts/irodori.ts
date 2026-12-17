@@ -1,6 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { Readable } from 'node:stream';
-import type { IrodoriTtsConfig, TtsHealth } from '@astra/shared';
+import type { IrodoriTtsConfig, TtsHealth } from '@antigravity-space/shared';
 
 export const DEFAULT_IRODORI_ENDPOINT = 'http://127.0.0.1:8088';
 export const MAX_TTS_AUDIO_BYTES = 15 * 1024 * 1024;

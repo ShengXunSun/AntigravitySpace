@@ -5,7 +5,7 @@ import type {
   CompanionMemoryConfig,
   MemoryEntry,
   UserPersona,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import { formatCompanionOutputContract } from '../acp/prompts.js';
 
 const WEEKDAYS = [

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { SessionSummary } from '@astra/shared';
+import type { SessionSummary } from '@antigravity-space/shared';
 
 export interface ConversationsPanelProps {
   readonly sessions: readonly SessionSummary[];

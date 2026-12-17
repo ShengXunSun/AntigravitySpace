@@ -3,7 +3,7 @@ import type {
   CompanionLiveState,
   CompanionMemoryConfig,
   UserPersona,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 
 export function createDefaultKotoneCard(): CharacterProfile {
   return {

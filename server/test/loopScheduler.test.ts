@@ -2,12 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent } from '@astra/shared';
+import type { ServerEvent } from '@antigravity-space/shared';
 import { LoopRunner } from '../src/scheduler/loopRunner.js';
 
 describe('LoopRunner persistence and execution', () => {
   it('persists loop jobs across restarts and executes runNow cleanly', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astra-loops-'));
+    const dir = await mkdtemp(join(tmpdir(), 'agyspace-loops-'));
     try {
       const events: ServerEvent[] = [];
       const runnerA = new LoopRunner({

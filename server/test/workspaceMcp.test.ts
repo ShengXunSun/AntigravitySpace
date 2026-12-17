@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent } from '@astra/shared';
+import type { ServerEvent } from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
 import { parseAgyPluginListJson } from '../src/acp/plugins.js';
 import {
-  ASTRA_WORKSPACE_MCP_SERVER_NAME,
+  SPACE_WORKSPACE_MCP_SERVER_NAME,
   createWorkspaceMcpHandler,
 } from '../src/mcp/workspaceMcp.js';
 import { GoogleWorkspaceApis } from '../src/workspace/googleApis.js';
@@ -48,7 +48,7 @@ describe('GoogleWorkspaceAuth & OAuth client JSON parsing', () => {
     expect(parsed.clientId).toBe('1234567890-abc.apps.googleusercontent.com');
     expect(parsed.clientSecret).toBe('GOCSPX-testsecret');
 
-    const dir = await mkdtemp(join(tmpdir(), 'astra-ws-auth-'));
+    const dir = await mkdtemp(join(tmpdir(), 'agyspace-ws-auth-'));
     try {
       const mockFetch: typeof fetch = async (input) => {
         const url = String(input);
@@ -133,9 +133,9 @@ describe('GoogleWorkspaceAuth & OAuth client JSON parsing', () => {
   });
 });
 
-describe('astra-workspace HTTP MCP server across all 5 Google services', () => {
+describe('space-workspace HTTP MCP server across all 5 Google services', () => {
   it('enforces auth and executes Gmail, Calendar, Drive, Docs, and Sheets tools cleanly', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astra-ws-mcp-'));
+    const dir = await mkdtemp(join(tmpdir(), 'agyspace-ws-mcp-'));
     const calls: string[] = [];
 
     const mockFetch: typeof fetch = async (input, init) => {
@@ -248,7 +248,7 @@ describe('astra-workspace HTTP MCP server across all 5 Google services', () => {
         `Bearer ${token}`,
       );
       expect((init.json.result as { serverInfo: { name: string } }).serverInfo.name).toBe(
-        ASTRA_WORKSPACE_MCP_SERVER_NAME,
+        SPACE_WORKSPACE_MCP_SERVER_NAME,
       );
 
       const toolsList = await postMcp(
@@ -309,7 +309,7 @@ describe('astra-workspace HTTP MCP server across all 5 Google services', () => {
   });
 });
 
-describe('AcpClient read-only auto-approval vs write gating for astra-workspace', () => {
+describe('AcpClient read-only auto-approval vs write gating for space-workspace', () => {
   it('auto-approves read-only workspace tools and prompts user approval for write tools', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -343,7 +343,7 @@ describe('AcpClient read-only auto-approval vs write gating for astra-workspace'
                 toolCall: {
                   name: 'call_mcp_tool',
                   title: 'MCP Tool gmail_search',
-                  rawInput: { ServerName: 'astra-workspace', ToolName: 'gmail_search', Arguments: {} },
+                  rawInput: { ServerName: 'space-workspace', ToolName: 'gmail_search', Arguments: {} },
                 },
                 options: [
                   { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -363,7 +363,7 @@ describe('AcpClient read-only auto-approval vs write gating for astra-workspace'
                   name: 'call_mcp_tool',
                   title: 'MCP Tool gcal_create_event',
                   rawInput: {
-                    ServerName: 'astra-workspace',
+                    ServerName: 'space-workspace',
                     ToolName: 'gcal_create_event',
                     Arguments: { summary: 'Lunch' },
                   },

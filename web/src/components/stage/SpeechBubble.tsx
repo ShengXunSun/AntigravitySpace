@@ -1,4 +1,4 @@
-import { hasJapaneseText, stripIrodoriTags } from '@astra/shared';
+import { hasJapaneseText, stripIrodoriTags } from '@antigravity-space/shared';
 import {
   stripMemorySummaryForUi,
   type CompanionBubbleState,

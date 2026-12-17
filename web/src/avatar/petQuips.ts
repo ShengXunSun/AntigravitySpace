@@ -1,4 +1,4 @@
-import type { AvatarClickZone } from '@astra/shared';
+import type { AvatarClickZone } from '@antigravity-space/shared';
 
 export interface ZoneQuip {
   readonly spoken: string;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { stripIrodoriTags, type CompanionTurn } from '@astra/shared';
+import { stripIrodoriTags, type CompanionTurn } from '@antigravity-space/shared';
 import { stripMemorySummaryForUi } from '../../hooks/useCompanion.js';
 import { TrashIcon } from '../space/Icons.js';
 

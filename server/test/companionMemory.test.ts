@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import type { CompanionServerEvent, MemoryEntry } from '@astra/shared';
+import type { CompanionServerEvent, MemoryEntry } from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
 import { renameWithRetry } from '../src/companion/atomicFs.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from '../src/companion/cardImporter.js';

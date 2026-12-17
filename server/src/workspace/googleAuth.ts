@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import type { WorkspaceServiceId, WorkspaceServiceState, WorkspaceStatus } from '@astra/shared';
+import type { WorkspaceServiceId, WorkspaceServiceState, WorkspaceStatus } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
 import { createPlainSecretBox, type SecretBox } from './secretBox.js';
 

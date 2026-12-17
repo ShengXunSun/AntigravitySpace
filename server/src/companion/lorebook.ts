@@ -1,6 +1,6 @@
 // Adapted from Tavern-In-AGY (Apache-2.0, commit 6def2f03) `src/core/lorebook-engine.ts`.
 // Uses plain case-insensitive substring matching by default to avoid unbounded RegExp ReDoS.
-import type { MemoryEntry } from '@astra/shared';
+import type { MemoryEntry } from '@antigravity-space/shared';
 import { estimateContextTokens } from './storyLog.js';
 
 export interface MemoryScanOptions {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AuthMethod } from '@astra/shared';
+import type { AuthMethod } from '@antigravity-space/shared';
 
 export interface AuthPromptState {
   readonly authMethods: readonly AuthMethod[];

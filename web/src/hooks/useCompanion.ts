@@ -35,7 +35,7 @@ import {
   type UserPersona,
   type WorkspaceServiceId,
   type WorkspaceStatus,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import {
   DEFAULT_NEWS_TTL_MS,
   DEFAULT_WEATHER_TTL_MS,

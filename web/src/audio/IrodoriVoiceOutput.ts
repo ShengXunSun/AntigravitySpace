@@ -1,4 +1,4 @@
-import type { MouthVowel } from '@astra/shared';
+import type { MouthVowel } from '@antigravity-space/shared';
 import type { VoiceOutput, VoiceSettings, VoiceUtterance } from './VoiceOutput.js';
 
 function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {

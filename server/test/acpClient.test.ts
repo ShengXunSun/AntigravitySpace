@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent } from '@astra/shared';
+import type { ServerEvent } from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
 
 function createMockAcpProcess() {

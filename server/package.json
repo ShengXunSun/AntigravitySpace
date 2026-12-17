@@ -1,12 +1,12 @@
 {
-  "name": "@astra/server",
+  "name": "@antigravity-space/server",
   "version": "2.0.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "dependencies": {
-    "@astra/shared": "*",
+    "@antigravity-space/shared": "*",
     "@daily-space/core": "*"
   }
 }

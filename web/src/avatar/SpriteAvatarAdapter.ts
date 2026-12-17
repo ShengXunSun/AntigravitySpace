@@ -1,4 +1,4 @@
-import type { AvatarClickZone, AvatarMood, MouthVowel } from '@astra/shared';
+import type { AvatarClickZone, AvatarMood, MouthVowel } from '@antigravity-space/shared';
 import type { AvatarAdapter, AvatarStatusEvent, AvatarTransformConfig } from './AvatarAdapter.js';
 
 export const DEFAULT_KOTONE_AVATAR_URL = '/assets/companion/kotone-default.png';

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
-import type { TurnPhase } from '@astra/shared';
+import type { TurnPhase } from '@antigravity-space/shared';
 import type { ChatMessage } from '../hooks/useCompanion.js';
 
 export interface ChatPanelProps {

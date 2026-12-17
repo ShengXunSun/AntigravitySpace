@@ -35,7 +35,6 @@ AntigravitySpace copies your goals, time blocks, news links, and settings into i
 
 The following directories remain untouched unless you choose to remove them yourself:
 
-- Earlier Astra Companion workspace (`Gemini Interface`).
 - Earlier standalone `daily-space` repository.
 - Installed Antigravity plugin folder under `%USERPROFILE%\.gemini\config\plugins\daily-space`.
 

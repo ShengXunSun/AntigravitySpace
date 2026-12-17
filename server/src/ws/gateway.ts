@@ -10,7 +10,7 @@ import {
   type PlanQuota,
   type ServerEvent,
   type SessionSummary,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
 import { CompanionSessionStore } from '../acp/companionSessions.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
@@ -29,7 +29,7 @@ import {
 } from '../gakumas/assetCache.js';
 import { logEvent } from '../logger.js';
 import {
-  ASTRA_LOOPS_MCP_SERVER_NAME,
+  SPACE_LOOPS_MCP_SERVER_NAME,
   createLoopsMcpHandler,
   normalizeTimezone,
 } from '../mcp/loopsMcp.js';
@@ -39,7 +39,7 @@ import {
   createSpaceMcpHandler,
 } from '../mcp/spaceMcp.js';
 import {
-  ASTRA_WORKSPACE_MCP_SERVER_NAME,
+  SPACE_WORKSPACE_MCP_SERVER_NAME,
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
 import { LoopRunner } from '../scheduler/loopRunner.js';
@@ -461,13 +461,13 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       : [
           {
             type: 'http',
-            name: ASTRA_LOOPS_MCP_SERVER_NAME,
+            name: SPACE_LOOPS_MCP_SERVER_NAME,
             url: `${url}/mcp`,
             headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
           },
           {
             type: 'http',
-            name: ASTRA_WORKSPACE_MCP_SERVER_NAME,
+            name: SPACE_WORKSPACE_MCP_SERVER_NAME,
             url: `${url}/mcp/workspace`,
             headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
           },

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { IrodoriTtsConfig } from '@astra/shared';
+import type { IrodoriTtsConfig } from '@antigravity-space/shared';
 import { ensureDirSync, readJsonSafeSync, writeJsonAtomicSync } from '../companion/atomicFs.js';
 import { createPlainSecretBox, type SecretBox } from '../workspace/secretBox.js';
 import { assertLoopbackHttpUrl, DEFAULT_IRODORI_ENDPOINT } from './irodori.js';

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type { GeminiServerEvent, ServerEvent } from '@astra/shared';
+import type { GeminiServerEvent, ServerEvent } from '@antigravity-space/shared';
 import type { AcpProcessLike } from '../src/acp/client.js';
 import { startBridgeServer } from '../src/ws/gateway.js';
 

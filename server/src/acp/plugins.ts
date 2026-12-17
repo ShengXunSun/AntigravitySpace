@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
-import type { CliPluginSummary } from '@astra/shared';
+import type { CliPluginSummary } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
 
 const RawPluginSchema = z.object({

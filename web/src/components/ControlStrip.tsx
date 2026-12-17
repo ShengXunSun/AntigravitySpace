@@ -1,4 +1,4 @@
-import type { ContextUsage, ModelOption, PlanQuota } from '@astra/shared';
+import type { ContextUsage, ModelOption, PlanQuota } from '@antigravity-space/shared';
 
 export interface ControlStripProps {
   readonly currentModel: string;

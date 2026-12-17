@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { CompanionSlotSummary, CompanionTurn } from '@astra/shared';
+import type { CompanionSlotSummary, CompanionTurn } from '@antigravity-space/shared';
 import { ensureDirSync, safeFileKey, writeFileAtomicSync } from './atomicFs.js';
 import {
   buildFallbackSummary,

@@ -1,4 +1,4 @@
-import type { AvatarMood, MouthVowel } from '@astra/shared';
+import type { AvatarMood, MouthVowel } from '@antigravity-space/shared';
 
 export interface VoiceSettings {
   readonly volume: number;

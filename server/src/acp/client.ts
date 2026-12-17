@@ -28,12 +28,12 @@ import {
   type PlanQuota,
   type ServerEvent,
   type SessionSummary,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
-import { ASTRA_LOOPS_MCP_SERVER_NAME, ASTRA_LOOPS_MCP_TOOLS } from '../mcp/loopsMcp.js';
+import { SPACE_LOOPS_MCP_SERVER_NAME, SPACE_LOOPS_MCP_TOOLS } from '../mcp/loopsMcp.js';
 import {
-  ASTRA_WORKSPACE_MCP_SERVER_NAME,
-  ASTRA_WORKSPACE_READONLY_TOOLS,
+  SPACE_WORKSPACE_MCP_SERVER_NAME,
+  SPACE_WORKSPACE_READONLY_TOOLS,
 } from '../mcp/workspaceMcp.js';
 import { GEMINI_SYSTEM_PROMPT, STYLE_CAPTION_BY_MOOD } from './prompts.js';
 
@@ -707,7 +707,7 @@ export class AcpClient {
           antigravity: {
             systemPrompt: {
               append:
-                'Use astra-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.',
+                'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.',
             },
           },
         },
@@ -1352,14 +1352,14 @@ export class AcpClient {
     const serverName = typeof input.ServerName === 'string' ? input.ServerName : '';
     const toolName = typeof input.ToolName === 'string' ? input.ToolName : '';
     if (
-      serverName === ASTRA_LOOPS_MCP_SERVER_NAME &&
-      (ASTRA_LOOPS_MCP_TOOLS as readonly string[]).includes(toolName)
+      serverName === SPACE_LOOPS_MCP_SERVER_NAME &&
+      (SPACE_LOOPS_MCP_TOOLS as readonly string[]).includes(toolName)
     ) {
       return true;
     }
     if (
-      serverName === ASTRA_WORKSPACE_MCP_SERVER_NAME &&
-      (ASTRA_WORKSPACE_READONLY_TOOLS as readonly string[]).includes(toolName)
+      serverName === SPACE_WORKSPACE_MCP_SERVER_NAME &&
+      (SPACE_WORKSPACE_READONLY_TOOLS as readonly string[]).includes(toolName)
     ) {
       return true;
     }

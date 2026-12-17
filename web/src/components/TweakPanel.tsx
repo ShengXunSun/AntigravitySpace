@@ -10,7 +10,7 @@ import {
   type StageConfig,
   type TtsHealth,
   type TtsProvider,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import type { GakumasIdolOption } from '../avatar/AvatarAdapter.js';
 import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
 import type {

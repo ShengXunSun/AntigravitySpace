@@ -3,7 +3,7 @@ import type {
   CliPluginSummary,
   WorkspaceServiceId,
   WorkspaceStatus,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 
 export interface PluginsPanelProps {
   readonly workspace: WorkspaceStatus;

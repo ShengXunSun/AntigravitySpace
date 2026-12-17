@@ -71,6 +71,7 @@ const EXCLUDED_IDENTIFIERS = [
   'live-export-server',
   // Legacy Gemini Interface exclusions
   'bibibobo',
+  'astra',
 ];
 
 const BLOCKLIST_SELF_FILES = new Set([

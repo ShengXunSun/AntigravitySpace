@@ -5,7 +5,7 @@ import type {
   CompanionStateSnapshot,
   MemoryEntry,
   UserPersona,
-} from '@astra/shared';
+} from '@antigravity-space/shared';
 import type { AcpClient } from '../acp/client.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from './cardImporter.js';
 import { CompanionStore } from './companionStore.js';

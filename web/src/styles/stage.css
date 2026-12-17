@@ -1027,7 +1027,7 @@ html[data-lighting='day'] #root {
   backdrop-filter: none;
 }
 
-/* Hide duplicated inner header when an existing Astra panel renders inside ToolModal */
+/* Hide duplicated inner header when a drawer panel renders inside ToolModal */
 .tool-modal-body--hide-inner-header .dock-card > .drawer-header {
   display: none;
 }

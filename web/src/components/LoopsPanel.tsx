@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { LoopCreateInput, LoopJob } from '@astra/shared';
+import type { LoopCreateInput, LoopJob } from '@antigravity-space/shared';
 
 export interface LoopsPanelProps {
   readonly loops: readonly LoopJob[];

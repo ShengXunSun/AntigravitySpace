@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { LoopCreateInputSchema } from '@astra/shared';
+import { LoopCreateInputSchema } from '@antigravity-space/shared';
 import type { LoopRunner } from '../scheduler/loopRunner.js';
 
-export const ASTRA_LOOPS_MCP_SERVER_NAME = 'astra-loops';
-export const ASTRA_LOOPS_MCP_TOOLS = [
+export const SPACE_LOOPS_MCP_SERVER_NAME = 'space-loops';
+export const SPACE_LOOPS_MCP_TOOLS = [
   'list_loops',
   'create_loop',
   'toggle_loop',
@@ -113,7 +113,7 @@ const TOOL_DEFINITIONS = [
         },
         prompt: {
           type: 'string',
-          description: 'Self-contained instruction Astra should run every time the loop fires.',
+          description: 'Self-contained instruction AntigravitySpace should run every time the loop fires.',
         },
         announceAudio: {
           type: 'boolean',
@@ -163,8 +163,8 @@ const TOOL_DEFINITIONS = [
 ] as const;
 
 const MCP_INSTRUCTIONS = [
-  'Use the astra-loops tools to create, list, pause/resume, or delete recurring loop tasks and daily reminders.',
-  'Always prefer astra-loops/create_loop over the built-in schedule tool so tasks persist across app restarts.',
+  'Use the space-loops tools to create, list, pause/resume, or delete recurring loop tasks and daily reminders.',
+  'Always prefer space-loops/create_loop over the built-in schedule tool so tasks persist across app restarts.',
 ].join(' ');
 
 function readJsonBody(req: IncomingMessage, maxBytes = 256 * 1024): Promise<string> {
@@ -189,7 +189,7 @@ function sendRpcJson(
   res: ServerResponse,
   status: number,
   body: unknown,
-  sessionId = 'astra-loops-1',
+  sessionId = 'space-loops-1',
 ): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -303,7 +303,7 @@ export function createLoopsMcpHandler(
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: ASTRA_LOOPS_MCP_SERVER_NAME, version },
+          serverInfo: { name: SPACE_LOOPS_MCP_SERVER_NAME, version },
           instructions: MCP_INSTRUCTIONS,
         },
       });

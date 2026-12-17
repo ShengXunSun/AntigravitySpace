@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent } from '@astra/shared';
+import type { ServerEvent } from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike, type DetectedScheduleCall } from '../src/acp/client.js';
 import {
-  ASTRA_LOOPS_MCP_SERVER_NAME,
+  SPACE_LOOPS_MCP_SERVER_NAME,
   createLoopsMcpHandler,
   normalizeTimezone,
 } from '../src/mcp/loopsMcp.js';
@@ -30,9 +30,9 @@ async function rpcPost(
   return { status: res.status, json: text ? JSON.parse(text) : null };
 }
 
-describe('astra-loops HTTP MCP server', () => {
+describe('space-loops HTTP MCP server', () => {
   it('enforces bearer auth and manages persistent loops through MCP tools', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'astra-mcp-loops-'));
+    const dir = await mkdtemp(join(tmpdir(), 'agyspace-mcp-loops-'));
     const events: ServerEvent[] = [];
     const loops = new LoopRunner({
       dataDir: dir,
@@ -63,7 +63,7 @@ describe('astra-loops HTTP MCP server', () => {
       );
       expect(init.status).toBe(200);
       expect((init.json as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe(
-        ASTRA_LOOPS_MCP_SERVER_NAME,
+        SPACE_LOOPS_MCP_SERVER_NAME,
       );
 
       const notify = await rpcPost(
@@ -179,8 +179,8 @@ describe('astra-loops HTTP MCP server', () => {
   });
 });
 
-describe('AcpClient astra-loops auto-approval and schedule fallback', () => {
-  it('auto-approves astra-loops MCP tools, prompts for other MCP servers, and mirrors fallback schedule calls once', async () => {
+describe('AcpClient space-loops auto-approval and schedule fallback', () => {
+  it('auto-approves space-loops MCP tools, prompts for other MCP servers, and mirrors fallback schedule calls once', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const stderr = new PassThrough();
@@ -208,7 +208,7 @@ describe('AcpClient astra-loops auto-approval and schedule fallback', () => {
           stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-mcp' } }) + '\n');
         } else if (msg.method === 'session/prompt') {
           const promptId = msg.id;
-          // 1. Permission request for astra-loops (must auto-approve!)
+          // 1. Permission request for space-loops (must auto-approve!)
           stdout.write(
             JSON.stringify({
               jsonrpc: '2.0',
@@ -219,7 +219,7 @@ describe('AcpClient astra-loops auto-approval and schedule fallback', () => {
                   name: 'call_mcp_tool',
                   title: 'MCP Tool create_loop',
                   rawInput: {
-                    ServerName: 'astra-loops',
+                    ServerName: 'space-loops',
                     ToolName: 'create_loop',
                     Arguments: {},
                   },
@@ -316,7 +316,7 @@ describe('AcpClient astra-loops auto-approval and schedule fallback', () => {
       mcpServers: [
         {
           type: 'http',
-          name: 'astra-loops',
+          name: 'space-loops',
           url: 'http://127.0.0.1:9999/mcp',
           headers: [{ name: 'Authorization', value: 'Bearer abc' }],
         },
@@ -337,9 +337,9 @@ describe('AcpClient astra-loops auto-approval and schedule fallback', () => {
     const sessionNewReq = received.find((m) => m.method === 'session/new');
     expect(
       (sessionNewReq?.params as { mcpServers: Array<{ name: string }> }).mcpServers[0]?.name,
-    ).toBe('astra-loops');
+    ).toBe('space-loops');
 
-    // astra-loops call 701 was auto-approved without emitting permission_request
+    // space-loops call 701 was auto-approved without emitting permission_request
     const autoApproval = received.find((m) => m.id === 701);
     expect(autoApproval?.result).toEqual({
       outcome: { outcome: 'selected', optionId: 'allow' },

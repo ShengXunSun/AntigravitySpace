@@ -1,4 +1,4 @@
-import type { ContextUsage, PlanQuota } from '@astra/shared';
+import type { ContextUsage, PlanQuota } from '@antigravity-space/shared';
 import { findActiveQuotaGroup, formatTokens } from './ControlStrip.js';
 
 export interface UsagePanelProps {

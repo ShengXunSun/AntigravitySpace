@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { LoopJobSchema, type LoopJob } from '@astra/shared';
+import { LoopJobSchema, type LoopJob } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
 
 const LoopJobArraySchema = z.array(LoopJobSchema);

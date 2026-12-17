@@ -7,7 +7,7 @@ export interface ToolModalProps {
   readonly badge?: string;
   readonly headerExtra?: ReactNode;
   readonly tone?: 'adaptive' | 'dark';
-  readonly size?: 'md' | 'lg' | 'drawer';
+  readonly size?: 'md' | 'lg' | 'xl' | 'drawer';
   readonly bareBody?: boolean;
   readonly hideInnerHeader?: boolean;
   readonly onClose: () => void;

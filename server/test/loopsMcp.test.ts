@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { ServerEvent } from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike, type DetectedScheduleCall } from '../src/acp/client.js';
 import {
-  SPACE_LOOPS_MCP_SERVER_NAME,
+  SPACE_AUTOMATIONS_MCP_SERVER_NAME,
   createLoopsMcpHandler,
   normalizeTimezone,
 } from '../src/mcp/loopsMcp.js';
@@ -30,8 +30,8 @@ async function rpcPost(
   return { status: res.status, json: text ? JSON.parse(text) : null };
 }
 
-describe('space-loops HTTP MCP server', () => {
-  it('enforces bearer auth and manages persistent loops through MCP tools', async () => {
+describe('space-automations HTTP MCP server', () => {
+  it('enforces bearer auth and manages persistent automations through MCP tools', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agyspace-mcp-loops-'));
     const events: ServerEvent[] = [];
     const loops = new LoopRunner({
@@ -63,7 +63,7 @@ describe('space-loops HTTP MCP server', () => {
       );
       expect(init.status).toBe(200);
       expect((init.json as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe(
-        SPACE_LOOPS_MCP_SERVER_NAME,
+        SPACE_AUTOMATIONS_MCP_SERVER_NAME,
       );
 
       const notify = await rpcPost(
@@ -77,7 +77,13 @@ describe('space-loops HTTP MCP server', () => {
       const toolNames = (
         listTools.json as { result: { tools: Array<{ name: string }> } }
       ).result.tools.map((t) => t.name);
-      expect(toolNames).toEqual(['list_loops', 'create_loop', 'toggle_loop', 'delete_loop']);
+      expect(toolNames).toEqual([
+        'list_automations',
+        'create_automation',
+        'update_automation',
+        'toggle_automation',
+        'delete_automation',
+      ]);
 
       const created = await rpcPost(
         mcpUrl,
@@ -86,12 +92,13 @@ describe('space-loops HTTP MCP server', () => {
           id: 3,
           method: 'tools/call',
           params: {
-            name: 'create_loop',
+            name: 'create_automation',
             arguments: {
               name: 'Daily Morning Greeting',
               cron: '0 9 * * *',
               timezone: 'Hong Kong',
               prompt: 'Say hi good morning to me',
+              enabled: true,
               announceAudio: true,
             },
           },
@@ -100,10 +107,10 @@ describe('space-loops HTTP MCP server', () => {
       );
       const createdPayload = JSON.parse(
         (created.json as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
-      ) as { created: boolean; loop: { id: string; timezone: string; nextRunAt: string | null } };
+      ) as { created: boolean; automation: { id: string; timezone: string; nextRunAt: string | null } };
       expect(createdPayload.created).toBe(true);
-      expect(createdPayload.loop.timezone).toBe('Asia/Hong_Kong');
-      expect(createdPayload.loop.nextRunAt).toBeTruthy();
+      expect(createdPayload.automation.timezone).toBe('Asia/Hong_Kong');
+      expect(createdPayload.automation.nextRunAt).toBeTruthy();
       expect(events.some((e) => e.kind === 'loops_updated' && e.loops.length === 1)).toBe(true);
 
       const paused = await rpcPost(
@@ -113,7 +120,7 @@ describe('space-loops HTTP MCP server', () => {
           id: 4,
           method: 'tools/call',
           params: {
-            name: 'toggle_loop',
+            name: 'toggle_automation',
             arguments: { id: 'Daily Morning Greeting', enabled: false },
           },
         },
@@ -121,9 +128,9 @@ describe('space-loops HTTP MCP server', () => {
       );
       const pausedPayload = JSON.parse(
         (paused.json as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
-      ) as { updated: boolean; loop: { enabled: boolean } };
+      ) as { updated: boolean; automation: { enabled: boolean } };
       expect(pausedPayload.updated).toBe(true);
-      expect(pausedPayload.loop.enabled).toBe(false);
+      expect(pausedPayload.automation.enabled).toBe(false);
 
       const invalidCron = await rpcPost(
         mcpUrl,
@@ -132,7 +139,7 @@ describe('space-loops HTTP MCP server', () => {
           id: 5,
           method: 'tools/call',
           params: {
-            name: 'create_loop',
+            name: 'create_automation',
             arguments: {
               name: 'Broken',
               cron: 'not a valid cron',
@@ -152,8 +159,8 @@ describe('space-loops HTTP MCP server', () => {
           id: 6,
           method: 'tools/call',
           params: {
-            name: 'delete_loop',
-            arguments: { id: createdPayload.loop.id },
+            name: 'delete_automation',
+            arguments: { id: createdPayload.automation.id },
           },
         },
         token,
@@ -179,8 +186,8 @@ describe('space-loops HTTP MCP server', () => {
   });
 });
 
-describe('AcpClient space-loops auto-approval and schedule fallback', () => {
-  it('auto-approves space-loops MCP tools, prompts for other MCP servers, and mirrors fallback schedule calls once', async () => {
+describe('AcpClient space-automations auto-approval and schedule fallback', () => {
+  it('auto-approves space-automations MCP tools, prompts for other MCP servers, and mirrors fallback schedule calls once', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const stderr = new PassThrough();
@@ -217,10 +224,10 @@ describe('AcpClient space-loops auto-approval and schedule fallback', () => {
               params: {
                 toolCall: {
                   name: 'call_mcp_tool',
-                  title: 'MCP Tool create_loop',
+                  title: 'MCP Tool create_automation',
                   rawInput: {
-                    ServerName: 'space-loops',
-                    ToolName: 'create_loop',
+                    ServerName: 'space-automations',
+                    ToolName: 'create_automation',
                     Arguments: {},
                   },
                 },
@@ -316,7 +323,7 @@ describe('AcpClient space-loops auto-approval and schedule fallback', () => {
       mcpServers: [
         {
           type: 'http',
-          name: 'space-loops',
+          name: 'space-automations',
           url: 'http://127.0.0.1:9999/mcp',
           headers: [{ name: 'Authorization', value: 'Bearer abc' }],
         },
@@ -337,7 +344,7 @@ describe('AcpClient space-loops auto-approval and schedule fallback', () => {
     const sessionNewReq = received.find((m) => m.method === 'session/new');
     expect(
       (sessionNewReq?.params as { mcpServers: Array<{ name: string }> }).mcpServers[0]?.name,
-    ).toBe('space-loops');
+    ).toBe('space-automations');
 
     // space-loops call 701 was auto-approved without emitting permission_request
     const autoApproval = received.find((m) => m.id === 701);

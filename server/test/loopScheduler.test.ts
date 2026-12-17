@@ -24,8 +24,16 @@ describe('LoopRunner persistence and execution', () => {
         prompt: 'List today calendar events',
         announceAudio: true,
       });
+      expect(job.enabled).toBe(false);
 
       await runnerA.runNow(job.id);
+      const runs = await runnerA.getRuns(job.id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.trigger).toBe('manual');
+      expect(runs[0]?.status).toBe('ok');
+      expect(runs[0]?.output).toContain('List today');
+
+      await runnerA.update(job.id, { description: 'Daily summary', enabled: true });
       runnerA.stopAll();
 
       expect(events.some((e) => e.kind === 'loop_fired' && e.summary.includes('List today'))).toBe(
@@ -42,6 +50,8 @@ describe('LoopRunner persistence and execution', () => {
       const loaded = runnerB.getAll();
       expect(loaded).toHaveLength(1);
       expect(loaded[0]?.name).toBe('Morning calendar check');
+      expect(loaded[0]?.description).toBe('Daily summary');
+      expect(loaded[0]?.enabled).toBe(true);
       expect(loaded[0]?.lastStatus).toBe('ok');
       runnerB.stopAll();
     } finally {

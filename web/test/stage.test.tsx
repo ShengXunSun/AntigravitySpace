@@ -101,7 +101,7 @@ describe('Stage Mode and ToolModal', () => {
       ['Weather', 'Weather'],
       ['News', 'News and Media'],
       ['Character', 'Character and Memory'],
-      ['Loops', 'Loop Tasks'],
+      ['Automations', 'Automations'],
       ['Plugins', 'Plugins and Workspace'],
       ['Usage', 'Usage and Quota'],
       ['Tweaks', 'Tweak Studio'],

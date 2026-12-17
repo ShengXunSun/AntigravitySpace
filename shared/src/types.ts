@@ -5,6 +5,11 @@ import {
   SpaceMutationSchema,
   SpaceSnapshotSchema,
 } from '@daily-space/core/schema';
+import {
+  AutomationCreateInputSchema,
+  AutomationJobSchema,
+  AutomationUpdateInputSchema,
+} from './automations.js';
 import { CompanionCueSchema, CompanionCueSourceSchema } from './cues.js';
 
 export const ChatChannelSchema = z.enum(['gemini', 'companion']);
@@ -185,28 +190,10 @@ export const PermissionRequestSchema = z.object({
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
-export const LoopJobSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  cron: z.string().min(1),
-  timezone: z.string().min(1),
-  prompt: z.string().min(1),
-  enabled: z.boolean(),
-  announceAudio: z.boolean(),
-  lastRunAt: z.string().nullable(),
-  lastStatus: z.enum(['never', 'running', 'ok', 'error']),
-  lastSummary: z.string(),
-  nextRunAt: z.string().nullable().optional(),
-});
+export const LoopJobSchema = AutomationJobSchema;
 export type LoopJob = z.infer<typeof LoopJobSchema>;
 
-export const LoopCreateInputSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  cron: z.string().trim().min(5).max(80),
-  timezone: z.string().trim().min(1).max(60),
-  prompt: z.string().trim().min(1).max(2000),
-  announceAudio: z.boolean().default(false),
-});
+export const LoopCreateInputSchema = AutomationCreateInputSchema;
 export type LoopCreateInput = z.infer<typeof LoopCreateInputSchema>;
 
 export const WorkspaceServiceIdSchema = z.enum([
@@ -456,6 +443,11 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('loop_create'),
     job: LoopCreateInputSchema,
+  }),
+  z.object({
+    kind: z.literal('loop_update'),
+    id: z.string().min(1),
+    patch: AutomationUpdateInputSchema,
   }),
   z.object({
     kind: z.literal('loop_toggle'),

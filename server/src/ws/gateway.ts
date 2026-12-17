@@ -29,7 +29,7 @@ import {
 } from '../gakumas/assetCache.js';
 import { logEvent } from '../logger.js';
 import {
-  SPACE_LOOPS_MCP_SERVER_NAME,
+  SPACE_AUTOMATIONS_MCP_SERVER_NAME,
   createLoopsMcpHandler,
   normalizeTimezone,
 } from '../mcp/loopsMcp.js';
@@ -42,7 +42,7 @@ import {
   SPACE_WORKSPACE_MCP_SERVER_NAME,
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
-import { LoopRunner } from '../scheduler/loopRunner.js';
+import { LoopRunner, previewCronRuns } from '../scheduler/loopRunner.js';
 import { ReminderRunner } from '../scheduler/reminderRunner.js';
 import { SpaceService } from '../space/spaceService.js';
 import { IrodoriLauncher } from '../tts/irodoriLauncher.js';
@@ -153,9 +153,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const loops = new LoopRunner({
     dataDir: options.dataDir,
-    executePrompt: (promptText) => {
+    executePrompt: (promptText, promptOpts) => {
       if (!acp) return Promise.reject(new Error('ACP client not initialized'));
-      return acp.runSerializedBackgroundPrompt(promptText);
+      return acp.runSerializedBackgroundPrompt(promptText, promptOpts);
     },
     onEvent: broadcast,
   });
@@ -269,13 +269,14 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     const existing = loops.findMatching(call.cron, call.prompt);
     if (existing) return;
     const timezone = normalizeTimezone(undefined, `${call.userPromptContext} ${call.prompt}`);
-    const compactName = call.prompt.replace(/\s+/g, ' ').trim().slice(0, 48) || 'Scheduled Loop';
+    const compactName = call.prompt.replace(/\s+/g, ' ').trim().slice(0, 48) || 'Scheduled Automation';
     try {
       await loops.create({
         name: compactName,
         cron: call.cron,
         timezone,
         prompt: call.prompt,
+        enabled: true,
         announceAudio: false,
       });
       logEvent('info', 'loop_mirrored_from_schedule_tool', {
@@ -355,6 +356,30 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     }
 
     if (await handleGakumasRoute(req, res, urlPath, cors)) {
+      return;
+    }
+
+    const autoRunsMatch = /^\/api\/automations\/([^/]+)\/runs$/.exec(urlPath);
+    if (autoRunsMatch && req.method === 'GET') {
+      const jobId = decodeURIComponent(autoRunsMatch[1] ?? '');
+      const runs = await loops.getRuns(jobId, 100);
+      sendJson(res, 200, { runs }, cors);
+      return;
+    }
+
+    if (urlPath === '/api/automations/preview-cron' && req.method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req, 16_384)).toString('utf8')) as {
+          cron?: unknown;
+          timezone?: unknown;
+        };
+        const cron = typeof body.cron === 'string' ? body.cron.trim() : '';
+        const timezone = normalizeTimezone(typeof body.timezone === 'string' ? body.timezone : undefined);
+        const preview = previewCronRuns(cron, timezone, 3);
+        sendJson(res, preview.ok ? 200 : 400, preview, cors);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, runs: [], error: err instanceof Error ? err.message : 'Invalid JSON' }, cors);
+      }
       return;
     }
 
@@ -484,7 +509,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       : [
           {
             type: 'http',
-            name: SPACE_LOOPS_MCP_SERVER_NAME,
+            name: SPACE_AUTOMATIONS_MCP_SERVER_NAME,
             url: `${url}/mcp`,
             headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
           },
@@ -821,6 +846,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             break;
           case 'loop_create':
             await loops.create(cmd.job);
+            break;
+          case 'loop_update':
+            await loops.update(cmd.id, cmd.patch);
             break;
           case 'loop_toggle':
             await loops.toggle(cmd.id, cmd.enabled);

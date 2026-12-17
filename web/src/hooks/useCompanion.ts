@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AutomationRunSchema,
   CLICK_ZONE_CUES,
   CUE_TO_MOUTH_HINT,
   INITIAL_TURN_STATE,
@@ -11,6 +12,8 @@ import {
   pickCueFromPool,
   reduceTurnState,
   stripIrodoriTags,
+  type AutomationRun,
+  type AutomationUpdateInput,
   type AvatarClickZone,
   type AvatarMood,
   type CharacterProfile,
@@ -391,6 +394,8 @@ export interface CompanionController {
   readonly messages: readonly ChatMessage[];
   readonly subtitle: string;
   readonly loops: readonly LoopJob[];
+  readonly automationRunsById: Readonly<Record<string, readonly AutomationRun[]>>;
+  readonly automationRunsLoading: boolean;
   readonly loopToasts: readonly LoopToast[];
   readonly reminderToasts: readonly ReminderToast[];
   readonly workspace: WorkspaceStatus;
@@ -479,9 +484,11 @@ export interface CompanionController {
   dismissReminderToast(key: string): void;
 
   createLoop(input: LoopCreateInput): void;
+  updateLoop(id: string, patch: AutomationUpdateInput): void;
   toggleLoop(id: string, enabled: boolean): void;
   runLoopNow(id: string): void;
   deleteLoop(id: string): void;
+  fetchAutomationRuns(id: string): Promise<void>;
   dismissToast(id: string): void;
   previewMood(mood: AvatarMood): void;
   triggerCue(cue: CompanionCue): void;
@@ -539,6 +546,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [turnState, setTurnState] = useState<TurnState>(INITIAL_TURN_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loops, setLoops] = useState<LoopJob[]>([]);
+  const [automationRunsById, setAutomationRunsById] = useState<Record<string, readonly AutomationRun[]>>({});
+  const [automationRunsLoading, setAutomationRunsLoading] = useState(false);
   const [loopToasts, setLoopToasts] = useState<LoopToast[]>([]);
   const [reminderToasts, setReminderToasts] = useState<ReminderToast[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceStatus>(EMPTY_WORKSPACE_STATUS);
@@ -592,6 +601,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const prevTtsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
+  const loadedRunIdsRef = useRef(new Set<string>());
+  const fetchAutomationRunsRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
   const cueSeqRef = useRef(0);
   const lastCueRef = useRef<CompanionCue | null>(null);
@@ -698,18 +709,23 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       ]);
       if (item.announceAudio) {
         const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
-        const spokenNotice = hasJapaneseText(item.summary)
-          ? `プロデューサー、${item.summary.slice(0, 120)}`
-          : 'プロデューサー、予定していたループタスクが完了したよ！';
+        const spokenRaw = hasJapaneseText(item.summary)
+          ? `[cheerful]プロデューサー、${item.summary.slice(0, 120)}`
+          : '[cheerful]プロデューサー、予定していたオートメーションが完了したよ！';
+        const styleCaption = 'Bright, warm, and upbeat, reporting a finished task cleanly.';
         setCompanionBubble({
           turnId: item.id,
-          spokenPreview: spokenNotice,
-          spokenRaw: spokenNotice,
+          spokenPreview: stripIrodoriTags(spokenRaw),
+          spokenRaw,
           displayText: line,
+          styleCaption,
+          voice: 'kotone_happy',
           mood: 'happy',
         });
         voiceRef.current?.enqueue({
-          text: spokenNotice,
+          text: spokenRaw,
+          styleCaption,
+          voice: 'kotone_happy',
           mood: 'happy',
         });
       }
@@ -1273,6 +1289,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             break;
 
           case 'loop_fired': {
+            if (loadedRunIdsRef.current.has(event.jobId)) {
+              void fetchAutomationRunsRef.current(event.jobId);
+            }
             const toast: LoopToast & { announceAudio: boolean } = {
               id: `${event.jobId}-${event.ranAt}`,
               jobName: event.jobName,
@@ -1740,6 +1759,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     [sendCommand],
   );
 
+  const updateLoop = useCallback(
+    (id: string, patch: AutomationUpdateInput) => {
+      sendCommand({ kind: 'loop_update', id, patch });
+    },
+    [sendCommand],
+  );
+
   const toggleLoop = useCallback(
     (id: string, enabled: boolean) => {
       sendCommand({ kind: 'loop_toggle', id, enabled });
@@ -1756,10 +1782,40 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const deleteLoop = useCallback(
     (id: string) => {
+      loadedRunIdsRef.current.delete(id);
+      setAutomationRunsById((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       sendCommand({ kind: 'loop_delete', id });
     },
     [sendCommand],
   );
+
+  const fetchAutomationRuns = useCallback(async (id: string) => {
+    if (typeof fetch !== 'function' || !id) return;
+    setAutomationRunsLoading(true);
+    try {
+      const res = await fetch(`/api/automations/${encodeURIComponent(id)}/runs`);
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as { runs?: unknown } | null;
+      if (!data || !Array.isArray(data.runs)) return;
+      const parsed: AutomationRun[] = [];
+      for (const item of data.runs) {
+        const result = AutomationRunSchema.safeParse(item);
+        if (result.success) parsed.push(result.data);
+      }
+      loadedRunIdsRef.current.add(id);
+      setAutomationRunsById((prev) => ({ ...prev, [id]: parsed }));
+    } catch {
+      // Ignore offline fetch errors.
+    } finally {
+      setAutomationRunsLoading(false);
+    }
+  }, []);
+  fetchAutomationRunsRef.current = fetchAutomationRuns;
 
   const dismissToast = useCallback((id: string) => {
     setLoopToasts((prev) => prev.filter((t) => t.id !== id));
@@ -1969,6 +2025,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     messages,
     subtitle: companionBubble.displayText,
     loops,
+    automationRunsById,
+    automationRunsLoading,
     loopToasts,
     reminderToasts,
     workspace,
@@ -2047,9 +2105,11 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     importLegacySpace,
     dismissReminderToast,
     createLoop,
+    updateLoop,
     toggleLoop,
     runLoopNow,
     deleteLoop,
+    fetchAutomationRuns,
     dismissToast,
     previewMood,
     triggerCue,

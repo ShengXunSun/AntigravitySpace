@@ -31,7 +31,10 @@ import {
   type SessionSummary,
 } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
-import { SPACE_LOOPS_MCP_SERVER_NAME, SPACE_LOOPS_MCP_TOOLS } from '../mcp/loopsMcp.js';
+import {
+  SPACE_AUTOMATIONS_MCP_SERVER_NAME,
+  SPACE_AUTOMATIONS_MCP_TOOLS,
+} from '../mcp/loopsMcp.js';
 import {
   SPACE_WORKSPACE_MCP_SERVER_NAME,
   SPACE_WORKSPACE_READONLY_TOOLS,
@@ -698,50 +701,110 @@ export class AcpClient {
     return task.then(() => outcome);
   }
 
-  public runSerializedBackgroundPrompt(promptText: string): Promise<string> {
-    let result = '';
+  public runSerializedBackgroundPrompt(
+    promptText: string,
+    opts?: {
+      readonly sessionId?: string | null;
+      readonly reuseSession?: boolean;
+      readonly model?: string;
+    },
+  ): Promise<{ readonly output: string; readonly sessionId: string; readonly model: string }> {
+    let outcome = { output: '', sessionId: opts?.sessionId ?? '', model: opts?.model || this.currentModel };
     const task = this.turnQueue.then(async () => {
       if (!this.proc) await this.start();
-      const rawSession = await this.rpc('session/new', {
-        cwd: this.options.cwd,
-        mcpServers: this.getMcpServersPayload(),
-        _meta: {
-          antigravity: {
-            systemPrompt: {
-              append:
-                'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.',
+      let bgSessionId = opts?.reuseSession && opts.sessionId ? opts.sessionId : '';
+      let createdNew = false;
+
+      const openFresh = async (): Promise<string> => {
+        const rawSession = await this.rpc('session/new', {
+          cwd: this.options.cwd,
+          mcpServers: this.getMcpServersPayload(),
+          _meta: {
+            antigravity: {
+              systemPrompt: {
+                append:
+                  'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.',
+              },
             },
           },
-        },
-      });
-      const rec = asRecord(rawSession);
-      const bgSessionId = typeof rec?.sessionId === 'string' ? rec.sessionId : '';
+        });
+        const rec = asRecord(rawSession);
+        const sid = typeof rec?.sessionId === 'string' ? rec.sessionId : '';
+        if (!sid) {
+          throw new Error('Failed to create background ACP session');
+        }
+        return sid;
+      };
+
       if (!bgSessionId) {
-        throw new Error('Failed to create background ACP session');
+        bgSessionId = await openFresh();
+        createdNew = true;
       }
+
+      const desiredModel = opts?.model?.trim() || '';
+      if (desiredModel) {
+        await this.rpc('session/set_config_option', {
+          sessionId: bgSessionId,
+          configId: 'model',
+          value: desiredModel,
+        }).catch(() => undefined);
+      }
+
       const prevCapture = this.capturingBuffer;
       const chunks: string[] = [];
       this.capturingBuffer = chunks;
       try {
-        await this.rpc(
-          'session/prompt',
-          {
-            sessionId: bgSessionId,
-            prompt: [{ type: 'text', text: promptText }],
-          },
-          180_000,
-        );
-        result = chunks
+        try {
+          await this.rpc(
+            'session/prompt',
+            {
+              sessionId: bgSessionId,
+              prompt: [{ type: 'text', text: promptText }],
+            },
+            180_000,
+          );
+        } catch (err) {
+          if (!createdNew && opts?.reuseSession) {
+            chunks.length = 0;
+            bgSessionId = await openFresh();
+            createdNew = true;
+            if (desiredModel) {
+              await this.rpc('session/set_config_option', {
+                sessionId: bgSessionId,
+                configId: 'model',
+                value: desiredModel,
+              }).catch(() => undefined);
+            }
+            await this.rpc(
+              'session/prompt',
+              {
+                sessionId: bgSessionId,
+                prompt: [{ type: 'text', text: promptText }],
+              },
+              180_000,
+            );
+          } else {
+            throw err;
+          }
+        }
+        const output = chunks
           .join('')
           .replace(/\[mood:[a-z]+\]\s*/gi, '')
           .trim();
+        outcome = {
+          output,
+          sessionId: bgSessionId,
+          model: desiredModel || this.currentModel,
+        };
       } finally {
         this.capturingBuffer = prevCapture;
-        await this.rpc('session/close', { sessionId: bgSessionId }).catch(() => undefined);
+        if (!opts?.reuseSession) {
+          await this.rpc('session/close', { sessionId: bgSessionId }).catch(() => undefined);
+        }
       }
     });
     this.turnQueue = task.catch(() => undefined);
-    return task.then(() => result);
+    return task.then(() => outcome);
   }
 
   public async cancel(): Promise<void> {
@@ -1369,8 +1432,8 @@ export class AcpClient {
     const serverName = typeof input.ServerName === 'string' ? input.ServerName : '';
     const toolName = typeof input.ToolName === 'string' ? input.ToolName : '';
     if (
-      serverName === SPACE_LOOPS_MCP_SERVER_NAME &&
-      (SPACE_LOOPS_MCP_TOOLS as readonly string[]).includes(toolName)
+      serverName === SPACE_AUTOMATIONS_MCP_SERVER_NAME &&
+      (SPACE_AUTOMATIONS_MCP_TOOLS as readonly string[]).includes(toolName)
     ) {
       return true;
     }

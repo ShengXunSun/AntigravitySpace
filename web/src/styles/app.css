@@ -1118,19 +1118,6 @@ body,
   margin-top: 2px;
 }
 
-.loop-prompt,
-.loop-summary {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.loop-summary {
-  color: #e9d5ff;
-  border-left: 2px solid #a78bfa;
-  padding-left: 8px;
-}
-
 .session-item {
   display: flex;
   justify-content: space-between;
@@ -1187,38 +1174,6 @@ body,
   background: rgba(185, 28, 28, 0.88);
   border: 1px solid rgba(252, 165, 165, 0.5);
   font-size: 13px;
-}
-
-.loop-toast-stack {
-  position: fixed;
-  top: 56px;
-  left: 16px;
-  z-index: 25;
-  width: min(340px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.loop-toast {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(13, 21, 44, 0.9);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  backdrop-filter: blur(18px);
-  font-size: 12px;
-}
-
-.loop-toast-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 4px;
-}
-
-.loop-toast p {
-  margin: 0;
-  color: var(--text-secondary);
 }
 
 .auth-overlay {

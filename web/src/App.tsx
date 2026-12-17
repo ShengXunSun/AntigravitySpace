@@ -8,7 +8,7 @@ import { CompanionBar } from './components/companion/CompanionBar.js';
 import { CompanionHistoryModal } from './components/companion/CompanionHistoryModal.js';
 import { ControlStrip } from './components/ControlStrip.js';
 import { ConversationsPanel } from './components/ConversationsPanel.js';
-import { LoopsPanel } from './components/LoopsPanel.js';
+import { AutomationsDashboard } from './components/automations/AutomationsDashboard.js';
 import { PermissionCard } from './components/PermissionCard.js';
 import { PluginsPanel } from './components/PluginsPanel.js';
 import { CalendarCard } from './components/space/CalendarCard.js';
@@ -18,7 +18,6 @@ import {
   ListBlocksIcon,
   NewspaperIcon,
   PartlyCloudyIcon,
-  RefreshIcon,
   SlidersIcon,
   SparklesIcon,
   TargetIcon,
@@ -91,6 +90,16 @@ function GaugeIcon() {
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="m12 14 4-4" />
       <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+    </svg>
+  );
+}
+
+function RepeatClockIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M12 7v5l3 2" />
     </svg>
   );
 }
@@ -219,8 +228,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'loops',
-      label: 'Loops',
-      icon: <RefreshIcon size={20} />,
+      label: 'Automations',
+      icon: <RepeatClockIcon />,
       badgeCount: enabledLoopsCount,
       active: activeTool === 'loops',
       onClick: () => toggleTool('loops'),
@@ -326,11 +335,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           {c.loopToasts.map((t) => (
             <div key={t.id} className="stage-toast">
               <div className="stage-toast-head">
-                <strong>Loop: {t.jobName}</strong>
+                <strong>Automation: {t.jobName}</strong>
                 <button
                   type="button"
                   className="btn-ghost"
-                  aria-label="Dismiss loop notice"
+                  aria-label="Dismiss automation notice"
                   onClick={() => c.dismissToast(t.id)}
                 >
                   <XIcon size={13} />
@@ -644,23 +653,28 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         )}
       </ToolModal>
 
-      {/* Side drawer panels */}
+      {/* Automations dashboard modal */}
       <ToolModal
         open={activeTool === 'loops'}
-        title="Loop Tasks"
-        tone="dark"
-        size="drawer"
+        title="Automations"
+        badge={enabledLoopsCount > 0 ? `${enabledLoopsCount} active` : undefined}
+        tone="adaptive"
+        size="xl"
         bareBody
-        hideInnerHeader
         onClose={closeTool}
       >
-        <LoopsPanel
-          loops={c.loops}
+        <AutomationsDashboard
+          automations={c.loops}
+          models={c.models}
+          defaultTimezone={snap?.settings.timezone}
+          runsById={c.automationRunsById}
+          runsLoading={c.automationRunsLoading}
           onCreate={c.createLoop}
+          onUpdate={c.updateLoop}
           onToggle={c.toggleLoop}
           onRunNow={c.runLoopNow}
           onDelete={c.deleteLoop}
-          onClose={closeTool}
+          onFetchRuns={c.fetchAutomationRuns}
         />
       </ToolModal>
 

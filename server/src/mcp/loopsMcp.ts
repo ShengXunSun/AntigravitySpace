@@ -1,14 +1,18 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { LoopCreateInputSchema } from '@antigravity-space/shared';
+import {
+  AutomationCreateInputSchema,
+  AutomationUpdateInputSchema,
+} from '@antigravity-space/shared';
 import type { LoopRunner } from '../scheduler/loopRunner.js';
 
-export const SPACE_LOOPS_MCP_SERVER_NAME = 'space-loops';
-export const SPACE_LOOPS_MCP_TOOLS = [
-  'list_loops',
-  'create_loop',
-  'toggle_loop',
-  'delete_loop',
+export const SPACE_AUTOMATIONS_MCP_SERVER_NAME = 'space-automations';
+export const SPACE_AUTOMATIONS_MCP_TOOLS = [
+  'list_automations',
+  'create_automation',
+  'update_automation',
+  'toggle_automation',
+  'delete_automation',
 ] as const;
 
 export interface LoopsMcpHandlerOptions {
@@ -81,9 +85,9 @@ export function normalizeTimezone(raw?: string, fallbackText?: string): string {
 
 const TOOL_DEFINITIONS = [
   {
-    name: 'list_loops',
+    name: 'list_automations',
     description:
-      'List all persistent AntigravitySpace loop tasks currently saved on disk.',
+      'List all persistent AntigravitySpace automations currently saved on disk.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -91,15 +95,19 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'create_loop',
+    name: 'create_automation',
     description:
-      'Create and arm a persistent recurring loop task in AntigravitySpace.',
+      'Create a persistent recurring automation in AntigravitySpace. Defaults to paused (enabled: false) unless enabled is passed as true.',
     inputSchema: {
       type: 'object',
       properties: {
         name: {
           type: 'string',
-          description: 'Short human-friendly name, e.g. "Daily Morning Greeting".',
+          description: 'Short human-friendly name, e.g. "Morning Calendar Brief".',
+        },
+        description: {
+          type: 'string',
+          description: 'Optional one-line description of what this automation checks.',
         },
         cron: {
           type: 'string',
@@ -113,11 +121,24 @@ const TOOL_DEFINITIONS = [
         },
         prompt: {
           type: 'string',
-          description: 'Self-contained instruction AntigravitySpace should run every time the loop fires.',
+          description:
+            'Self-contained instruction AntigravitySpace should run every time the automation fires.',
+        },
+        enabled: {
+          type: 'boolean',
+          description: 'Set true to start the schedule immediately (default false, paused).',
+        },
+        reuseConversation: {
+          type: 'boolean',
+          description: 'Set true to keep running inside the same conversation across triggers (default false).',
+        },
+        model: {
+          type: 'string',
+          description: 'Optional model identifier override.',
         },
         announceAudio: {
           type: 'boolean',
-          description: 'Whether to speak the loop result aloud (default false).',
+          description: 'Whether Kotone announces completion in Japanese via TTS (default false).',
         },
       },
       required: ['name', 'cron', 'timezone', 'prompt'],
@@ -125,19 +146,41 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'toggle_loop',
+    name: 'update_automation',
     description:
-      'Enable or pause an existing persistent loop task in the user Loops panel by loop id or exact name.',
+      'Update fields (name, description, cron, timezone, prompt, enabled, reuseConversation, model, announceAudio) on an existing automation by id or exact name.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Automation id or exact name.' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        cron: { type: 'string' },
+        timezone: { type: 'string' },
+        prompt: { type: 'string' },
+        enabled: { type: 'boolean' },
+        reuseConversation: { type: 'boolean' },
+        model: { type: 'string' },
+        announceAudio: { type: 'boolean' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'toggle_automation',
+    description:
+      'Enable or pause an existing persistent automation by id or exact name.',
     inputSchema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
-          description: 'The loop id (or exact loop name) to enable or pause.',
+          description: 'The automation id (or exact name) to enable or pause.',
         },
         enabled: {
           type: 'boolean',
-          description: 'True to enable/arm the loop, false to pause it.',
+          description: 'True to enable/arm the automation, false to pause it.',
         },
       },
       required: ['id', 'enabled'],
@@ -145,15 +188,15 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'delete_loop',
+    name: 'delete_automation',
     description:
-      'Permanently delete a persistent loop task from disk and remove it from the user Loops panel.',
+      'Permanently delete a persistent automation and its run history from disk.',
     inputSchema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
-          description: 'The loop id (or exact loop name) to delete.',
+          description: 'The automation id (or exact name) to delete.',
         },
       },
       required: ['id'],
@@ -163,8 +206,8 @@ const TOOL_DEFINITIONS = [
 ] as const;
 
 const MCP_INSTRUCTIONS = [
-  'Use the space-loops tools to create, list, pause/resume, or delete recurring loop tasks and daily reminders.',
-  'Always prefer space-loops/create_loop over the built-in schedule tool so tasks persist across app restarts.',
+  'Use the space-automations tools to create, list, update, pause/resume, or delete recurring automations and daily briefings.',
+  'Always prefer space-automations/create_automation over the built-in schedule tool so automations persist across app restarts and appear in the Automations dashboard.',
 ].join(' ');
 
 function readJsonBody(req: IncomingMessage, maxBytes = 256 * 1024): Promise<string> {
@@ -189,7 +232,7 @@ function sendRpcJson(
   res: ServerResponse,
   status: number,
   body: unknown,
-  sessionId = 'space-loops-1',
+  sessionId = 'space-automations-1',
 ): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -303,7 +346,7 @@ export function createLoopsMcpHandler(
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: SPACE_LOOPS_MCP_SERVER_NAME, version },
+          serverInfo: { name: SPACE_AUTOMATIONS_MCP_SERVER_NAME, version },
           instructions: MCP_INSTRUCTIONS,
         },
       });
@@ -337,24 +380,29 @@ export function createLoopsMcpHandler(
 
       try {
         switch (toolName) {
-          case 'list_loops': {
+          case 'list_automations': {
             sendRpcJson(res, 200, {
               jsonrpc: '2.0',
               id: msg.id,
-              result: toolResult({ loops: options.loops.getAll() }),
+              result: toolResult({ automations: options.loops.getAll() }),
             });
             return;
           }
 
-          case 'create_loop': {
+          case 'create_automation': {
             const rawTz = typeof rawArgs.timezone === 'string' ? rawArgs.timezone : undefined;
             const rawPrompt = typeof rawArgs.prompt === 'string' ? rawArgs.prompt : '';
             const normalizedTz = normalizeTimezone(rawTz, rawPrompt);
-            const validated = LoopCreateInputSchema.safeParse({
+            const validated = AutomationCreateInputSchema.safeParse({
               name: rawArgs.name,
+              description: typeof rawArgs.description === 'string' ? rawArgs.description : '',
               cron: rawArgs.cron,
               timezone: normalizedTz,
               prompt: rawArgs.prompt,
+              enabled: typeof rawArgs.enabled === 'boolean' ? rawArgs.enabled : false,
+              reuseConversation:
+                typeof rawArgs.reuseConversation === 'boolean' ? rawArgs.reuseConversation : false,
+              model: typeof rawArgs.model === 'string' ? rawArgs.model : '',
               announceAudio:
                 typeof rawArgs.announceAudio === 'boolean' ? rawArgs.announceAudio : false,
             });
@@ -363,7 +411,7 @@ export function createLoopsMcpHandler(
                 jsonrpc: '2.0',
                 id: msg.id,
                 result: toolResult(
-                  { error: validated.error.issues[0]?.message ?? 'Invalid loop parameters' },
+                  { error: validated.error.issues[0]?.message ?? 'Invalid automation parameters' },
                   true,
                 ),
               });
@@ -374,7 +422,7 @@ export function createLoopsMcpHandler(
               sendRpcJson(res, 200, {
                 jsonrpc: '2.0',
                 id: msg.id,
-                result: toolResult({ alreadyExists: true, loop: existing }),
+                result: toolResult({ alreadyExists: true, automation: existing }),
               });
               return;
             }
@@ -382,12 +430,56 @@ export function createLoopsMcpHandler(
             sendRpcJson(res, 200, {
               jsonrpc: '2.0',
               id: msg.id,
-              result: toolResult({ created: true, loop: created }),
+              result: toolResult({ created: true, automation: created }),
             });
             return;
           }
 
-          case 'toggle_loop': {
+          case 'update_automation': {
+            const id = typeof rawArgs.id === 'string' ? rawArgs.id.trim() : '';
+            if (!id) {
+              sendRpcJson(res, 200, {
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: toolResult({ error: 'id is required' }, true),
+              });
+              return;
+            }
+            const patchRaw: Record<string, unknown> = { ...rawArgs };
+            delete patchRaw.id;
+            if (typeof patchRaw.timezone === 'string') {
+              patchRaw.timezone = normalizeTimezone(patchRaw.timezone);
+            }
+            const validated = AutomationUpdateInputSchema.safeParse(patchRaw);
+            if (!validated.success) {
+              sendRpcJson(res, 200, {
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: toolResult(
+                  { error: validated.error.issues[0]?.message ?? 'Invalid update arguments' },
+                  true,
+                ),
+              });
+              return;
+            }
+            const updated = await options.loops.update(id, validated.data);
+            if (!updated) {
+              sendRpcJson(res, 200, {
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: toolResult({ error: `No automation found matching "${id}"` }, true),
+              });
+              return;
+            }
+            sendRpcJson(res, 200, {
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: toolResult({ updated: true, automation: updated }),
+            });
+            return;
+          }
+
+          case 'toggle_automation': {
             const validated = ToggleLoopArgsSchema.safeParse(rawArgs);
             if (!validated.success) {
               sendRpcJson(res, 200, {
@@ -405,19 +497,19 @@ export function createLoopsMcpHandler(
               sendRpcJson(res, 200, {
                 jsonrpc: '2.0',
                 id: msg.id,
-                result: toolResult({ error: `No loop found matching "${validated.data.id}"` }, true),
+                result: toolResult({ error: `No automation found matching "${validated.data.id}"` }, true),
               });
               return;
             }
             sendRpcJson(res, 200, {
               jsonrpc: '2.0',
               id: msg.id,
-              result: toolResult({ updated: true, loop: updated }),
+              result: toolResult({ updated: true, automation: updated }),
             });
             return;
           }
 
-          case 'delete_loop': {
+          case 'delete_automation': {
             const validated = DeleteLoopArgsSchema.safeParse(rawArgs);
             if (!validated.success) {
               sendRpcJson(res, 200, {
@@ -435,7 +527,7 @@ export function createLoopsMcpHandler(
               sendRpcJson(res, 200, {
                 jsonrpc: '2.0',
                 id: msg.id,
-                result: toolResult({ error: `No loop found matching "${validated.data.id}"` }, true),
+                result: toolResult({ error: `No automation found matching "${validated.data.id}"` }, true),
               });
               return;
             }

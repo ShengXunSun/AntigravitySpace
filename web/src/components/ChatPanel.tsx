@@ -56,7 +56,7 @@ export function ChatTranscript({
       ) : (
         rendered.map((m) => (
           <article key={m.id} className={`msg msg-${m.role}`}>
-            {m.role === 'loop' && <div className="msg-loop-tag">Loop: {m.label}</div>}
+            {m.role === 'loop' && <div className="msg-loop-tag">Automation: {m.label}</div>}
             {m.html !== null ? (
               <div
                 className="msg-markdown"

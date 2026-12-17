@@ -1,32 +1,50 @@
-# Astra Companion (AgyCliAgentUI)
+# AntigravitySpace
 
-Local Windows Electron companion backed by Antigravity CLI (`agy acp`), with a reactive character stage, custom wallpaper controls, browser-side `bibibobo` audio synthesis, Google Calendar and Drive skills, and persistent cron loop tasks.
+AntigravitySpace is a standalone Windows desktop companion and daily planner built with Electron 35, React, TypeScript, and the Antigravity CLI (`agy acp`). It combines a full-screen stage centered on Fujita Kotone with hidden pop-up Daily Space tools and two strictly separated chat channels.
 
-## Requirements
+## Features
 
-- Node.js 22 or newer (`v24.19.0` verified)
-- Antigravity CLI (`agy.exe`) installed and signed in (`agy` uses your existing Antigravity plan quota and connected plugins such as `gcalendar` and `gdrive`)
+- **Muse Space stage mode.** Fujita Kotone stands over adaptive day and night dorm room backgrounds. Goals, Schedule, Calendar, Weather, News, Character, Loops, Plugins, Usage, and Tweaks remain collapsed as edge launcher icons until clicked, and close with their corner `X` button, `Escape`, or backdrop click.
+- **Interactive 3D Gakumas avatar.** Renders all 16 Gakuen Idolmaster idols and 617 exported outfits from the vendored `Gakumas-Player` slice inside a transparent same-origin iframe (`web/public/gakumas-stage/host.html`). Supports cursor look-at, Web Worker spring-bone physics, bone-projected head-pat and body-poke reactions, 28 semantic `[cue:...]` motions, day and night lighting presets, and `AnalyserNode` lip-sync. Falls back to the transparent 2D portrait if WebGL2 is unavailable.
+- **Strictly isolated dual channels.**
+  - **Companion bar (Kotone).** Typed input only (no microphone, `SpeechRecognition`, or `getUserMedia`). Runs in a separate lazy `agy acp` process with zero MCP tools and auto-denied permissions. Spoken TTS output stays strictly in Japanese, and Kotone always addresses you as `プロデューサー`. Includes a character card editor, persona, keyword lorebook, JSONL turn history, and proactive session rotation.
+  - **Gemini Assistant drawer (`SILENT`).** Connects to `agy acp` with full tool access (including Google Workspace and `/mcp/space`). Never triggers TTS audio, companion bubble updates, or avatar motion cues.
+- **Local TTS support.** Connects to a loopback Irodori-TTS v5 server (`127.0.0.1`, `localhost`, or `[::1]` only) with DPAPI-encrypted optional API keys, plus a built-in `bibibobo` fallback and an `Off` mode. See [docs/irodori-tts-setup.md](docs/irodori-tts-setup.md) and [docs/voice-references.md](docs/voice-references.md).
+- **Persistent SHA-256 3D asset cache.** Large `.glb`, `.vmd`, and texture files stay out of Git and out of the `.exe`. On first 3D launch, Kotone's assets download from the pinned manifest origin, verify exact byte length and SHA-256 digest, and save into `%APPDATA%\antigravity-space\antigravity-space\gakumas-cache\`. The app also reads optional read-only caches from `<portable-exe-folder>\gakumas-cache` and the `GAKUMAS_LOCAL_LIBRARY` environment variable.
 
-## Architecture
+## Prerequisites
 
-- `shared/` holds Zod schemas for WebSocket commands and events, the 4-state turn reducer (`idle`, `thinking`, `awaiting_permission`, `speaking`), and the dual-channel markdown and speech filter with optional English syllable splitting.
-- `server/` spawns `agy.exe acp` over stdio JSON-RPC, relays permission requests, runs the disk-backed cron loop scheduler (`data/loops.json`), and serves the localhost HTTP and WebSocket gateway (`127.0.0.1`).
-- `web/` renders the companion stage, custom wallpaper controls, reactive `SpriteAvatarAdapter` behind `AvatarAdapter`, browser-side `BibiboboVoiceOutput` behind `VoiceOutput`, frosted-glass transcript drawer, Tweak Studio, and Loops panel.
-- `electron/` bundles `electron/src/main.ts` and the bridge server into `electron/dist/main.cjs` via `esbuild` and packages a standalone Windows portable `.exe` via `electron-builder`.
+- Windows 10 or 11 (x64).
+- Antigravity CLI (`agy`) installed and signed in for live Gemini and Kotone replies.
+- Optional local [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) server for neural Japanese voice synthesis.
 
-## Commands
+## Run from source
 
 ```powershell
-npm.cmd install
-npm.cmd test
+npm.cmd ci
 npm.cmd run typecheck
-npm.cmd run build
+npm.cmd test
 npm.cmd run start:electron
+```
+
+## Build the portable `.exe`
+
+```powershell
+npm.cmd run scan:secrets
 npm.cmd run package:exe
 ```
 
-Packaged executables are written to `release/AstraCompanion-<version>-portable.exe` and `release/win-unpacked/AstraCompanion.exe`.
+`electron-builder` writes a single clickable executable to `release\AntigravitySpace-2.0.0-portable.exe`. Copy it anywhere on disk and double-click to launch.
 
-## Attribution
+## Data storage and migration
 
-Browser character speech synthesis in `web/src/audio/bibibobo.ts` is derived from [hakihakii/bibibobo](https://github.com/hakihakii/bibibobo) under the MIT License.
+See [docs/migration.md](docs/migration.md) for the exact local data layout and instructions for importing existing Daily Space plans.
+
+## Privacy and licensing
+
+This repository is intended to stay **private** for personal use.
+
+- Root application code is licensed under `MIT` (see [LICENSE](LICENSE)).
+- `server/src/companion/` adapts selected helpers from [Tavern-In-AGY](https://github.com/FACK-ANTHROPEEC/Tavern-In-AGY) under `Apache-2.0`.
+- `third_party/gakumas-stage/` vendors a trimmed slice of [Gakumas-Player](https://github.com/a1415102876-alt/Gakumas-Player) under `GPL-3.0-only` (see `third_party/gakumas-stage/LICENSE`), plus Three.js r152 under `MIT`.
+- Full attribution and exclusion details live in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not commit or redistribute copyrighted game models, textures, motions, or voice samples.

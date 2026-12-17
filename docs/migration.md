@@ -1,0 +1,44 @@
+# Migration and local data
+
+AntigravitySpace keeps its own local storage separate from earlier prototypes and the Antigravity `daily-space` plugin. Running or upgrading AntigravitySpace does not modify those existing folders.
+
+## Where AntigravitySpace stores data
+
+All persistent files live under:
+
+```text
+%APPDATA%\antigravity-space\antigravity-space\
+```
+
+| File or folder | Purpose |
+| --- | --- |
+| `spaces.json` | Daily goals, time blocks, calendar events, weather city, and news links |
+| `companion\state.json` | Active character card, user persona (defaults to `プロデューサー`), pinned and keyword memories, and rotation settings |
+| `companion\stories\*.jsonl` | Append-only companion conversation history and turn summaries |
+| `tts-config.json` | Loopback Irodori-TTS endpoint, voice ID, volume, and DPAPI-encrypted optional bearer token |
+| `workspace-auth.json` | Local Google Workspace OAuth client configuration (never committed) |
+| `gakumas-cache\` | SHA-256 verified 3D models, textures, and motions downloaded on demand |
+
+To carry an existing 3D cache next to the portable `.exe`, place it in a folder named `gakumas-cache` beside `AntigravitySpace-2.0.0-portable.exe`, or set `GAKUMAS_LOCAL_LIBRARY` to that folder.
+
+## Importing legacy Daily Space data
+
+If you previously used the Antigravity `daily-space` plugin (`%USERPROFILE%\.gemini\antigravity\daily-space\spaces.json`):
+
+1. Launch AntigravitySpace.
+2. Switch to **Grid** mode in the top bar (or open any Daily Space modal).
+3. Click **Import legacy Daily Space** when shown.
+
+AntigravitySpace copies your goals, time blocks, news links, and settings into its own `spaces.json` without editing or deleting the plugin's original file.
+
+## Untouched legacy folders
+
+The following directories remain untouched unless you choose to remove them yourself:
+
+- Earlier Astra Companion workspace (`Gemini Interface`).
+- Earlier standalone `daily-space` repository.
+- Installed Antigravity plugin folder under `%USERPROFILE%\.gemini\config\plugins\daily-space`.
+
+## Upgrading untouched defaults
+
+If you launched an earlier development build before the Japanese TTS and `プロデューサー` update without editing the default persona or Kotone card, AntigravitySpace upgrades them automatically on next start while leaving any customized cards, personas, or memories unchanged.

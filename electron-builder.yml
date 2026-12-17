@@ -5,6 +5,8 @@ directories:
 asar: true
 files:
   - package.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
   - electron/dist/main.cjs
   - electron/preload.cjs
   - web/dist/**/*

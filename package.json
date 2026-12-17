@@ -20,6 +20,7 @@
     "build:server": "tsc -p server/tsconfig.json",
     "build:web": "npm --workspace=web run build && node scripts/copy-gakumas-dist.mjs",
     "sync:gakumas": "node scripts/sync-gakumas-slice.mjs",
+    "scan:secrets": "node scripts/secret-scan.mjs",
     "build:electron": "tsc --noEmit -p electron/tsconfig.json && node electron/bundle.mjs",
     "build": "npm run build:space-core && npm run build:shared && npm run build:server && npm run build:web && npm run build:electron",
     "typecheck": "tsc -b space-core shared server && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p electron/tsconfig.json",

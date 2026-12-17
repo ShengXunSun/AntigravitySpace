@@ -1,5 +1,3 @@
-import type { TurnPhase } from '@astra/shared';
-
 interface AstraWindowBridge {
   minimize(): void;
   toggleMaximize(): void;
@@ -12,103 +10,80 @@ declare global {
   }
 }
 
-export type DockTab = 'chats' | 'transcript' | 'usage' | 'loops' | 'plugins' | 'tweaks';
+export type LightingSetting = 'auto' | 'day' | 'night';
 
 export interface TitleBarProps {
   readonly connected: boolean;
-  readonly tierName: string;
-  readonly phase: TurnPhase;
-  readonly workspaceConnectedCount: number;
+  readonly viewMode: 'stage' | 'grid';
+  readonly lighting: LightingSetting;
+  readonly resolvedLighting: 'day' | 'night';
   readonly muted: boolean;
-  readonly activeDock: DockTab | null;
-  readonly chatCount: number;
-  readonly loopCount: number;
+  readonly geminiBusy: boolean;
+  onChangeViewMode(mode: 'stage' | 'grid'): void;
+  onCycleLighting(): void;
   onToggleMute(): void;
-  onToggleDock(tab: DockTab): void;
 }
 
-const PHASE_LABEL: Record<TurnPhase, string> = {
-  idle: 'Idle',
-  thinking: 'Thinking',
-  awaiting_permission: 'Needs Approval',
-  speaking: 'Speaking',
+const LIGHTING_LABEL: Record<LightingSetting, string> = {
+  auto: 'Auto',
+  day: 'Day',
+  night: 'Night',
 };
 
 export function TitleBar(props: TitleBarProps) {
   const isElectron = typeof window !== 'undefined' && window.astraWindow !== undefined;
 
   return (
-    <header className="titlebar">
+    <header className="titlebar stage-titlebar">
       <div className="titlebar-left">
-        <span className={`status-dot ${props.connected ? 'online' : 'offline'}`} />
-        <span className="brand-name">Astra Companion</span>
-        <span className="pill subtle">{props.tierName}</span>
-        <span className={`pill phase-pill phase-${props.phase}`}>
-          {PHASE_LABEL[props.phase]}
-        </span>
-        {props.workspaceConnectedCount > 0 && (
-          <button
-            type="button"
-            className="pill cap-pill cap-pill-btn"
-            onClick={() => props.onToggleDock('plugins')}
-          >
-            Google ({props.workspaceConnectedCount}/5)
-          </button>
-        )}
+        <span
+          className={`status-dot ${props.connected ? 'online' : 'offline'}`}
+          title={props.connected ? 'Connected to agy acp' : 'Reconnecting'}
+        />
+        <span className="brand-name">AntigravitySpace</span>
+        {props.geminiBusy && <span className="pill phase-pill phase-thinking">Gemini active</span>}
       </div>
 
       <div className="titlebar-actions">
+        <div className="tb-segmented" role="group" aria-label="View mode">
+          <button
+            type="button"
+            className={`tb-seg-btn ${props.viewMode === 'stage' ? 'active' : ''}`}
+            aria-pressed={props.viewMode === 'stage'}
+            onClick={() => props.onChangeViewMode('stage')}
+          >
+            Stage
+          </button>
+          <button
+            type="button"
+            className={`tb-seg-btn ${props.viewMode === 'grid' ? 'active' : ''}`}
+            aria-pressed={props.viewMode === 'grid'}
+            onClick={() => props.onChangeViewMode('grid')}
+          >
+            Grid
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="tb-btn"
+          onClick={props.onCycleLighting}
+          title={`Stage lighting: ${LIGHTING_LABEL[props.lighting]} (currently ${props.resolvedLighting})`}
+          aria-label={`Cycle lighting mode, current ${LIGHTING_LABEL[props.lighting]}`}
+        >
+          {props.lighting === 'auto'
+            ? `Auto (${props.resolvedLighting === 'day' ? 'Day' : 'Night'})`
+            : LIGHTING_LABEL[props.lighting]}
+        </button>
+
         <button
           type="button"
           className={`tb-btn ${props.muted ? 'active-warn' : ''}`}
           onClick={props.onToggleMute}
-          title="Mute or unmute bibibobo audio"
+          aria-pressed={props.muted}
+          title="Mute or unmute companion voice"
         >
           {props.muted ? 'Muted' : 'Audio'}
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'chats' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('chats')}
-        >
-          Chats ({props.chatCount})
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'transcript' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('transcript')}
-        >
-          Transcript
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'usage' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('usage')}
-        >
-          Usage
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'loops' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('loops')}
-        >
-          Loops ({props.loopCount})
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'plugins' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('plugins')}
-        >
-          {props.workspaceConnectedCount > 0
-            ? `Plugins (${props.workspaceConnectedCount})`
-            : 'Plugins'}
-        </button>
-        <button
-          type="button"
-          className={`tb-btn ${props.activeDock === 'tweaks' ? 'active' : ''}`}
-          onClick={() => props.onToggleDock('tweaks')}
-        >
-          Tweaks
         </button>
 
         {isElectron && (
@@ -135,7 +110,7 @@ export function TitleBar(props: TitleBarProps) {
               onClick={() => window.astraWindow?.close()}
               aria-label="Close"
             >
-              x
+              X
             </button>
           </div>
         )}

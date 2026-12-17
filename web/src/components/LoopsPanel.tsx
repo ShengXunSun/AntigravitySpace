@@ -36,7 +36,7 @@ const TEMPLATES: readonly LoopCreateInput[] = [
     timezone: DEFAULT_TZ,
     prompt:
       'Use gcalendar to list my meetings for today, highlight the next upcoming event, and give a concise 2-sentence spoken summary.',
-    announceAudio: true,
+    announceAudio: false,
   },
   {
     name: 'Drive Recent Changes',
@@ -44,7 +44,7 @@ const TEMPLATES: readonly LoopCreateInput[] = [
     timezone: DEFAULT_TZ,
     prompt:
       'Use gdrive to find the 5 most recently modified files in my Google Drive and summarize any notable updates.',
-    announceAudio: true,
+    announceAudio: false,
   },
   {
     name: 'Hourly Focus Check-In',
@@ -52,7 +52,7 @@ const TEMPLATES: readonly LoopCreateInput[] = [
     timezone: DEFAULT_TZ,
     prompt:
       'Check gcalendar for any meeting starting within the next 60 minutes and give a short friendly heads-up.',
-    announceAudio: true,
+    announceAudio: false,
   },
 ];
 
@@ -61,7 +61,7 @@ export function LoopsPanel(props: LoopsPanelProps) {
   const [cron, setCron] = useState('0 9 * * 1-5');
   const [timezone, setTimezone] = useState(DEFAULT_TZ);
   const [prompt, setPrompt] = useState('');
-  const [announceAudio, setAnnounceAudio] = useState(true);
+  const [announceAudio, setAnnounceAudio] = useState(false);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

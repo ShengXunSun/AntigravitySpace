@@ -1,36 +1,141 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { AuthGate } from './components/AuthGate.js';
 import { BackgroundLayer } from './components/BackgroundLayer.js';
 import { ChatTranscript, ComposerBar } from './components/ChatPanel.js';
+import { CharacterMemoryModal } from './components/companion/CharacterMemoryModal.js';
+import { CompanionBar } from './components/companion/CompanionBar.js';
+import { CompanionHistoryModal } from './components/companion/CompanionHistoryModal.js';
 import { ControlStrip } from './components/ControlStrip.js';
 import { ConversationsPanel } from './components/ConversationsPanel.js';
 import { LoopsPanel } from './components/LoopsPanel.js';
 import { PermissionCard } from './components/PermissionCard.js';
 import { PluginsPanel } from './components/PluginsPanel.js';
+import { CalendarCard } from './components/space/CalendarCard.js';
+import { GoalsCard } from './components/space/GoalsCard.js';
+import {
+  CalendarIcon,
+  ListBlocksIcon,
+  NewspaperIcon,
+  PartlyCloudyIcon,
+  RefreshIcon,
+  SlidersIcon,
+  SparklesIcon,
+  TargetIcon,
+  XIcon,
+} from './components/space/Icons.js';
+import { NewsCard } from './components/space/NewsCard.js';
+import { ScheduleCard } from './components/space/ScheduleCard.js';
+import { WeatherCard } from './components/space/WeatherCard.js';
+import { FloatingClockPill } from './components/stage/FloatingClockPill.js';
+import { GridModeView } from './components/stage/GridModeView.js';
+import { LauncherRail, type LauncherItem } from './components/stage/LauncherRail.js';
+import { SpeechBubble } from './components/stage/SpeechBubble.js';
+import { ToolModal } from './components/stage/ToolModal.js';
 import { StageAvatar } from './components/StageAvatar.js';
-import { TitleBar, type DockTab } from './components/TitleBar.js';
+import { TitleBar, type LightingSetting } from './components/TitleBar.js';
 import { TweakPanel } from './components/TweakPanel.js';
 import { UsagePanel } from './components/UsagePanel.js';
-import { useCompanion } from './hooks/useCompanion.js';
+import { useCompanion, type UseCompanionOptions } from './hooks/useCompanion.js';
 
-export function App() {
-  const c = useCompanion();
-  const [activeDock, setActiveDock] = useState<DockTab | null>(null);
+export type ActiveToolId =
+  | 'goals'
+  | 'schedule'
+  | 'calendar'
+  | 'weather'
+  | 'news'
+  | 'gemini'
+  | 'character'
+  | 'history'
+  | 'loops'
+  | 'plugins'
+  | 'usage'
+  | 'tweaks';
+
+const DORM_DAY_URL = '/assets/companion/dorm-day.jpg';
+const DORM_NIGHT_URL = '/assets/companion/dorm-night.jpg';
+
+function resolveLighting(setting: LightingSetting, hour: number): 'day' | 'night' {
+  if (setting === 'day' || setting === 'night') return setting;
+  return hour >= 6 && hour < 19 ? 'day' : 'night';
+}
+
+function nextLighting(setting: LightingSetting): LightingSetting {
+  if (setting === 'auto') return 'day';
+  if (setting === 'day') return 'night';
+  return 'auto';
+}
+
+function HeartUserIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </svg>
+  );
+}
+
+function PlugIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 22v-5" />
+      <path d="M9 8V2" />
+      <path d="M15 8V2" />
+      <path d="M18 8v5a6 6 0 0 1-12 0V8Z" />
+    </svg>
+  );
+}
+
+function GaugeIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m12 14 4-4" />
+      <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+    </svg>
+  );
+}
+
+export interface AppProps {
+  readonly companionOptions?: UseCompanionOptions;
+}
+
+export function App({ companionOptions }: AppProps = {}) {
+  const c = useCompanion(companionOptions);
+  const [activeTool, setActiveTool] = useState<ActiveToolId | null>(null);
+  const [geminiShowSessions, setGeminiShowSessions] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [localHour, setLocalHour] = useState(() => new Date().getHours());
 
-  const effectiveDock: DockTab | null =
-    activeDock ?? (c.settings.layout === 'split' || c.settings.layout === 'compact' ? 'transcript' : null);
+  useEffect(() => {
+    const timer = window.setInterval(() => setLocalHour(new Date().getHours()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  const toggleDock = (tab: DockTab) => {
-    if (effectiveDock === tab) {
-      setActiveDock(null);
-      if (tab === 'transcript' && c.settings.layout !== 'stage') {
-        c.updateSettings({ layout: 'stage' });
-      }
-      return;
-    }
-    setActiveDock(tab);
-  };
+  const resolvedLighting = resolveLighting(c.settings.stage.lighting, localHour);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.lighting = resolvedLighting;
+    document.documentElement.dataset.theme = resolvedLighting === 'day' ? 'light' : 'dark';
+  }, [resolvedLighting]);
+
+  const openExternalLink = useCallback(async (url: string): Promise<void> => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
+
+  const handleCarryOver = useCallback(
+    async (fromDate: string, toDate: string): Promise<void> => {
+      await c.mutateSpace({ kind: 'carry_over_goals', fromDate, toDate });
+    },
+    [c],
+  );
+
+  const toggleTool = useCallback((id: ActiveToolId) => {
+    setActiveTool((prev) => (prev === id ? null : id));
+  }, []);
+
+  const closeTool = useCallback(() => {
+    setActiveTool(null);
+    setGeminiShowSessions(false);
+  }, []);
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -41,9 +146,113 @@ export function App() {
     }
   };
 
+  const snap = c.spaceSnapshot;
+  const openGoalsCount = snap ? snap.plan.goals.filter((g) => !g.done).length : 0;
+  const hasActiveOrNextBlock = Boolean(
+    snap && (snap.nowAndNext.activeBlock || snap.nowAndNext.nextBlock),
+  );
+  const calendarCount = snap ? snap.plan.calendarEvents.length : 0;
+  const enabledLoopsCount = c.loops.filter((l) => l.enabled).length;
+  const connectedWorkspaceCount = c.workspace.services.filter((s) => s.connected).length;
+  const canSyncCalendar = c.workspace.services.some((s) => s.id === 'gcalendar' && s.connected);
+  const geminiBusy = c.turnState.phase === 'thinking' || c.turnState.phase === 'awaiting_permission';
+
+  const leftItems: readonly LauncherItem[] = [
+    {
+      id: 'goals',
+      label: 'Goals',
+      icon: <TargetIcon size={20} />,
+      badgeCount: openGoalsCount,
+      active: activeTool === 'goals',
+      onClick: () => toggleTool('goals'),
+    },
+    {
+      id: 'schedule',
+      label: 'Schedule',
+      icon: <ListBlocksIcon size={20} />,
+      dot: hasActiveOrNextBlock ? 'alert' : undefined,
+      active: activeTool === 'schedule',
+      onClick: () => toggleTool('schedule'),
+    },
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      icon: <CalendarIcon size={20} />,
+      badgeCount: calendarCount,
+      active: activeTool === 'calendar',
+      onClick: () => toggleTool('calendar'),
+    },
+    {
+      id: 'weather',
+      label: 'Weather',
+      icon: <PartlyCloudyIcon size={20} />,
+      active: activeTool === 'weather',
+      onClick: () => toggleTool('weather'),
+    },
+    {
+      id: 'news',
+      label: 'News',
+      icon: <NewspaperIcon size={20} />,
+      active: activeTool === 'news',
+      onClick: () => toggleTool('news'),
+    },
+  ];
+
+  const rightItems: readonly LauncherItem[] = [
+    {
+      id: 'gemini',
+      label: 'Gemini',
+      icon: <SparklesIcon size={20} />,
+      badgeText: 'Silent',
+      dot: geminiBusy ? 'accent' : undefined,
+      active: activeTool === 'gemini',
+      onClick: () => toggleTool('gemini'),
+    },
+    {
+      id: 'character',
+      label: 'Character',
+      icon: <HeartUserIcon />,
+      active: activeTool === 'character',
+      onClick: () => toggleTool('character'),
+    },
+    {
+      id: 'loops',
+      label: 'Loops',
+      icon: <RefreshIcon size={20} />,
+      badgeCount: enabledLoopsCount,
+      active: activeTool === 'loops',
+      onClick: () => toggleTool('loops'),
+    },
+    {
+      id: 'plugins',
+      label: 'Plugins',
+      icon: <PlugIcon />,
+      badgeCount: connectedWorkspaceCount,
+      active: activeTool === 'plugins',
+      onClick: () => toggleTool('plugins'),
+    },
+    {
+      id: 'usage',
+      label: 'Usage',
+      icon: <GaugeIcon />,
+      active: activeTool === 'usage',
+      onClick: () => toggleTool('usage'),
+    },
+    {
+      id: 'tweaks',
+      label: 'Tweaks',
+      icon: <SlidersIcon size={20} />,
+      active: activeTool === 'tweaks',
+      onClick: () => toggleTool('tweaks'),
+    },
+  ];
+
+  const characterName = c.companionState?.card.name ?? 'Fujita Kotone';
+
   return (
     <div
-      className={`app-shell layout-${c.settings.layout}`}
+      className="app-shell"
+      data-lighting={resolvedLighting}
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -51,39 +260,78 @@ export function App() {
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
     >
-      <BackgroundLayer wallpaper={c.settings.wallpaper} />
+      <BackgroundLayer
+        wallpaper={c.settings.wallpaper}
+        dayImageUrl={DORM_DAY_URL}
+        nightImageUrl={DORM_NIGHT_URL}
+        lighting={resolvedLighting}
+        extraDim={c.settings.stage.viewMode === 'grid'}
+      />
 
       <TitleBar
         connected={c.connected}
-        tierName={c.tierName}
-        phase={c.turnState.phase}
-        workspaceConnectedCount={c.workspace.services.filter((s) => s.connected).length}
+        viewMode={c.settings.stage.viewMode}
+        lighting={c.settings.stage.lighting}
+        resolvedLighting={resolvedLighting}
         muted={c.settings.voice.muted}
-        activeDock={effectiveDock}
-        chatCount={c.sessions.length}
-        loopCount={c.loops.length}
-        onToggleMute={() =>
-          c.updateSettings({
-            voice: { ...c.settings.voice, muted: !c.settings.voice.muted },
-          })
+        geminiBusy={geminiBusy}
+        onChangeViewMode={(viewMode) => {
+          closeTool();
+          c.updateStage({ viewMode });
+        }}
+        onCycleLighting={() =>
+          c.updateStage({ lighting: nextLighting(c.settings.stage.lighting) })
         }
-        onToggleDock={toggleDock}
+        onToggleMute={c.toggleMute}
       />
 
       {dragOver && (
-        <div className="drop-overlay">Drop an image to set it as your companion background</div>
+        <div className="drop-overlay">Drop an image to use as your stage background</div>
       )}
 
-      {c.errorBanner && <div className="error-toast">{c.errorBanner}</div>}
+      {c.errorBanner && (
+        <div className="stage-error-toast" role="alert">
+          <span>{c.errorBanner}</span>
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-label="Dismiss error"
+            onClick={c.clearErrorBanner}
+          >
+            <XIcon size={14} />
+          </button>
+        </div>
+      )}
 
-      {c.loopToasts.length > 0 && (
-        <div className="loop-toast-stack">
+      {(c.loopToasts.length > 0 || c.reminderToasts.length > 0) && (
+        <div className="stage-toast-stack">
+          {c.reminderToasts.map((r) => (
+            <div key={r.key} className="stage-toast">
+              <div className="stage-toast-head">
+                <strong>{r.title}</strong>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-label="Dismiss reminder"
+                  onClick={() => c.dismissReminderToast(r.key)}
+                >
+                  <XIcon size={13} />
+                </button>
+              </div>
+              <p>{r.body}</p>
+            </div>
+          ))}
           {c.loopToasts.map((t) => (
-            <div key={t.id} className="loop-toast">
-              <div className="loop-toast-head">
+            <div key={t.id} className="stage-toast">
+              <div className="stage-toast-head">
                 <strong>Loop: {t.jobName}</strong>
-                <button type="button" className="btn-ghost" onClick={() => c.dismissToast(t.id)}>
-                  x
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-label="Dismiss loop notice"
+                  onClick={() => c.dismissToast(t.id)}
+                >
+                  <XIcon size={13} />
                 </button>
               </div>
               <p>{t.summary}</p>
@@ -92,41 +340,260 @@ export function App() {
         </div>
       )}
 
-      <main className={`workspace-main ${effectiveDock ? 'dock-open' : ''}`}>
-        <section className="stage-column">
-          <div className="stage-avatar-zone">
+      {c.settings.stage.viewMode === 'stage' ? (
+        <main className="stage-viewport">
+          <FloatingClockPill
+            timezone={snap?.settings.timezone}
+            showSeconds={c.settings.stage.showClockSeconds}
+            weather={snap?.weather ?? null}
+            tempUnit={snap?.settings.tempUnit ?? 'C'}
+            onOpenWeather={() => toggleTool('weather')}
+          />
+
+          <div className="stage-bubble-anchor">
+            <SpeechBubble
+              bubble={c.companionBubble}
+              phase={c.companionTurnPhase}
+              showSubtitles={c.settings.stage.showSubtitles}
+              muted={c.settings.voice.muted}
+              ttsError={c.ttsError}
+              companionError={c.companionError}
+              onReplay={c.replayCompanionBubble}
+              onToggleMute={c.toggleMute}
+            />
+          </div>
+
+          <div className="stage-character-layer">
             <StageAvatar
               avatarUrl={c.settings.avatarUrl}
               transform={c.settings.avatarTransform}
-              mood={c.turnState.mood}
-              phase={c.turnState.phase}
-              activeTool={c.turnState.activeTool}
+              mood={c.companionMood}
+              phase={c.companionTurnPhase}
               subscribeMouth={c.subscribeMouth}
               onPetClick={c.pokePet}
             />
           </div>
 
-          <div className="stage-bottom-dock">
-            {c.settings.showSubtitles && c.subtitle && (
-              <div
-                className="subtitle-pill"
-                style={{
-                  backgroundColor: `rgba(11, 14, 30, ${Math.min(0.9, c.settings.glassOpacity + 0.1).toFixed(2)})`,
-                }}
-              >
-                {c.subtitle}
-              </div>
-            )}
+          <LauncherRail side="left" ariaLabel="Daily Space tools" items={leftItems} />
+          <LauncherRail side="right" ariaLabel="Assistant and settings" items={rightItems} />
 
-            {c.turnState.pendingPermission && (
-              <PermissionCard
-                request={c.turnState.pendingPermission}
-                onSelect={(optionId) =>
-                  c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
-                }
-              />
-            )}
+          <CompanionBar
+            characterName={characterName}
+            phase={c.companionTurnPhase}
+            ttsProvider={c.ttsConfig.provider}
+            ttsHealth={c.ttsHealth}
+            muted={c.settings.voice.muted}
+            showPetHint={c.settings.stage.showPetHint}
+            turnCount={c.companionState?.totalTurns ?? 0}
+            historyOpen={activeTool === 'history'}
+            onSend={c.sendCompanionPrompt}
+            onCancel={c.cancelCompanion}
+            onToggleHistory={() => toggleTool('history')}
+            onOpenCharacter={() => toggleTool('character')}
+          />
+        </main>
+      ) : (
+        <GridModeView
+          snapshot={snap}
+          hasLegacyData={c.hasLegacySpaceData}
+          importMessage={c.spaceImportMessage}
+          weatherLoading={c.weatherLoading}
+          weatherError={c.weatherError}
+          newsLoading={c.newsLoading}
+          newsNotice={c.newsNotice}
+          canSyncCalendar={canSyncCalendar}
+          onMutate={c.mutateSpace}
+          onRefreshWeather={c.refreshWeather}
+          onRefreshNews={c.refreshNews}
+          onGeocodeCity={c.geocodeCity}
+          onSyncCalendar={() => c.syncCalendar()}
+          onLoadDate={c.loadSpaceDate}
+          onImportLegacy={c.importLegacySpace}
+          onOpenLink={openExternalLink}
+        />
+      )}
 
+      {c.turnState.pendingPermission && activeTool !== 'gemini' && (
+        <div className="stage-permission-float">
+          <PermissionCard
+            request={c.turnState.pendingPermission}
+            onSelect={(optionId) =>
+              c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
+            }
+          />
+        </div>
+      )}
+
+      {/* Daily Space modals (hidden until rail icon clicked) */}
+      <ToolModal open={activeTool === 'goals'} title="Daily Goals" onClose={closeTool}>
+        {snap ? (
+          <div className="ds-scope">
+            <GoalsCard
+              date={snap.date}
+              goals={snap.plan.goals}
+              blocks={snap.plan.blocks}
+              onMutate={c.mutateSpace}
+              onCarryOver={handleCarryOver}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      <ToolModal
+        open={activeTool === 'schedule'}
+        title="Schedule"
+        size="lg"
+        onClose={closeTool}
+      >
+        {snap ? (
+          <div className="ds-scope">
+            <ScheduleCard
+              date={snap.date}
+              blocks={snap.plan.blocks}
+              goals={snap.plan.goals}
+              conflicts={snap.conflicts}
+              defaultLeadMinutes={snap.settings.reminderLeadMinutes}
+              onMutate={c.mutateSpace}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      <ToolModal open={activeTool === 'calendar'} title="Calendar" onClose={closeTool}>
+        {snap ? (
+          <div className="ds-scope">
+            <CalendarCard
+              events={snap.plan.calendarEvents}
+              syncedAt={snap.plan.calendarSyncedAt}
+              timezone={snap.settings.timezone}
+              conflicts={snap.conflicts}
+              blocks={snap.plan.blocks}
+              canSendMessage={canSyncCalendar}
+              onOpenLink={openExternalLink}
+              onSyncCalendar={() => c.syncCalendar()}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      <ToolModal open={activeTool === 'weather'} title="Weather" onClose={closeTool}>
+        {snap ? (
+          <div className="ds-scope">
+            <WeatherCard
+              weather={snap.weather}
+              settings={snap.settings}
+              loading={c.weatherLoading}
+              error={c.weatherError}
+              onMutate={c.mutateSpace}
+              onRefresh={c.refreshWeather}
+              onGeocodeCity={c.geocodeCity}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      <ToolModal open={activeTool === 'news'} title="News and Media" size="lg" onClose={closeTool}>
+        {snap ? (
+          <div className="ds-scope">
+            <NewsCard
+              links={snap.newsLinks}
+              headlines={snap.headlines}
+              loading={c.newsLoading}
+              notice={c.newsNotice}
+              onOpenLink={openExternalLink}
+              onRefresh={c.refreshNews}
+              onMutate={c.mutateSpace}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      {/* Companion modals */}
+      <ToolModal
+        open={activeTool === 'character'}
+        title="Character and Memory"
+        size="lg"
+        onClose={closeTool}
+      >
+        <CharacterMemoryModal
+          state={c.companionState}
+          onSaveCard={c.saveCard}
+          onSelectCard={c.selectCard}
+          onSavePersona={c.savePersona}
+          onUpsertMemory={c.upsertMemory}
+          onDeleteMemory={c.deleteMemory}
+          onSaveConfig={c.saveCompanionConfig}
+          onImportCard={c.importCard}
+          onCreateSlot={c.createSlot}
+          onSwitchSlot={c.switchSlot}
+          onDeleteSlot={c.deleteSlot}
+          onRotateSession={c.rotateCompanionSession}
+          onOpenHistory={() => setActiveTool('history')}
+        />
+      </ToolModal>
+
+      <ToolModal
+        open={activeTool === 'history'}
+        title={`${characterName} History`}
+        size="lg"
+        onClose={closeTool}
+      >
+        <CompanionHistoryModal
+          characterName={characterName}
+          turns={c.companionState?.turns ?? []}
+          onEditSummary={c.editSummary}
+          onRollback={c.rollbackCompanion}
+        />
+      </ToolModal>
+
+      {/* Gemini Assistant drawer (strictly silent) */}
+      <ToolModal
+        open={activeTool === 'gemini'}
+        title="Gemini Assistant"
+        badge="Silent"
+        tone="dark"
+        size="drawer"
+        bareBody
+        hideInnerHeader
+        headerExtra={
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setGeminiShowSessions((v) => !v)}
+          >
+            {geminiShowSessions ? 'Back to chat' : `Sessions (${c.sessions.length})`}
+          </button>
+        }
+        onClose={closeTool}
+      >
+        {geminiShowSessions ? (
+          <ConversationsPanel
+            sessions={c.sessions}
+            activeSessionId={c.sessionId}
+            onNewSession={() => {
+              c.startNewSession();
+              setGeminiShowSessions(false);
+            }}
+            onLoadSession={(sid) => {
+              c.loadSession(sid);
+              setGeminiShowSessions(false);
+            }}
+            onRenameSession={c.renameSession}
+            onDeleteSession={c.deleteSession}
+            onClose={() => setGeminiShowSessions(false)}
+          />
+        ) : (
+          <div className="gemini-drawer-body">
             <ControlStrip
               currentModel={c.currentModel}
               models={c.models}
@@ -135,12 +602,20 @@ export function App() {
               contextUsage={c.contextUsage}
               quota={c.quota}
               glassOpacity={c.settings.glassOpacity}
-              usageOpen={effectiveDock === 'usage'}
+              usageOpen={false}
               onSetModel={c.setModel}
               onSetThoughtLevel={c.setThoughtLevel}
-              onOpenUsage={() => toggleDock('usage')}
+              onOpenUsage={() => setActiveTool('usage')}
             />
-
+            <ChatTranscript messages={c.messages} glassOpacity={c.settings.glassOpacity} />
+            {c.turnState.pendingPermission && (
+              <PermissionCard
+                request={c.turnState.pendingPermission}
+                onSelect={(optionId) =>
+                  c.answerPermission(c.turnState.pendingPermission!.requestId, optionId)
+                }
+              />
+            )}
             <ComposerBar
               phase={c.turnState.phase}
               glassOpacity={c.settings.glassOpacity}
@@ -148,130 +623,127 @@ export function App() {
               onStop={c.bargeInStop}
             />
           </div>
-        </section>
-
-        {effectiveDock && (
-          <section className="dock-column">
-            {effectiveDock === 'transcript' && (
-              <aside className="dock-card" aria-label="Transcript">
-                <div className="drawer-header">
-                  <h2>Transcript</h2>
-                  <div className="drawer-header-actions">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => setActiveDock('chats')}
-                    >
-                      All Chats
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => toggleDock('transcript')}
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-                <ChatTranscript
-                  messages={c.messages}
-                  glassOpacity={c.settings.glassOpacity}
-                />
-              </aside>
-            )}
-
-            {effectiveDock === 'chats' && (
-              <ConversationsPanel
-                sessions={c.sessions}
-                activeSessionId={c.sessionId}
-                onNewSession={() => {
-                  c.startNewSession();
-                  setActiveDock('transcript');
-                }}
-                onLoadSession={(sid) => {
-                  c.loadSession(sid);
-                  setActiveDock('transcript');
-                }}
-                onRenameSession={c.renameSession}
-                onDeleteSession={c.deleteSession}
-                onClose={() => setActiveDock(null)}
-              />
-            )}
-
-            {effectiveDock === 'usage' && (
-              <UsagePanel
-                tierName={c.tierName}
-                currentModel={c.currentModel}
-                contextUsage={c.contextUsage}
-                quota={c.quota}
-                refreshingQuota={c.refreshingQuota}
-                onRefreshQuota={c.refreshQuota}
-                onClose={() => setActiveDock(null)}
-              />
-            )}
-
-            {effectiveDock === 'loops' && (
-              <LoopsPanel
-                loops={c.loops}
-                onCreate={c.createLoop}
-                onToggle={c.toggleLoop}
-                onRunNow={c.runLoopNow}
-                onDelete={c.deleteLoop}
-                onClose={() => setActiveDock(null)}
-              />
-            )}
-
-            {effectiveDock === 'plugins' && (
-              <PluginsPanel
-                workspace={c.workspace}
-                cliPlugins={c.cliPlugins}
-                pluginsBusy={c.pluginsBusy}
-                onSaveOAuthClient={c.saveWorkspaceOAuthClient}
-                onImportOAuthJson={c.importWorkspaceOAuthJson}
-                onClearOAuthClient={c.clearWorkspaceOAuthClient}
-                onConnectServices={c.connectWorkspaceServices}
-                onDisconnect={c.disconnectWorkspace}
-                onTestService={c.testWorkspaceService}
-                onRefreshPlugins={c.refreshCliPlugins}
-                onTogglePlugin={c.toggleCliPlugin}
-                onInstallPlugin={c.installCliPlugin}
-                onClose={() => setActiveDock(null)}
-              />
-            )}
-
-            {effectiveDock === 'tweaks' && (
-              <TweakPanel
-                settings={c.settings}
-                currentModel={c.currentModel}
-                models={c.models}
-                currentThoughtLevel={c.currentThoughtLevel}
-                thoughtLevels={c.thoughtLevels}
-                sessions={c.sessions}
-                sessionId={c.sessionId}
-                canLogout={c.canLogout}
-                onUpdate={c.updateSettings}
-                onReset={c.resetSettings}
-                onUploadWallpaper={c.uploadWallpaper}
-                onUploadAvatar={c.uploadAvatar}
-                onPreviewMood={c.previewMood}
-                onTestVoice={c.testVoice}
-                onSetModel={c.setModel}
-                onSetThoughtLevel={c.setThoughtLevel}
-                onNewSession={c.startNewSession}
-                onLoadSession={(sid) => {
-                  c.loadSession(sid);
-                  setActiveDock('transcript');
-                }}
-                onLogout={() => {
-                  setActiveDock(null);
-                  c.logout();
-                }}
-                onClose={() => setActiveDock(null)}
-              />
-            )}
-          </section>
         )}
-      </main>
+      </ToolModal>
+
+      {/* Existing Astra panels */}
+      <ToolModal
+        open={activeTool === 'loops'}
+        title="Loop Tasks"
+        tone="dark"
+        size="drawer"
+        bareBody
+        hideInnerHeader
+        onClose={closeTool}
+      >
+        <LoopsPanel
+          loops={c.loops}
+          onCreate={c.createLoop}
+          onToggle={c.toggleLoop}
+          onRunNow={c.runLoopNow}
+          onDelete={c.deleteLoop}
+          onClose={closeTool}
+        />
+      </ToolModal>
+
+      <ToolModal
+        open={activeTool === 'plugins'}
+        title="Plugins and Workspace"
+        tone="dark"
+        size="drawer"
+        bareBody
+        hideInnerHeader
+        onClose={closeTool}
+      >
+        <PluginsPanel
+          workspace={c.workspace}
+          cliPlugins={c.cliPlugins}
+          pluginsBusy={c.pluginsBusy}
+          onSaveOAuthClient={c.saveWorkspaceOAuthClient}
+          onImportOAuthJson={c.importWorkspaceOAuthJson}
+          onClearOAuthClient={c.clearWorkspaceOAuthClient}
+          onConnectServices={c.connectWorkspaceServices}
+          onDisconnect={c.disconnectWorkspace}
+          onTestService={c.testWorkspaceService}
+          onRefreshPlugins={c.refreshCliPlugins}
+          onTogglePlugin={c.toggleCliPlugin}
+          onInstallPlugin={c.installCliPlugin}
+          onClose={closeTool}
+        />
+      </ToolModal>
+
+      <ToolModal
+        open={activeTool === 'usage'}
+        title="Usage and Quota"
+        tone="dark"
+        size="drawer"
+        bareBody
+        hideInnerHeader
+        onClose={closeTool}
+      >
+        <UsagePanel
+          tierName={c.tierName}
+          currentModel={c.currentModel}
+          contextUsage={c.contextUsage}
+          quota={c.quota}
+          refreshingQuota={c.refreshingQuota}
+          onRefreshQuota={c.refreshQuota}
+          onClose={closeTool}
+        />
+      </ToolModal>
+
+      <ToolModal
+        open={activeTool === 'tweaks'}
+        title="Tweak Studio"
+        tone="dark"
+        size="drawer"
+        bareBody
+        headerExtra={
+          <button type="button" className="btn-ghost" onClick={c.resetSettings}>
+            Reset
+          </button>
+        }
+        onClose={closeTool}
+      >
+        <TweakPanel
+          embedded
+          settings={c.settings}
+          currentModel={c.currentModel}
+          models={c.models}
+          currentThoughtLevel={c.currentThoughtLevel}
+          thoughtLevels={c.thoughtLevels}
+          sessions={c.sessions}
+          sessionId={c.sessionId}
+          canLogout={c.canLogout}
+          ttsConfig={c.ttsConfig}
+          ttsHealth={c.ttsHealth}
+          ttsVoices={c.ttsVoices}
+          ttsError={c.ttsError}
+          ttsBusy={c.ttsBusy}
+          onUpdate={c.updateSettings}
+          onUpdateStage={c.updateStage}
+          onReset={c.resetSettings}
+          onUploadWallpaper={c.uploadWallpaper}
+          onUploadAvatar={c.uploadAvatar}
+          onPreviewMood={c.previewMood}
+          onTestVoice={c.testVoice}
+          onUpdateTtsConfig={c.updateTtsConfig}
+          onRefreshTtsHealth={c.refreshTtsHealth}
+          onRefreshTtsVoices={c.refreshTtsVoices}
+          onSetModel={c.setModel}
+          onSetThoughtLevel={c.setThoughtLevel}
+          onNewSession={c.startNewSession}
+          onLoadSession={(sid) => {
+            c.loadSession(sid);
+            setActiveTool('gemini');
+          }}
+          onLogout={() => {
+            closeTool();
+            c.logout();
+          }}
+          onClose={closeTool}
+        />
+      </ToolModal>
 
       <AuthGate
         authPrompt={c.authPrompt}

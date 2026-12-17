@@ -28,7 +28,7 @@ export function ChatTranscript({
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    endRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [messages]);
 
   const rendered = useMemo(
@@ -47,10 +47,10 @@ export function ChatTranscript({
     >
       {rendered.length === 0 ? (
         <div className="chat-empty">
-          <p className="chat-empty-title">Astra is ready.</p>
+          <p className="chat-empty-title">Gemini Assistant (Silent)</p>
           <p className="chat-empty-sub">
-            Ask anything, check your Google Calendar or Drive, or open Tweaks to customize the
-            stage and bibibobo voice.
+            Ask Gemini to plan your day, update goals, or inspect Google Workspace and code.
+            Replies here stay silent and never trigger companion speech.
           </p>
         </div>
       ) : (
@@ -103,7 +103,7 @@ export function ComposerBar({
         className="composer-input"
         rows={1}
         value={draft}
-        placeholder="Message Astra (Enter to send, Shift+Enter for new line)..."
+        placeholder="Message Gemini (silent, no voice output)..."
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {

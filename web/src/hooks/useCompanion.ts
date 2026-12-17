@@ -1,26 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   INITIAL_TURN_STATE,
+  IrodoriTtsConfigSchema,
   ServerEventSchema,
+  TtsHealthSchema,
   reduceTurnState,
+  stripIrodoriTags,
   type AvatarMood,
+  type CharacterProfile,
   type CliPluginSummary,
   type ClientCommand,
+  type CompanionMemoryConfig,
+  type CompanionStateSnapshot,
   type ContextUsage,
+  type IrodoriTtsConfig,
   type LayoutPreset,
   type LoopCreateInput,
   type LoopJob,
+  type MemoryEntry,
   type ModelOption,
   type MouthVowel,
   type PlanQuota,
   type SessionSummary,
+  type StageConfig,
+  type TtsHealth,
+  type TtsProvider,
   type TurnState,
+  type UserPersona,
   type WorkspaceServiceId,
   type WorkspaceStatus,
 } from '@astra/shared';
+import {
+  DEFAULT_NEWS_TTL_MS,
+  DEFAULT_WEATHER_TTL_MS,
+  type GeocodedCity,
+  type SpaceMutation,
+  type SpaceSnapshot,
+} from '@daily-space/core/browser';
 import { BibiboboVoiceOutput } from '../audio/BibiboboVoiceOutput.js';
-import type { VoiceSettings } from '../audio/VoiceOutput.js';
+import { IrodoriVoiceOutput } from '../audio/IrodoriVoiceOutput.js';
+import { SilentVoiceOutput } from '../audio/SilentVoiceOutput.js';
+import type { VoiceOutput, VoiceSettings } from '../audio/VoiceOutput.js';
 import type { AvatarTransformConfig } from '../avatar/AvatarAdapter.js';
+import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
 import { pickNextPetQuip } from '../avatar/petQuips.js';
 import type { AuthPromptState, SetupPromptState } from '../components/AuthGate.js';
 
@@ -47,6 +69,7 @@ export interface CompanionSettings {
   readonly avatarUrl: string;
   readonly avatarTransform: AvatarTransformConfig;
   readonly voice: VoiceSettings;
+  readonly stage: StageConfig;
 }
 
 export interface LoopToast {
@@ -56,25 +79,77 @@ export interface LoopToast {
   readonly ranAt: string;
 }
 
-const STORAGE_KEY = 'astra-companion-settings-v1';
+export interface ReminderToast {
+  readonly key: string;
+  readonly title: string;
+  readonly body: string;
+  readonly firedAt: string;
+}
+
+export type CompanionTurnPhase = 'idle' | 'thinking' | 'speaking';
+
+export interface CompanionBubbleState {
+  readonly turnId: string;
+  readonly spokenPreview: string;
+  readonly spokenRaw: string;
+  readonly displayText: string;
+  readonly styleCaption?: string;
+  readonly mood: AvatarMood;
+}
+
+export interface TtsConfigPatch {
+  readonly provider?: TtsProvider;
+  readonly endpointUrl?: string;
+  readonly model?: string;
+  readonly voice?: string;
+  readonly streamSse?: boolean;
+  readonly speed?: number;
+  readonly muted?: boolean;
+  readonly volume?: number;
+  readonly apiKey?: string;
+  readonly clearApiKey?: boolean;
+}
+
+export interface UseCompanionOptions {
+  readonly createVoiceOutput?: (
+    provider: TtsProvider,
+    settings: VoiceSettings,
+    onError: (message: string) => void,
+  ) => VoiceOutput;
+}
+
+const STORAGE_KEY = 'antigravity-space-settings-v2';
+
+export const DEFAULT_TTS_CONFIG: IrodoriTtsConfig = {
+  provider: 'bibibobo',
+  endpointUrl: 'http://127.0.0.1:8088',
+  model: 'irodori-tts',
+  voice: 'kotone',
+  responseFormat: 'wav',
+  streamSse: false,
+  speed: 1.0,
+  muted: false,
+  volume: 0.9,
+  hasApiKey: false,
+};
 
 export const DEFAULT_SETTINGS: CompanionSettings = {
   layout: 'stage',
   showSubtitles: true,
-  glassOpacity: 0.68,
+  glassOpacity: 0.72,
   wallpaper: {
     imageUrl: null,
-    blurPx: 4,
-    dimOpacity: 0.28,
+    blurPx: 0,
+    dimOpacity: 0.16,
     fit: 'cover',
   },
-  avatarUrl: '/assets/avatar-default.png',
+  avatarUrl: DEFAULT_KOTONE_AVATAR_URL,
   avatarTransform: {
     scale: 1,
     offsetX: 0,
-    offsetY: 16,
+    offsetY: 12,
     bounceIntensity: 1,
-    auraIntensity: 0.85,
+    auraIntensity: 0.65,
   },
   voice: {
     preset: 'astra',
@@ -84,7 +159,55 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
     muted: false,
     splitEnglishSyllables: true,
   },
+  stage: {
+    viewMode: 'stage',
+    lighting: 'auto',
+    showClockSeconds: true,
+    showSubtitles: true,
+    showPetHint: true,
+  },
 };
+
+export const EMPTY_BUBBLE: CompanionBubbleState = {
+  turnId: '',
+  spokenPreview: '',
+  spokenRaw: '',
+  displayText: '',
+  mood: 'neutral',
+};
+
+const MEMORY_TAG_FULL = /<memory_summary\b[^>]*>[\s\S]*?<\/memory_summary>/gi;
+const MEMORY_TAG_OPEN = /<memory_summary\b[^>]*>[\s\S]*$/i;
+
+export function stripMemorySummaryForUi(text: string): string {
+  return text.replace(MEMORY_TAG_FULL, '').replace(MEMORY_TAG_OPEN, '').trim();
+}
+
+export function formatGreeting(template: string, charName: string, userName: string): string {
+  const safeChar = charName.trim() || 'Kotone';
+  const safeUser = userName.trim() || 'Producer';
+  return template
+    .replace(/\{\{\s*char\s*\}\}/gi, safeChar)
+    .replace(/\{\{\s*user\s*\}\}/gi, safeUser)
+    .trim();
+}
+
+function defaultCreateVoiceOutput(
+  provider: TtsProvider,
+  voiceSettings: VoiceSettings,
+  onError: (message: string) => void,
+): VoiceOutput {
+  if (provider === 'off') {
+    return new SilentVoiceOutput();
+  }
+  if (provider === 'irodori_http') {
+    return new IrodoriVoiceOutput({
+      initialSettings: voiceSettings,
+      onError,
+    });
+  }
+  return new BibiboboVoiceOutput(voiceSettings);
+}
 
 function loadStoredSettings(): CompanionSettings {
   try {
@@ -100,6 +223,7 @@ function loadStoredSettings(): CompanionSettings {
         ...(parsed.avatarTransform ?? {}),
       },
       voice: { ...DEFAULT_SETTINGS.voice, ...(parsed.voice ?? {}) },
+      stage: { ...DEFAULT_SETTINGS.stage, ...(parsed.stage ?? {}) },
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -153,7 +277,7 @@ const EMPTY_WORKSPACE_STATUS: WorkspaceStatus = {
     {
       id: 'gdocs',
       name: 'Google Docs',
-      description: 'Create native Google Docs, read text, append paragraphs, and find-and-replace cleanly.',
+      description: 'Create native Google Docs, read text, append paragraphs, and find-and-replace.',
       connected: false,
       email: null,
     },
@@ -166,6 +290,37 @@ const EMPTY_WORKSPACE_STATUS: WorkspaceStatus = {
     },
   ],
 };
+
+function isTimestampStale(iso: string | null | undefined, ttlMs: number): boolean {
+  if (!iso) return true;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return true;
+  return Date.now() - ts >= ttlMs;
+}
+
+function buildBubbleFromState(state: CompanionStateSnapshot): CompanionBubbleState {
+  const last = state.turns[state.turns.length - 1];
+  if (last) {
+    return {
+      turnId: last.turnId,
+      spokenPreview: stripIrodoriTags(stripMemorySummaryForUi(last.spokenText)),
+      spokenRaw: last.spokenText,
+      displayText: stripMemorySummaryForUi(last.displayText),
+      mood: last.mood,
+    };
+  }
+  const greeting = formatGreeting(state.card.firstMessage, state.card.name, state.persona.name);
+  if (greeting) {
+    return {
+      turnId: 'greeting',
+      spokenPreview: '',
+      spokenRaw: greeting,
+      displayText: greeting,
+      mood: 'happy',
+    };
+  }
+  return EMPTY_BUBBLE;
+}
 
 export interface CompanionController {
   readonly connected: boolean;
@@ -193,13 +348,39 @@ export interface CompanionController {
   readonly subtitle: string;
   readonly loops: readonly LoopJob[];
   readonly loopToasts: readonly LoopToast[];
+  readonly reminderToasts: readonly ReminderToast[];
   readonly workspace: WorkspaceStatus;
   readonly cliPlugins: readonly CliPluginSummary[];
   readonly pluginsBusy: string | null;
   readonly settings: CompanionSettings;
   readonly errorBanner: string | null;
+
+  readonly companionTurnPhase: CompanionTurnPhase;
+  readonly companionMood: AvatarMood;
+  readonly companionState: CompanionStateSnapshot | null;
+  readonly companionBubble: CompanionBubbleState;
+  readonly companionError: string | null;
+
+  readonly ttsConfig: IrodoriTtsConfig;
+  readonly ttsHealth: TtsHealth | null;
+  readonly ttsVoices: readonly string[];
+  readonly ttsError: string | null;
+  readonly ttsBusy: boolean;
+
+  readonly spaceSnapshot: SpaceSnapshot | null;
+  readonly hasLegacySpaceData: boolean;
+  readonly weatherLoading: boolean;
+  readonly weatherError: string | null;
+  readonly newsLoading: boolean;
+  readonly newsNotice: string | null;
+  readonly spaceImportMessage: string | null;
+
   updateSettings(patch: Partial<CompanionSettings>): void;
+  updateStage(patch: Partial<StageConfig>): void;
   resetSettings(): void;
+  toggleMute(): void;
+  clearErrorBanner(): void;
+
   sendPrompt(text: string): void;
   bargeInStop(): void;
   answerPermission(requestId: string, optionId: string): void;
@@ -210,6 +391,37 @@ export interface CompanionController {
   renameSession(sessionId: string, title: string): void;
   deleteSession(sessionId: string): void;
   refreshQuota(): void;
+
+  sendCompanionPrompt(text: string): void;
+  cancelCompanion(): void;
+  replayCompanionBubble(): void;
+  saveCard(card: CharacterProfile): void;
+  selectCard(cardId: string): void;
+  savePersona(persona: UserPersona): void;
+  upsertMemory(entry: MemoryEntry): void;
+  deleteMemory(id: string): void;
+  saveCompanionConfig(patch: Partial<CompanionMemoryConfig>): void;
+  editSummary(turnId: string, summary: string): void;
+  rollbackCompanion(turnId: string, inclusive: boolean): void;
+  importCard(format: 'json' | 'png_base64', payload: string, fallbackName?: string): void;
+  createSlot(): void;
+  switchSlot(slotId: string): void;
+  deleteSlot(slotId: string): void;
+  rotateCompanionSession(): void;
+
+  updateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
+  refreshTtsHealth(): Promise<void>;
+  refreshTtsVoices(): Promise<void>;
+
+  mutateSpace(mutation: SpaceMutation): Promise<boolean>;
+  refreshWeather(force?: boolean): Promise<void>;
+  refreshNews(force?: boolean): Promise<void>;
+  syncCalendar(date?: string): void;
+  geocodeCity(query: string): Promise<readonly GeocodedCity[]>;
+  loadSpaceDate(date?: string): void;
+  importLegacySpace(): void;
+  dismissReminderToast(key: string): void;
+
   createLoop(input: LoopCreateInput): void;
   toggleLoop(id: string, enabled: boolean): void;
   runLoopNow(id: string): void;
@@ -217,7 +429,7 @@ export interface CompanionController {
   dismissToast(id: string): void;
   previewMood(mood: AvatarMood): void;
   pokePet(): void;
-  testVoice(sampleText: string): void;
+  testVoice(sampleText: string, subtitle?: string): void;
   subscribeMouth(cb: (amount: number, vowel?: MouthVowel) => void): () => void;
   uploadWallpaper(file: File): Promise<void>;
   uploadAvatar(file: File): Promise<void>;
@@ -235,7 +447,10 @@ export interface CompanionController {
   installCliPlugin(target: string): void;
 }
 
-export function useCompanion(): CompanionController {
+export function useCompanion(options: UseCompanionOptions = {}): CompanionController {
+  const voiceFactoryRef = useRef(options.createVoiceOutput ?? defaultCreateVoiceOutput);
+  voiceFactoryRef.current = options.createVoiceOutput ?? defaultCreateVoiceOutput;
+
   const [settings, setSettings] = useState<CompanionSettings>(() => loadStoredSettings());
   const [connected, setConnected] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Connecting to agy acp...');
@@ -259,34 +474,63 @@ export function useCompanion(): CompanionController {
   const [setupPrompt, setSetupPrompt] = useState<SetupPromptState | null>(null);
   const [turnState, setTurnState] = useState<TurnState>(INITIAL_TURN_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [subtitle, setSubtitle] = useState('');
   const [loops, setLoops] = useState<LoopJob[]>([]);
   const [loopToasts, setLoopToasts] = useState<LoopToast[]>([]);
+  const [reminderToasts, setReminderToasts] = useState<ReminderToast[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceStatus>(EMPTY_WORKSPACE_STATUS);
   const [cliPlugins, setCliPlugins] = useState<CliPluginSummary[]>([]);
   const [pluginsBusy, setPluginsBusy] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
+  const [companionTurnPhase, setCompanionTurnPhase] = useState<CompanionTurnPhase>('idle');
+  const [companionMood, setCompanionMood] = useState<AvatarMood>('neutral');
+  const [companionState, setCompanionState] = useState<CompanionStateSnapshot | null>(null);
+  const [companionBubble, setCompanionBubble] = useState<CompanionBubbleState>(EMPTY_BUBBLE);
+  const [companionError, setCompanionError] = useState<string | null>(null);
+
+  const [ttsConfig, setTtsConfig] = useState<IrodoriTtsConfig>(() => ({
+    ...DEFAULT_TTS_CONFIG,
+    muted: settings.voice.muted,
+    volume: settings.voice.volume,
+  }));
+  const [ttsHealth, setTtsHealth] = useState<TtsHealth | null>(null);
+  const [ttsVoices, setTtsVoices] = useState<string[]>([]);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+  const [ttsBusy, setTtsBusy] = useState(false);
+
+  const [spaceSnapshot, setSpaceSnapshot] = useState<SpaceSnapshot | null>(null);
+  const [hasLegacySpaceData, setHasLegacySpaceData] = useState(false);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsNotice, setNewsNotice] = useState<string | null>(null);
+  const [spaceImportMessage, setSpaceImportMessage] = useState<string | null>(null);
+
   const wsRef = useRef<WebSocket | null>(null);
-  const voiceRef = useRef<BibiboboVoiceOutput | null>(null);
-  const turnStateRef = useRef<TurnState>(INITIAL_TURN_STATE);
+  const voiceRef = useRef<VoiceOutput | null>(null);
+  const mouthListenersRef = useRef(new Set<(amount: number, vowel?: MouthVowel) => void>());
+  const settingsRef = useRef(settings);
+  const turnStateRef = useRef(turnState);
+  const companionTurnPhaseRef = useRef(companionTurnPhase);
+  const companionActiveTurnRef = useRef<string | null>(null);
+  const companionBubbleRef = useRef(companionBubble);
+  const lastBubbleScopeRef = useRef<string>('');
+  const spaceSnapshotRef = useRef<SpaceSnapshot | null>(null);
+  const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
   const lastQuipIdxRef = useRef(-1);
 
+  const pendingMutationsRef = useRef<Array<(ok: boolean) => void>>([]);
+  const pendingSpaceResolversRef = useRef<Array<() => void>>([]);
+  const pendingGeocodeRef = useRef(
+    new Map<string, Array<(results: readonly GeocodedCity[]) => void>>(),
+  );
+
+  settingsRef.current = settings;
   turnStateRef.current = turnState;
-
-  if (!voiceRef.current) {
-    voiceRef.current = new BibiboboVoiceOutput(settings.voice);
-  }
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-    } catch {
-      // Ignore storage quota errors
-    }
-    voiceRef.current?.updateSettings(settings.voice);
-  }, [settings]);
+  companionTurnPhaseRef.current = companionTurnPhase;
+  companionBubbleRef.current = companionBubble;
+  spaceSnapshotRef.current = spaceSnapshot;
 
   const flushDeferredToasts = useCallback(() => {
     const queued = deferredToastsRef.current;
@@ -305,51 +549,166 @@ export function useCompanion(): CompanionController {
         },
       ]);
       if (item.announceAudio) {
-        setSubtitle(`${item.jobName}: ${item.summary.slice(0, 140)}`);
-        voiceRef.current?.enqueue(`${item.jobName}! ${item.summary.slice(0, 120)}`);
+        const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
+        setCompanionBubble({
+          turnId: item.id,
+          spokenPreview: line,
+          spokenRaw: line,
+          displayText: line,
+          mood: 'happy',
+        });
+        voiceRef.current?.enqueue({
+          text: `${item.jobName}! ${item.summary.slice(0, 120)}`,
+          mood: 'happy',
+        });
       }
     }
   }, []);
 
   useEffect(() => {
-    const voice = voiceRef.current;
-    if (!voice) return;
+    const provider = ttsConfig.provider;
+    const voice = voiceFactoryRef.current(provider, settingsRef.current.voice, (msg) => {
+      setTtsError(msg);
+    });
+    voiceRef.current = voice;
+
     const unsubStart = voice.onStart(() => {
-      setTurnState((prev) => reduceTurnState(prev, { kind: 'speech_started' }));
+      setTtsError(null);
+      setCompanionTurnPhase('speaking');
     });
     const unsubIdle = voice.onIdle(() => {
-      setTurnState((prev) => {
-        const next = reduceTurnState(prev, { kind: 'speech_drained' });
-        if (next.phase === 'idle') {
-          setTimeout(() => flushDeferredToasts(), 80);
-        }
-        return next;
-      });
+      setCompanionTurnPhase(companionActiveTurnRef.current !== null ? 'thinking' : 'idle');
+      setTimeout(() => flushDeferredToasts(), 80);
     });
+    const unsubMouth = voice.onMouthFrame((amount, vowel) => {
+      for (const listener of mouthListenersRef.current) {
+        listener(amount, vowel);
+      }
+    });
+
     return () => {
       unsubStart();
       unsubIdle();
+      unsubMouth();
+      voice.dispose();
+      if (voiceRef.current === voice) {
+        voiceRef.current = null;
+      }
     };
-  }, [flushDeferredToasts]);
+  }, [ttsConfig.provider, flushDeferredToasts]);
 
   useEffect(() => {
-    return () => {
-      voiceRef.current?.dispose();
-    };
-  }, []);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota errors
+    }
+    voiceRef.current?.updateSettings(settings.voice);
+  }, [settings]);
 
-  const sendCommand = useCallback((cmd: ClientCommand) => {
+  const sendCommand = useCallback((cmd: ClientCommand): boolean => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setErrorBanner('Not connected to local bridge.');
-      return;
+      return false;
     }
     ws.send(JSON.stringify(cmd));
+    return true;
+  }, []);
+
+  const refreshTtsHealth = useCallback(async () => {
+    setTtsBusy(true);
+    try {
+      const res = await fetch('/api/tts/health');
+      const data: unknown = await res.json();
+      const parsed = TtsHealthSchema.safeParse(data);
+      if (parsed.success) {
+        setTtsHealth(parsed.data);
+        if (parsed.data.ok) setTtsError(null);
+      }
+    } catch (err) {
+      setTtsHealth({
+        ok: false,
+        status: 0,
+        endpointUrl: ttsConfig.endpointUrl,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTtsBusy(false);
+    }
+  }, [ttsConfig.endpointUrl]);
+
+  const refreshTtsVoices = useCallback(async () => {
+    setTtsBusy(true);
+    try {
+      const res = await fetch('/api/tts/voices');
+      const data = (await res.json().catch(() => ({}))) as { voices?: unknown; error?: string };
+      if (!res.ok) {
+        setTtsError(data.error ?? `Failed to load voices (HTTP ${res.status})`);
+        return;
+      }
+      if (Array.isArray(data.voices)) {
+        setTtsVoices(data.voices.filter((v): v is string => typeof v === 'string'));
+        setTtsError(null);
+      }
+    } catch (err) {
+      setTtsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTtsBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTts = async () => {
+      if (typeof fetch !== 'function') return;
+      try {
+        const cfgRes = await fetch('/api/tts/config');
+        if (!cancelled && cfgRes.ok) {
+          const parsed = IrodoriTtsConfigSchema.safeParse(await cfgRes.json());
+          if (parsed.success) {
+            setTtsConfig(parsed.data);
+            setSettings((prev) => ({
+              ...prev,
+              voice: {
+                ...prev.voice,
+                muted: parsed.data.muted,
+                volume: parsed.data.volume,
+              },
+            }));
+          }
+        }
+      } catch {
+        // Bridge may not be reachable yet during startup or tests.
+      }
+      try {
+        const healthRes = await fetch('/api/tts/health');
+        if (!cancelled && healthRes.ok) {
+          const parsed = TtsHealthSchema.safeParse(await healthRes.json());
+          if (parsed.success) setTtsHealth(parsed.data);
+        }
+      } catch {
+        // Ignore offline health probe.
+      }
+    };
+    void loadTts();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     let closed = false;
     let reconnectTimer: number | null = null;
+
+    const resolvePendingMutations = (ok: boolean) => {
+      const list = pendingMutationsRef.current.splice(0);
+      for (const resolve of list) resolve(ok);
+    };
+    const resolvePendingSpace = () => {
+      const list = pendingSpaceResolversRef.current.splice(0);
+      for (const resolve of list) resolve();
+    };
 
     const connect = () => {
       if (closed) return;
@@ -366,6 +725,8 @@ export function useCompanion(): CompanionController {
       ws.onclose = () => {
         setConnected(false);
         setStatusMessage('Reconnecting to local bridge...');
+        resolvePendingMutations(false);
+        resolvePendingSpace();
         if (!closed) {
           reconnectTimer = window.setTimeout(connect, 1800);
         }
@@ -414,7 +775,6 @@ export function useCompanion(): CompanionController {
               })),
             );
             setContextUsage(event.contextUsage);
-            setSubtitle('');
             setTurnState(INITIAL_TURN_STATE);
             break;
 
@@ -478,40 +838,6 @@ export function useCompanion(): CompanionController {
             });
             break;
 
-          case 'companion_speakable_utterance':
-            setSubtitle(event.text);
-            voiceRef.current?.enqueue(event.text);
-            break;
-
-          case 'companion_mood_change':
-            setTurnState((prev) =>
-              reduceTurnState(prev, { kind: 'mood_updated', mood: event.mood }),
-            );
-            break;
-
-          case 'companion_display_delta':
-            if (event.text) {
-              setSubtitle((prev) => (prev ? `${prev}${event.text}` : event.text));
-            }
-            break;
-
-          case 'companion_turn_complete':
-            if (event.displayText) {
-              setSubtitle(event.displayText);
-            }
-            break;
-
-          case 'companion_error':
-            setErrorBanner(event.message);
-            break;
-
-          case 'companion_state':
-          case 'space_updated':
-          case 'space_geocode_result':
-          case 'space_reminder_fired':
-          case 'space_import_result':
-            break;
-
           case 'thought_delta':
             break;
 
@@ -527,13 +853,178 @@ export function useCompanion(): CompanionController {
             );
             break;
 
-          case 'turn_complete': {
-            const busy = voiceRef.current?.isBusy() ?? false;
+          case 'turn_complete':
             setTurnState((prev) =>
-              reduceTurnState(prev, { kind: 'turn_finished', hasPendingAudio: busy }),
+              reduceTurnState(prev, { kind: 'turn_finished', hasPendingAudio: false }),
             );
-            if (!busy) {
-              setTimeout(() => flushDeferredToasts(), 80);
+            setTimeout(() => flushDeferredToasts(), 80);
+            break;
+
+          case 'companion_mood_change':
+            setCompanionMood(event.mood);
+            break;
+
+          case 'companion_display_delta': {
+            const cleanDisplay = stripMemorySummaryForUi(event.text);
+            const cleanSpoken = event.spokenPreview
+              ? stripIrodoriTags(stripMemorySummaryForUi(event.spokenPreview))
+              : '';
+            companionActiveTurnRef.current = event.turnId;
+            setCompanionError(null);
+            setCompanionBubble((prev) => {
+              const sameTurn = prev.turnId === event.turnId;
+              return {
+                turnId: event.turnId,
+                spokenPreview: sameTurn ? prev.spokenPreview + cleanSpoken : cleanSpoken,
+                spokenRaw: sameTurn ? prev.spokenRaw : '',
+                displayText: sameTurn ? prev.displayText + cleanDisplay : cleanDisplay,
+                styleCaption: sameTurn ? prev.styleCaption : undefined,
+                mood: prev.mood,
+              };
+            });
+            break;
+          }
+
+          case 'companion_speakable_utterance': {
+            const cleanPreview = stripIrodoriTags(stripMemorySummaryForUi(event.text));
+            companionActiveTurnRef.current = event.turnId;
+            setCompanionMood(event.mood);
+            setCompanionError(null);
+            setCompanionBubble((prev) => {
+              const sameTurn = prev.turnId === event.turnId;
+              const nextRaw = sameTurn && prev.spokenRaw ? `${prev.spokenRaw} ${event.text}` : event.text;
+              const nextPreview =
+                sameTurn && prev.spokenPreview
+                  ? prev.spokenPreview.includes(cleanPreview)
+                    ? prev.spokenPreview
+                    : `${prev.spokenPreview} ${cleanPreview}`
+                  : cleanPreview;
+              return {
+                turnId: event.turnId,
+                spokenPreview: nextPreview,
+                spokenRaw: nextRaw,
+                displayText: sameTurn ? prev.displayText : '',
+                styleCaption: event.styleCaption ?? (sameTurn ? prev.styleCaption : undefined),
+                mood: event.mood,
+              };
+            });
+            voiceRef.current?.enqueue({
+              text: event.text,
+              styleCaption: event.styleCaption,
+              mood: event.mood,
+            });
+            break;
+          }
+
+          case 'companion_turn_complete': {
+            companionActiveTurnRef.current = null;
+            const finalSpoken = event.spokenText
+              ? stripMemorySummaryForUi(event.spokenText)
+              : undefined;
+            const finalDisplay = event.displayText
+              ? stripMemorySummaryForUi(event.displayText)
+              : undefined;
+            setCompanionBubble((prev) => ({
+              ...prev,
+              turnId: event.turnId || prev.turnId,
+              spokenRaw: finalSpoken ?? prev.spokenRaw,
+              spokenPreview:
+                finalSpoken !== undefined ? stripIrodoriTags(finalSpoken) : prev.spokenPreview,
+              displayText: finalDisplay ?? prev.displayText,
+            }));
+            const busy = voiceRef.current?.isBusy() ?? false;
+            setCompanionTurnPhase(busy ? 'speaking' : 'idle');
+            break;
+          }
+
+          case 'companion_error':
+            companionActiveTurnRef.current = null;
+            setCompanionTurnPhase(voiceRef.current?.isBusy() ? 'speaking' : 'idle');
+            setCompanionError(event.message);
+            break;
+
+          case 'companion_state': {
+            setCompanionState(event.state);
+            const scope = `${event.state.card.id}:${event.state.activeSlotId}`;
+            const turnCountChangedOnRollback =
+              lastBubbleScopeRef.current === scope &&
+              companionActiveTurnRef.current === null &&
+              companionBubbleRef.current.turnId !== '' &&
+              companionBubbleRef.current.turnId !== 'greeting' &&
+              !event.state.turns.some((t) => t.turnId === companionBubbleRef.current.turnId) &&
+              event.state.turns.length === 0;
+            if (
+              lastBubbleScopeRef.current !== scope ||
+              turnCountChangedOnRollback ||
+              (companionBubbleRef.current.turnId === '' && companionActiveTurnRef.current === null)
+            ) {
+              lastBubbleScopeRef.current = scope;
+              if (companionActiveTurnRef.current === null) {
+                const nextBubble = buildBubbleFromState(event.state);
+                setCompanionBubble(nextBubble);
+                setCompanionMood(nextBubble.mood);
+              }
+            }
+            break;
+          }
+
+          case 'space_updated': {
+            setSpaceSnapshot(event.snapshot);
+            if (typeof event.hasLegacyData === 'boolean') {
+              setHasLegacySpaceData(event.hasLegacyData);
+            }
+            setWeatherLoading(false);
+            setWeatherError(null);
+            setNewsLoading(false);
+            setNewsNotice(null);
+            resolvePendingMutations(true);
+            resolvePendingSpace();
+
+            if (!autoRefreshedSpaceRef.current && ws.readyState === WebSocket.OPEN) {
+              autoRefreshedSpaceRef.current = true;
+              if (isTimestampStale(event.snapshot.weather?.fetchedAt, DEFAULT_WEATHER_TTL_MS)) {
+                setWeatherLoading(true);
+                ws.send(JSON.stringify({ kind: 'space_refresh_weather', force: false }));
+              }
+              if (
+                event.snapshot.newsLinks.some((l) => l.rssUrl !== null) &&
+                isTimestampStale(event.snapshot.newsFetchedAt, DEFAULT_NEWS_TTL_MS)
+              ) {
+                setNewsLoading(true);
+                ws.send(JSON.stringify({ kind: 'space_refresh_news', force: false }));
+              }
+            }
+            break;
+          }
+
+          case 'space_geocode_result': {
+            const key = event.query.trim();
+            const waiters = pendingGeocodeRef.current.get(key) ?? [];
+            pendingGeocodeRef.current.delete(key);
+            for (const resolve of waiters) resolve(event.results);
+            break;
+          }
+
+          case 'space_reminder_fired': {
+            setReminderToasts((prev) => {
+              if (prev.some((r) => r.key === event.key)) return prev;
+              return [
+                {
+                  key: event.key,
+                  title: event.title,
+                  body: event.body,
+                  firedAt: event.firedAt,
+                },
+                ...prev,
+              ].slice(0, 4);
+            });
+            break;
+          }
+
+          case 'space_import_result': {
+            setSpaceImportMessage(event.message);
+            if (event.imported) {
+              setHasLegacySpaceData(false);
             }
             break;
           }
@@ -574,6 +1065,10 @@ export function useCompanion(): CompanionController {
 
           case 'error':
             setErrorBanner(event.message);
+            setWeatherLoading(false);
+            setNewsLoading(false);
+            resolvePendingMutations(false);
+            resolvePendingSpace();
             break;
 
           default: {
@@ -588,6 +1083,8 @@ export function useCompanion(): CompanionController {
     return () => {
       closed = true;
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      resolvePendingMutations(false);
+      resolvePendingSpace();
       wsRef.current?.close();
     };
   }, [flushDeferredToasts]);
@@ -601,6 +1098,15 @@ export function useCompanion(): CompanionController {
         ? { ...prev.avatarTransform, ...patch.avatarTransform }
         : prev.avatarTransform,
       voice: patch.voice ? { ...prev.voice, ...patch.voice } : prev.voice,
+      stage: patch.stage ? { ...prev.stage, ...patch.stage } : prev.stage,
+    }));
+  }, []);
+
+  const updateStage = useCallback((patch: Partial<StageConfig>) => {
+    setSettings((prev) => ({
+      ...prev,
+      ...(patch.showSubtitles !== undefined ? { showSubtitles: patch.showSubtitles } : {}),
+      stage: { ...prev.stage, ...patch },
     }));
   }, []);
 
@@ -608,8 +1114,55 @@ export function useCompanion(): CompanionController {
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
+  const clearErrorBanner = useCallback(() => setErrorBanner(null), []);
+
+  const updateTtsConfig = useCallback(async (patch: TtsConfigPatch): Promise<boolean> => {
+    setTtsBusy(true);
+    try {
+      const res = await fetch('/api/tts/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setTtsError(data.error ?? `Failed to save TTS settings (HTTP ${res.status})`);
+        return false;
+      }
+      const parsed = IrodoriTtsConfigSchema.safeParse(data);
+      if (parsed.success) {
+        setTtsConfig(parsed.data);
+        setSettings((prev) => ({
+          ...prev,
+          voice: {
+            ...prev.voice,
+            muted: parsed.data.muted,
+            volume: parsed.data.volume,
+          },
+        }));
+      }
+      setTtsError(null);
+      return true;
+    } catch (err) {
+      setTtsError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      setTtsBusy(false);
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const nextMuted = !settingsRef.current.voice.muted;
+    setSettings((prev) => ({
+      ...prev,
+      voice: { ...prev.voice, muted: nextMuted },
+    }));
+    setTtsConfig((prev) => ({ ...prev, muted: nextMuted }));
+    void updateTtsConfig({ muted: nextMuted });
+  }, [updateTtsConfig]);
+
+  // Gemini channel actions are strictly silent and never touch voiceRef or companion state.
   const bargeInStop = useCallback(() => {
-    voiceRef.current?.interrupt();
     setTurnState((prev) => reduceTurnState(prev, { kind: 'barge_in_stop' }));
     sendCommand({ kind: 'cancel' });
   }, [sendCommand]);
@@ -620,7 +1173,6 @@ export function useCompanion(): CompanionController {
       if (text.length === 0) return;
 
       if (turnStateRef.current.phase !== 'idle') {
-        voiceRef.current?.interrupt();
         sendCommand({ kind: 'cancel' });
       }
 
@@ -630,7 +1182,6 @@ export function useCompanion(): CompanionController {
         { id: clientTurnId, role: 'user', text, timestamp: new Date().toISOString() },
       ]);
       setErrorBanner(null);
-      setSubtitle('');
       setTurnState((prev) => reduceTurnState(prev, { kind: 'prompt_sent', turnId: clientTurnId }));
       sendCommand({ kind: 'prompt', text });
     },
@@ -662,17 +1213,13 @@ export function useCompanion(): CompanionController {
   );
 
   const startNewSession = useCallback(() => {
-    voiceRef.current?.interrupt();
     setMessages([]);
-    setSubtitle('');
     setTurnState(INITIAL_TURN_STATE);
     sendCommand({ kind: 'session_new' });
   }, [sendCommand]);
 
   const loadSession = useCallback(
     (sid: string) => {
-      voiceRef.current?.interrupt();
-      setSubtitle('');
       setTurnState(INITIAL_TURN_STATE);
       sendCommand({ kind: 'session_load', sessionId: sid });
     },
@@ -698,23 +1245,286 @@ export function useCompanion(): CompanionController {
     sendCommand({ kind: 'refresh_quota' });
   }, [sendCommand]);
 
+  // Companion channel actions (isolated from Gemini).
+  const sendCompanionPrompt = useCallback(
+    (rawText: string) => {
+      const text = rawText.trim();
+      if (text.length === 0) return;
+      voiceRef.current?.interrupt();
+      if (companionTurnPhaseRef.current === 'thinking') {
+        sendCommand({ kind: 'companion_cancel' });
+      }
+      const pendingId = `pending-${Date.now()}`;
+      companionActiveTurnRef.current = pendingId;
+      setCompanionError(null);
+      setCompanionTurnPhase('thinking');
+      setCompanionMood('thinking');
+      setCompanionBubble({
+        turnId: pendingId,
+        spokenPreview: '',
+        spokenRaw: '',
+        displayText: '',
+        mood: 'thinking',
+      });
+      sendCommand({ kind: 'companion_prompt', text });
+    },
+    [sendCommand],
+  );
+
+  const cancelCompanion = useCallback(() => {
+    voiceRef.current?.interrupt();
+    companionActiveTurnRef.current = null;
+    setCompanionTurnPhase('idle');
+    sendCommand({ kind: 'companion_cancel' });
+  }, [sendCommand]);
+
+  const replayCompanionBubble = useCallback(() => {
+    const bubble = companionBubbleRef.current;
+    const text = (bubble.spokenRaw || bubble.spokenPreview || bubble.displayText).trim();
+    if (!text) return;
+    voiceRef.current?.interrupt();
+    voiceRef.current?.enqueue({
+      text,
+      styleCaption: bubble.styleCaption,
+      mood: bubble.mood,
+    });
+  }, []);
+
+  const saveCard = useCallback(
+    (card: CharacterProfile) => {
+      sendCommand({ kind: 'companion_save_card', card });
+    },
+    [sendCommand],
+  );
+
+  const selectCard = useCallback(
+    (cardId: string) => {
+      sendCommand({ kind: 'companion_select_card', cardId });
+    },
+    [sendCommand],
+  );
+
+  const savePersona = useCallback(
+    (persona: UserPersona) => {
+      sendCommand({ kind: 'companion_save_persona', persona });
+    },
+    [sendCommand],
+  );
+
+  const upsertMemory = useCallback(
+    (entry: MemoryEntry) => {
+      sendCommand({ kind: 'companion_upsert_memory', entry });
+    },
+    [sendCommand],
+  );
+
+  const deleteMemory = useCallback(
+    (id: string) => {
+      sendCommand({ kind: 'companion_delete_memory', id });
+    },
+    [sendCommand],
+  );
+
+  const saveCompanionConfig = useCallback(
+    (patch: Partial<CompanionMemoryConfig>) => {
+      sendCommand({ kind: 'companion_save_config', patch });
+    },
+    [sendCommand],
+  );
+
+  const editSummary = useCallback(
+    (turnId: string, summary: string) => {
+      sendCommand({ kind: 'companion_edit_summary', turnId, summary });
+    },
+    [sendCommand],
+  );
+
+  const rollbackCompanion = useCallback(
+    (turnId: string, inclusive: boolean) => {
+      sendCommand({ kind: 'companion_rollback', turnId, inclusive });
+    },
+    [sendCommand],
+  );
+
+  const importCard = useCallback(
+    (format: 'json' | 'png_base64', payload: string, fallbackName?: string) => {
+      sendCommand({ kind: 'companion_import_card', format, payload, fallbackName });
+    },
+    [sendCommand],
+  );
+
+  const createSlot = useCallback(() => {
+    sendCommand({ kind: 'companion_create_slot' });
+  }, [sendCommand]);
+
+  const switchSlot = useCallback(
+    (slotId: string) => {
+      sendCommand({ kind: 'companion_switch_slot', slotId });
+    },
+    [sendCommand],
+  );
+
+  const deleteSlot = useCallback(
+    (slotId: string) => {
+      sendCommand({ kind: 'companion_delete_slot', slotId });
+    },
+    [sendCommand],
+  );
+
+  const rotateCompanionSession = useCallback(() => {
+    sendCommand({ kind: 'companion_rotate_session' });
+  }, [sendCommand]);
+
+  // Daily Space actions.
+  const mutateSpace = useCallback(
+    (mutation: SpaceMutation): Promise<boolean> => {
+      if (
+        !sendCommand({
+          kind: 'space_mutate',
+          mutation,
+          snapshotDate: spaceSnapshotRef.current?.date,
+        })
+      ) {
+        return Promise.resolve(false);
+      }
+      return new Promise<boolean>((resolve) => {
+        const timer = window.setTimeout(() => {
+          const idx = pendingMutationsRef.current.indexOf(wrapped);
+          if (idx !== -1) pendingMutationsRef.current.splice(idx, 1);
+          resolve(false);
+        }, 8000);
+        const wrapped = (ok: boolean) => {
+          window.clearTimeout(timer);
+          resolve(ok);
+        };
+        pendingMutationsRef.current.push(wrapped);
+      });
+    },
+    [sendCommand],
+  );
+
+  const waitForNextSpaceUpdate = useCallback((): Promise<void> => {
+    return new Promise<void>((resolve) => {
+      const timer = window.setTimeout(() => {
+        const idx = pendingSpaceResolversRef.current.indexOf(wrapped);
+        if (idx !== -1) pendingSpaceResolversRef.current.splice(idx, 1);
+        resolve();
+      }, 10_000);
+      const wrapped = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      pendingSpaceResolversRef.current.push(wrapped);
+    });
+  }, []);
+
+  const refreshWeather = useCallback(
+    async (force = false): Promise<void> => {
+      setWeatherLoading(true);
+      setWeatherError(null);
+      if (!sendCommand({ kind: 'space_refresh_weather', force })) {
+        setWeatherLoading(false);
+        setWeatherError('Not connected to local bridge.');
+        return;
+      }
+      await waitForNextSpaceUpdate();
+      setWeatherLoading(false);
+    },
+    [sendCommand, waitForNextSpaceUpdate],
+  );
+
+  const refreshNews = useCallback(
+    async (force = false): Promise<void> => {
+      setNewsLoading(true);
+      setNewsNotice(null);
+      if (!sendCommand({ kind: 'space_refresh_news', force })) {
+        setNewsLoading(false);
+        setNewsNotice('Not connected to local bridge.');
+        return;
+      }
+      await waitForNextSpaceUpdate();
+      setNewsLoading(false);
+    },
+    [sendCommand, waitForNextSpaceUpdate],
+  );
+
+  const syncCalendar = useCallback(
+    (date?: string) => {
+      sendCommand({ kind: 'space_sync_calendar', date: date ?? spaceSnapshotRef.current?.date });
+    },
+    [sendCommand],
+  );
+
+  const geocodeCity = useCallback(
+    (rawQuery: string): Promise<readonly GeocodedCity[]> => {
+      const query = rawQuery.trim();
+      if (!query) return Promise.resolve([]);
+      if (!sendCommand({ kind: 'space_geocode_city', query })) {
+        return Promise.resolve([]);
+      }
+      return new Promise<readonly GeocodedCity[]>((resolve) => {
+        const timer = window.setTimeout(() => {
+          const list = pendingGeocodeRef.current.get(query);
+          if (list) {
+            const next = list.filter((fn) => fn !== wrapped);
+            if (next.length === 0) pendingGeocodeRef.current.delete(query);
+            else pendingGeocodeRef.current.set(query, next);
+          }
+          resolve([]);
+        }, 8000);
+        const wrapped = (results: readonly GeocodedCity[]) => {
+          window.clearTimeout(timer);
+          resolve(results);
+        };
+        const existing = pendingGeocodeRef.current.get(query) ?? [];
+        existing.push(wrapped);
+        pendingGeocodeRef.current.set(query, existing);
+      });
+    },
+    [sendCommand],
+  );
+
+  const loadSpaceDate = useCallback(
+    (date?: string) => {
+      sendCommand({ kind: 'space_get_snapshot', date });
+    },
+    [sendCommand],
+  );
+
+  const importLegacySpace = useCallback(() => {
+    setSpaceImportMessage(null);
+    sendCommand({ kind: 'space_import_legacy' });
+  }, [sendCommand]);
+
+  const dismissReminderToast = useCallback((key: string) => {
+    setReminderToasts((prev) => prev.filter((r) => r.key !== key));
+  }, []);
+
   const createLoop = useCallback(
-    (job: LoopCreateInput) => sendCommand({ kind: 'loop_create', job }),
+    (job: LoopCreateInput) => {
+      sendCommand({ kind: 'loop_create', job });
+    },
     [sendCommand],
   );
 
   const toggleLoop = useCallback(
-    (id: string, enabled: boolean) => sendCommand({ kind: 'loop_toggle', id, enabled }),
+    (id: string, enabled: boolean) => {
+      sendCommand({ kind: 'loop_toggle', id, enabled });
+    },
     [sendCommand],
   );
 
   const runLoopNow = useCallback(
-    (id: string) => sendCommand({ kind: 'loop_run_now', id }),
+    (id: string) => {
+      sendCommand({ kind: 'loop_run_now', id });
+    },
     [sendCommand],
   );
 
   const deleteLoop = useCallback(
-    (id: string) => sendCommand({ kind: 'loop_delete', id }),
+    (id: string) => {
+      sendCommand({ kind: 'loop_delete', id });
+    },
     [sendCommand],
   );
 
@@ -723,30 +1533,46 @@ export function useCompanion(): CompanionController {
   }, []);
 
   const previewMood = useCallback((mood: AvatarMood) => {
-    setTurnState((prev) => reduceTurnState(prev, { kind: 'mood_updated', mood }));
+    setCompanionMood(mood);
   }, []);
 
   const pokePet = useCallback(() => {
-    const current = turnStateRef.current;
-    if (current.activeTurnId !== null || current.phase === 'awaiting_permission') {
+    if (companionTurnPhaseRef.current === 'thinking') {
       return;
     }
     const next = pickNextPetQuip(lastQuipIdxRef.current);
     lastQuipIdxRef.current = next.index;
     voiceRef.current?.interrupt();
-    setTurnState((prev) => reduceTurnState(prev, { kind: 'mood_updated', mood: 'happy' }));
-    setSubtitle(next.text);
-    voiceRef.current?.enqueue(next.text);
+    setCompanionMood('happy');
+    setCompanionBubble({
+      turnId: `quip-${Date.now()}`,
+      spokenPreview: '',
+      spokenRaw: next.text,
+      displayText: next.text,
+      mood: 'happy',
+    });
+    voiceRef.current?.enqueue({ text: next.text, mood: 'happy' });
   }, []);
 
-  const testVoice = useCallback((sampleText: string) => {
+  const testVoice = useCallback((sampleText: string, subtitle?: string) => {
+    const clean = stripIrodoriTags(sampleText);
     voiceRef.current?.interrupt();
-    setSubtitle(sampleText);
-    voiceRef.current?.enqueue(sampleText);
+    setCompanionMood('happy');
+    setCompanionBubble({
+      turnId: `test-${Date.now()}`,
+      spokenPreview: clean,
+      spokenRaw: sampleText,
+      displayText: subtitle ?? clean,
+      mood: 'happy',
+    });
+    voiceRef.current?.enqueue({ text: sampleText, mood: 'happy' });
   }, []);
 
   const subscribeMouth = useCallback((cb: (amount: number, vowel?: MouthVowel) => void) => {
-    return voiceRef.current ? voiceRef.current.onMouthFrame(cb) : () => undefined;
+    mouthListenersRef.current.add(cb);
+    return () => {
+      mouthListenersRef.current.delete(cb);
+    };
   }, []);
 
   const uploadWallpaper = useCallback(
@@ -761,9 +1587,9 @@ export function useCompanion(): CompanionController {
         return;
       }
       const data = (await res.json()) as { url: string };
-      updateSettings({ wallpaper: { ...settings.wallpaper, imageUrl: data.url } });
+      updateSettings({ wallpaper: { ...settingsRef.current.wallpaper, imageUrl: data.url } });
     },
-    [settings.wallpaper, updateSettings],
+    [updateSettings],
   );
 
   const uploadAvatar = useCallback(
@@ -791,9 +1617,7 @@ export function useCompanion(): CompanionController {
   );
 
   const logout = useCallback(() => {
-    voiceRef.current?.interrupt();
     setMessages([]);
-    setSubtitle('');
     setTurnState(INITIAL_TURN_STATE);
     sendCommand({ kind: 'logout' });
   }, [sendCommand]);
@@ -878,16 +1702,37 @@ export function useCompanion(): CompanionController {
     setupPrompt,
     turnState,
     messages,
-    subtitle,
+    subtitle: companionBubble.displayText,
     loops,
     loopToasts,
+    reminderToasts,
     workspace,
     cliPlugins,
     pluginsBusy,
     settings,
     errorBanner,
+    companionTurnPhase,
+    companionMood,
+    companionState,
+    companionBubble,
+    companionError,
+    ttsConfig,
+    ttsHealth,
+    ttsVoices,
+    ttsError,
+    ttsBusy,
+    spaceSnapshot,
+    hasLegacySpaceData,
+    weatherLoading,
+    weatherError,
+    newsLoading,
+    newsNotice,
+    spaceImportMessage,
     updateSettings,
+    updateStage,
     resetSettings,
+    toggleMute,
+    clearErrorBanner,
     sendPrompt,
     bargeInStop,
     answerPermission,
@@ -898,6 +1743,33 @@ export function useCompanion(): CompanionController {
     renameSession,
     deleteSession,
     refreshQuota,
+    sendCompanionPrompt,
+    cancelCompanion,
+    replayCompanionBubble,
+    saveCard,
+    selectCard,
+    savePersona,
+    upsertMemory,
+    deleteMemory,
+    saveCompanionConfig,
+    editSummary,
+    rollbackCompanion,
+    importCard,
+    createSlot,
+    switchSlot,
+    deleteSlot,
+    rotateCompanionSession,
+    updateTtsConfig,
+    refreshTtsHealth,
+    refreshTtsVoices,
+    mutateSpace,
+    refreshWeather,
+    refreshNews,
+    syncCalendar,
+    geocodeCity,
+    loadSpaceDate,
+    importLegacySpace,
+    dismissReminderToast,
     createLoop,
     toggleLoop,
     runLoopNow,

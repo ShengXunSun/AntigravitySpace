@@ -1,0 +1,109 @@
+import { stripIrodoriTags } from '@astra/shared';
+import {
+  stripMemorySummaryForUi,
+  type CompanionBubbleState,
+  type CompanionTurnPhase,
+} from '../../hooks/useCompanion.js';
+import { RefreshIcon } from '../space/Icons.js';
+
+export interface SpeechBubbleProps {
+  readonly bubble: CompanionBubbleState;
+  readonly phase: CompanionTurnPhase;
+  readonly showSubtitles: boolean;
+  readonly muted: boolean;
+  readonly ttsError: string | null;
+  readonly companionError: string | null;
+  readonly onReplay: () => void;
+  readonly onToggleMute: () => void;
+}
+
+export function SpeechBubble({
+  bubble,
+  phase,
+  showSubtitles,
+  muted,
+  ttsError,
+  companionError,
+  onReplay,
+  onToggleMute,
+}: SpeechBubbleProps) {
+  const spoken = stripIrodoriTags(stripMemorySummaryForUi(bubble.spokenPreview));
+  const subtitle = stripMemorySummaryForUi(bubble.displayText);
+  const hasDistinctSubtitle =
+    showSubtitles && subtitle.length > 0 && spoken.length > 0 && subtitle !== spoken;
+  const primaryLine = spoken || subtitle;
+  const canReplay = (bubble.spokenRaw || spoken || subtitle).length > 0 && phase !== 'thinking';
+
+  if (!primaryLine && phase !== 'thinking' && !companionError) {
+    return null;
+  }
+
+  return (
+    <div
+      className={`speech-bubble ${phase === 'speaking' ? 'is-speaking' : ''}`}
+      role="status"
+      aria-live="polite"
+      data-testid="speech-bubble"
+    >
+      <div className="speech-bubble-content">
+        {companionError ? (
+          <p className="speech-bubble-error">{companionError}</p>
+        ) : phase === 'thinking' && !primaryLine ? (
+          <p className="speech-bubble-thinking">
+            <span className="spinner-dot" />
+            <span>Thinking...</span>
+          </p>
+        ) : (
+          <>
+            <p className="speech-bubble-primary">{primaryLine}</p>
+            {hasDistinctSubtitle && <p className="speech-bubble-subtitle">{subtitle}</p>}
+          </>
+        )}
+        {ttsError && (
+          <p className="speech-bubble-tts-note" title={ttsError}>
+            Voice offline: {ttsError}
+          </p>
+        )}
+      </div>
+
+      <div className="speech-bubble-actions">
+        {phase === 'speaking' && (
+          <span className="speech-wave-dot" aria-label="Speaking" title="Speaking" />
+        )}
+        {canReplay && (
+          <button
+            type="button"
+            className="speech-icon-btn"
+            onClick={onReplay}
+            aria-label="Replay voice line"
+            title="Replay"
+          >
+            <RefreshIcon size={13} />
+          </button>
+        )}
+        <button
+          type="button"
+          className={`speech-icon-btn ${muted ? 'is-muted' : ''}`}
+          onClick={onToggleMute}
+          aria-label={muted ? 'Unmute voice' : 'Mute voice'}
+          title={muted ? 'Unmute' : 'Mute'}
+        >
+          {muted ? (
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+              <line x1="22" x2="16" y1="9" y2="15" />
+              <line x1="16" x2="22" y1="9" y2="15" />
+            </svg>
+          ) : (
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+          )}
+        </button>
+      </div>
+      <span className="speech-bubble-tail" aria-hidden="true" />
+    </div>
+  );
+}

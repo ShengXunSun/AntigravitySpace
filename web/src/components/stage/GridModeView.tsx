@@ -1,0 +1,238 @@
+import { useMemo, useState } from 'react';
+import type {
+  GeocodedCity,
+  SpaceMutation,
+  SpaceSnapshot,
+  WidgetId,
+} from '@daily-space/core/browser';
+import { formatPlanDateLabel, shiftLocalDate } from '../../utils/format.js';
+import { CalendarCard } from '../space/CalendarCard.js';
+import { ClockNowCard } from '../space/ClockNowCard.js';
+import { CustomizeDrawer } from '../space/CustomizeDrawer.js';
+import { GoalsCard } from '../space/GoalsCard.js';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SlidersIcon,
+} from '../space/Icons.js';
+import { NewsCard } from '../space/NewsCard.js';
+import { ScheduleCard } from '../space/ScheduleCard.js';
+import { WeatherCard } from '../space/WeatherCard.js';
+
+export interface GridModeViewProps {
+  readonly snapshot: SpaceSnapshot | null;
+  readonly hasLegacyData: boolean;
+  readonly importMessage: string | null;
+  readonly weatherLoading: boolean;
+  readonly weatherError: string | null;
+  readonly newsLoading: boolean;
+  readonly newsNotice: string | null;
+  readonly canSyncCalendar: boolean;
+  readonly onMutate: (mutation: SpaceMutation) => Promise<boolean>;
+  readonly onRefreshWeather: (force: boolean) => Promise<void>;
+  readonly onRefreshNews: (force: boolean) => Promise<void>;
+  readonly onGeocodeCity: (query: string) => Promise<readonly GeocodedCity[]>;
+  readonly onSyncCalendar: () => void;
+  readonly onLoadDate: (date?: string) => void;
+  readonly onImportLegacy: () => void;
+  readonly onOpenLink: (url: string) => Promise<void>;
+}
+
+export function GridModeView({
+  snapshot,
+  hasLegacyData,
+  importMessage,
+  weatherLoading,
+  weatherError,
+  newsLoading,
+  newsNotice,
+  canSyncCalendar,
+  onMutate,
+  onRefreshWeather,
+  onRefreshNews,
+  onGeocodeCity,
+  onSyncCalendar,
+  onLoadDate,
+  onImportLegacy,
+  onOpenLink,
+}: GridModeViewProps) {
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const visibleWidgets = useMemo(() => {
+    if (!snapshot) return [];
+    return [...snapshot.activeProfile.widgets]
+      .filter((w) => w.enabled)
+      .sort((a, b) => a.order - b.order);
+  }, [snapshot]);
+
+  const handleCarryOver = async (fromDate: string, toDate: string): Promise<void> => {
+    await onMutate({ kind: 'carry_over_goals', fromDate, toDate });
+  };
+
+  if (!snapshot) {
+    return (
+      <div className="grid-mode-scroll ds-scope">
+        <div className="ds-container grid-mode-empty">Loading Daily Space...</div>
+      </div>
+    );
+  }
+
+  const renderWidget = (id: WidgetId) => {
+    switch (id) {
+      case 'clock_now':
+        return (
+          <ClockNowCard
+            plan={snapshot.plan}
+            settings={snapshot.settings}
+            todayDate={snapshot.todayDate}
+          />
+        );
+      case 'weather':
+        return (
+          <WeatherCard
+            weather={snapshot.weather}
+            settings={snapshot.settings}
+            loading={weatherLoading}
+            error={weatherError}
+            onMutate={onMutate}
+            onRefresh={onRefreshWeather}
+            onGeocodeCity={onGeocodeCity}
+          />
+        );
+      case 'goals':
+        return (
+          <GoalsCard
+            date={snapshot.date}
+            goals={snapshot.plan.goals}
+            blocks={snapshot.plan.blocks}
+            onMutate={onMutate}
+            onCarryOver={handleCarryOver}
+          />
+        );
+      case 'schedule':
+        return (
+          <ScheduleCard
+            date={snapshot.date}
+            blocks={snapshot.plan.blocks}
+            goals={snapshot.plan.goals}
+            conflicts={snapshot.conflicts}
+            defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
+            onMutate={onMutate}
+          />
+        );
+      case 'calendar':
+        return (
+          <CalendarCard
+            events={snapshot.plan.calendarEvents}
+            syncedAt={snapshot.plan.calendarSyncedAt}
+            timezone={snapshot.settings.timezone}
+            conflicts={snapshot.conflicts}
+            blocks={snapshot.plan.blocks}
+            canSendMessage={canSyncCalendar}
+            onOpenLink={onOpenLink}
+            onSyncCalendar={onSyncCalendar}
+          />
+        );
+      case 'news':
+        return (
+          <NewsCard
+            links={snapshot.newsLinks}
+            headlines={snapshot.headlines}
+            loading={newsLoading}
+            notice={newsNotice}
+            onOpenLink={onOpenLink}
+            onRefresh={onRefreshNews}
+            onMutate={onMutate}
+          />
+        );
+      default: {
+        const _exhaustive: never = id;
+        return _exhaustive;
+      }
+    }
+  };
+
+  return (
+    <main className="grid-mode-scroll ds-scope">
+      <div className="ds-container grid-mode-container">
+        <div className="ds-header grid-mode-header">
+          <div className="ds-header-bar">
+            <div className="ds-header-brand">
+              <h1 className="ds-title">Daily Space</h1>
+              <span className="ds-saving-indicator">{snapshot.activeProfile.name}</span>
+            </div>
+            <div className="ds-header-controls">
+              <div className="ds-date-nav">
+                <button
+                  type="button"
+                  className="ds-icon-btn"
+                  aria-label="Previous day"
+                  onClick={() => onLoadDate(shiftLocalDate(snapshot.date, -1))}
+                >
+                  <ChevronLeftIcon size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`ds-date-btn ${snapshot.date === snapshot.todayDate ? 'is-today' : ''}`}
+                  onClick={() => onLoadDate(snapshot.todayDate)}
+                >
+                  {formatPlanDateLabel(snapshot.date, snapshot.todayDate)}
+                </button>
+                <button
+                  type="button"
+                  className="ds-icon-btn"
+                  aria-label="Next day"
+                  onClick={() => onLoadDate(shiftLocalDate(snapshot.date, 1))}
+                >
+                  <ChevronRightIcon size={15} />
+                </button>
+              </div>
+              <button
+                type="button"
+                className="ds-btn"
+                onClick={() => setCustomizeOpen(true)}
+              >
+                <SlidersIcon size={14} />
+                <span>Customize</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {(hasLegacyData || importMessage) && (
+          <div className="grid-import-banner">
+            <span>
+              {importMessage ??
+                'Found an existing Daily Space plugin spaces.json file. Import a copy into AntigravitySpace?'}
+            </span>
+            {hasLegacyData && (
+              <button type="button" className="ds-btn ds-btn--primary" onClick={onImportLegacy}>
+                Import legacy data
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="ds-grid">
+          {visibleWidgets.map((placement) => (
+            <div
+              key={placement.id}
+              className={`ds-slot ${placement.span === 'full' ? 'span-full' : 'span-half'}`}
+            >
+              {renderWidget(placement.id)}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <CustomizeDrawer
+        open={customizeOpen}
+        activeProfile={snapshot.activeProfile}
+        profiles={snapshot.profiles}
+        autoSwitchProfileByDay={snapshot.autoSwitchProfileByDay}
+        onClose={() => setCustomizeOpen(false)}
+        onMutate={onMutate}
+      />
+    </main>
+  );
+}

@@ -8,7 +8,7 @@ export interface StageAvatarProps {
   readonly transform: AvatarTransformConfig;
   readonly mood: AvatarMood;
   readonly phase: TurnPhase;
-  readonly activeTool: string | null;
+  readonly activeTool?: string | null;
   readonly subscribeMouth: (cb: (amount: number, vowel?: MouthVowel) => void) => () => void;
   readonly onPetClick: () => void;
 }

@@ -1,7 +1,16 @@
-import { useState } from 'react';
-import type { AvatarMood, LayoutPreset, ModelOption, SessionSummary } from '@astra/shared';
+import { useEffect, useState } from 'react';
+import type {
+  AvatarMood,
+  IrodoriTtsConfig,
+  ModelOption,
+  SessionSummary,
+  StageConfig,
+  TtsHealth,
+  TtsProvider,
+} from '@astra/shared';
 import type { VoicePresetName } from '../audio/bibibobo.js';
-import type { CompanionSettings } from '../hooks/useCompanion.js';
+import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
+import type { CompanionSettings, TtsConfigPatch } from '../hooks/useCompanion.js';
 
 export interface TweakPanelProps {
   readonly settings: CompanionSettings;
@@ -12,12 +21,22 @@ export interface TweakPanelProps {
   readonly sessions: readonly SessionSummary[];
   readonly sessionId: string;
   readonly canLogout: boolean;
+  readonly ttsConfig: IrodoriTtsConfig;
+  readonly ttsHealth: TtsHealth | null;
+  readonly ttsVoices: readonly string[];
+  readonly ttsError: string | null;
+  readonly ttsBusy: boolean;
+  readonly embedded?: boolean;
   onUpdate(patch: Partial<CompanionSettings>): void;
+  onUpdateStage(patch: Partial<StageConfig>): void;
   onReset(): void;
   onUploadWallpaper(file: File): Promise<void>;
   onUploadAvatar(file: File): Promise<void>;
   onPreviewMood(mood: AvatarMood): void;
-  onTestVoice(sample: string): void;
+  onTestVoice(sample: string, subtitle?: string): void;
+  onUpdateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
+  onRefreshTtsHealth(): Promise<void>;
+  onRefreshTtsVoices(): Promise<void>;
   onSetModel(model: string): void;
   onSetThoughtLevel(level: string): void;
   onNewSession(): void;
@@ -32,21 +51,53 @@ const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised
 
 export function TweakPanel(props: TweakPanelProps) {
   const [tab, setTab] = useState<TweakTab>('voice');
-  const { settings } = props;
+  const { settings, ttsConfig, ttsHealth } = props;
+
+  const [endpointDraft, setEndpointDraft] = useState(ttsConfig.endpointUrl);
+  const [modelDraft, setModelDraft] = useState(ttsConfig.model);
+  const [voiceDraft, setVoiceDraft] = useState(ttsConfig.voice);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+
+  useEffect(() => {
+    setEndpointDraft(ttsConfig.endpointUrl);
+  }, [ttsConfig.endpointUrl]);
+
+  useEffect(() => {
+    setModelDraft(ttsConfig.model);
+  }, [ttsConfig.model]);
+
+  useEffect(() => {
+    setVoiceDraft(ttsConfig.voice);
+  }, [ttsConfig.voice]);
+
+  const saveIrodoriConnection = async () => {
+    const ok = await props.onUpdateTtsConfig({
+      endpointUrl: endpointDraft,
+      model: modelDraft,
+      voice: voiceDraft,
+      ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
+    });
+    if (ok) {
+      setApiKeyDraft('');
+      await props.onRefreshTtsHealth();
+    }
+  };
 
   return (
-    <aside className="dock-card" aria-label="Tweak Studio">
-      <div className="drawer-header">
-        <h2>Tweak Studio</h2>
-        <div className="drawer-header-actions">
-          <button type="button" className="btn-ghost" onClick={props.onReset}>
-            Reset
-          </button>
-          <button type="button" className="btn-ghost" onClick={props.onClose}>
-            Close
-          </button>
+    <aside className={`dock-card ${props.embedded ? 'dock-card--embedded' : ''}`} aria-label="Tweak Studio">
+      {!props.embedded && (
+        <div className="drawer-header">
+          <h2>Tweak Studio</h2>
+          <div className="drawer-header-actions">
+            <button type="button" className="btn-ghost" onClick={props.onReset}>
+              Reset
+            </button>
+            <button type="button" className="btn-ghost" onClick={props.onClose}>
+              Close
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="tab-strip">
         {(['stage', 'avatar', 'voice', 'agent'] as const).map((t) => (
@@ -70,19 +121,23 @@ export function TweakPanel(props: TweakPanelProps) {
       <div className="drawer-body">
         {tab === 'stage' && (
           <div className="control-group">
-            <label className="field-label">Layout preset</label>
+            <label className="field-label">Dorm lighting</label>
             <div className="segmented">
-              {(['stage', 'split', 'compact'] as LayoutPreset[]).map((preset) => (
+              {(['auto', 'day', 'night'] as StageConfig['lighting'][]).map((mode) => (
                 <button
-                  key={preset}
+                  key={mode}
                   type="button"
-                  className={settings.layout === preset ? 'active' : ''}
-                  onClick={() => props.onUpdate({ layout: preset })}
+                  className={settings.stage.lighting === mode ? 'active' : ''}
+                  onClick={() => props.onUpdateStage({ lighting: mode })}
                 >
-                  {preset}
+                  {mode}
                 </button>
               ))}
             </div>
+            <p className="hint-text">
+              Auto uses the daytime dorm room from 06:00 to 18:59 and the nighttime room from
+              19:00 to 05:59.
+            </p>
 
             <label className="field-label">Background image</label>
             <div className="row-actions">
@@ -104,7 +159,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   props.onUpdate({ wallpaper: { ...settings.wallpaper, imageUrl: null } })
                 }
               >
-                Celestial default
+                Dorm room default
               </button>
             </div>
 
@@ -130,7 +185,7 @@ export function TweakPanel(props: TweakPanelProps) {
                 type="range"
                 min={0}
                 max={0.8}
-                step={0.05}
+                step={0.04}
                 value={settings.wallpaper.dimOpacity}
                 onChange={(e) =>
                   props.onUpdate({
@@ -140,24 +195,30 @@ export function TweakPanel(props: TweakPanelProps) {
               />
             </label>
 
-            <label className="slider-row">
-              <span>Panel glass opacity ({Math.round(settings.glassOpacity * 100)}%)</span>
+            <label className="toggle-row">
+              <span>Show seconds in clock pill</span>
               <input
-                type="range"
-                min={0.2}
-                max={0.92}
-                step={0.04}
-                value={settings.glassOpacity}
-                onChange={(e) => props.onUpdate({ glassOpacity: Number(e.target.value) })}
+                type="checkbox"
+                checked={settings.stage.showClockSeconds}
+                onChange={(e) => props.onUpdateStage({ showClockSeconds: e.target.checked })}
               />
             </label>
 
             <label className="toggle-row">
-              <span>Show stage subtitle caption</span>
+              <span>Show speech bubble subtitle</span>
               <input
                 type="checkbox"
-                checked={settings.showSubtitles}
-                onChange={(e) => props.onUpdate({ showSubtitles: e.target.checked })}
+                checked={settings.stage.showSubtitles}
+                onChange={(e) => props.onUpdateStage({ showSubtitles: e.target.checked })}
+              />
+            </label>
+
+            <label className="toggle-row">
+              <span>Show tap hint above input bar</span>
+              <input
+                type="checkbox"
+                checked={settings.stage.showPetHint}
+                onChange={(e) => props.onUpdateStage({ showPetHint: e.target.checked })}
               />
             </label>
           </div>
@@ -165,7 +226,7 @@ export function TweakPanel(props: TweakPanelProps) {
 
         {tab === 'avatar' && (
           <div className="control-group">
-            <label className="field-label">Character image (reactive PNG adapter)</label>
+            <label className="field-label">Character cutout (transparent PNG or WebP)</label>
             <div className="row-actions">
               <label className="btn-primary file-btn">
                 Replace PNG
@@ -181,9 +242,9 @@ export function TweakPanel(props: TweakPanelProps) {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => props.onUpdate({ avatarUrl: '/assets/avatar-default.png' })}
+                onClick={() => props.onUpdate({ avatarUrl: DEFAULT_KOTONE_AVATAR_URL })}
               >
-                Default avatar
+                Kotone default
               </button>
             </div>
 
@@ -282,7 +343,7 @@ export function TweakPanel(props: TweakPanelProps) {
               />
             </label>
 
-            <label className="field-label">Preview mood animation</label>
+            <label className="field-label">Preview mood</label>
             <div className="chip-grid">
               {MOODS.map((mood) => (
                 <button
@@ -295,81 +356,282 @@ export function TweakPanel(props: TweakPanelProps) {
                 </button>
               ))}
             </div>
-
-            <p className="hint-text">
-              Rendered through AvatarAdapter. Swapping in a VRM 3D or Live2D Cubism renderer later
-              replaces only this adapter module.
-            </p>
           </div>
         )}
 
         {tab === 'voice' && (
           <div className="control-group">
-            <label className="field-label">bibibobo voice preset</label>
+            <label className="field-label">Companion voice engine</label>
             <div className="segmented">
-              {(['astra', 'fish', 'lumo'] as VoicePresetName[]).map((preset) => (
+              {(
+                [
+                  ['irodori_http', 'Irodori-TTS'],
+                  ['bibibobo', 'bibibobo'],
+                  ['off', 'Off'],
+                ] as readonly (readonly [TtsProvider, string])[]
+              ).map(([provider, label]) => (
                 <button
-                  key={preset}
+                  key={provider}
                   type="button"
-                  className={settings.voice.preset === preset ? 'active' : ''}
-                  onClick={() =>
-                    props.onUpdate({ voice: { ...settings.voice, preset } })
-                  }
+                  className={ttsConfig.provider === provider ? 'active' : ''}
+                  onClick={() => void props.onUpdateTtsConfig({ provider })}
                 >
-                  {preset}
+                  {label}
                 </button>
               ))}
             </div>
+            <p className="hint-text">
+              Voice applies only to Kotone. Gemini Assistant always stays silent.
+            </p>
 
-            <label className="toggle-row highlight-toggle">
-              <div>
-                <strong>English syllable splitter</strong>
-                <span className="toggle-sub">
-                  Splits long English words into syllable blips instead of 1 blip per word
-                </span>
+            {props.ttsError && <div className="tts-error-box">{props.ttsError}</div>}
+
+            {ttsConfig.provider === 'irodori_http' && (
+              <div className="tts-section">
+                <div className="tts-health-row">
+                  <span
+                    className={`tts-health-pill ${ttsHealth?.ok ? 'is-ok' : 'is-offline'}`}
+                  >
+                    {ttsHealth?.ok ? 'Connected' : 'Offline'}
+                  </span>
+                  <span className="hint-text tts-health-detail">
+                    {ttsHealth?.detail ?? 'Not checked yet.'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={props.ttsBusy}
+                    onClick={() => void props.onRefreshTtsHealth()}
+                  >
+                    Check
+                  </button>
+                </div>
+
+                <label className="field-label">Loopback server URL</label>
+                <input
+                  type="url"
+                  className="text-input"
+                  value={endpointDraft}
+                  placeholder="http://127.0.0.1:8088"
+                  onChange={(e) => setEndpointDraft(e.target.value)}
+                />
+                <p className="hint-text">
+                  Only 127.0.0.1, localhost, or [::1] http:// URLs are allowed. See
+                  docs/irodori-tts-setup.md.
+                </p>
+
+                <div className="two-col">
+                  <div>
+                    <label className="field-label">Voice ID</label>
+                    {props.ttsVoices.length > 0 ? (
+                      <select
+                        className="select-input"
+                        value={voiceDraft}
+                        onChange={(e) => setVoiceDraft(e.target.value)}
+                      >
+                        {props.ttsVoices.map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                        {!props.ttsVoices.includes(voiceDraft) && voiceDraft && (
+                          <option value={voiceDraft}>{voiceDraft}</option>
+                        )}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        className="text-input"
+                        value={voiceDraft}
+                        placeholder="kotone"
+                        onChange={(e) => setVoiceDraft(e.target.value)}
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="field-label">Model</label>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={modelDraft}
+                      placeholder="irodori-tts"
+                      onChange={(e) => setModelDraft(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={props.ttsBusy}
+                    onClick={() => void props.onRefreshTtsVoices()}
+                  >
+                    Refresh voices
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={props.ttsBusy}
+                    onClick={() => void saveIrodoriConnection()}
+                  >
+                    Save TTS settings
+                  </button>
+                </div>
+
+                <label className="slider-row">
+                  <span>Speed ({ttsConfig.speed.toFixed(2)}x)</span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2.0}
+                    step={0.05}
+                    value={ttsConfig.speed}
+                    onChange={(e) =>
+                      void props.onUpdateTtsConfig({ speed: Number(e.target.value) })
+                    }
+                  />
+                </label>
+
+                <label className="toggle-row">
+                  <div>
+                    <strong>Stream SSE audio chunks</strong>
+                    <span className="toggle-sub">
+                      Play each synthesized sentence as soon as it arrives
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={ttsConfig.streamSse}
+                    onChange={(e) =>
+                      void props.onUpdateTtsConfig({ streamSse: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <label className="field-label">
+                  Optional API key {ttsConfig.hasApiKey ? '(saved encrypted)' : '(none)'}
+                </label>
+                <div className="row-actions">
+                  <input
+                    type="password"
+                    className="text-input tts-key-input"
+                    value={apiKeyDraft}
+                    placeholder={ttsConfig.hasApiKey ? 'Enter new key to replace' : 'Optional bearer key'}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                  />
+                  {ttsConfig.hasApiKey && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => void props.onUpdateTtsConfig({ clearApiKey: true })}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() =>
+                      props.onTestVoice(
+                        '[cheerful]おはよう！今日もいっしょにがんばろうね！',
+                        'Good morning! Let us do our best together today!',
+                      )
+                    }
+                  >
+                    Test Japanese voice
+                  </button>
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={settings.voice.splitEnglishSyllables}
-                onChange={(e) =>
-                  props.onUpdate({
-                    voice: { ...settings.voice, splitEnglishSyllables: e.target.checked },
-                  })
-                }
-              />
-            </label>
+            )}
 
-            <label className="slider-row">
-              <span>Pitch shift ({settings.voice.pitchShift > 0 ? '+' : ''}{settings.voice.pitchShift} st)</span>
-              <input
-                type="range"
-                min={-6}
-                max={6}
-                step={1}
-                value={settings.voice.pitchShift}
-                onChange={(e) =>
-                  props.onUpdate({
-                    voice: { ...settings.voice, pitchShift: Number(e.target.value) },
-                  })
-                }
-              />
-            </label>
+            {ttsConfig.provider === 'bibibobo' && (
+              <>
+                <label className="field-label">bibibobo voice preset</label>
+                <div className="segmented">
+                  {(['astra', 'fish', 'lumo'] as VoicePresetName[]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={settings.voice.preset === preset ? 'active' : ''}
+                      onClick={() =>
+                        props.onUpdate({ voice: { ...settings.voice, preset } })
+                      }
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
 
-            <label className="slider-row">
-              <span>Cadence step ({settings.voice.step.toFixed(3)}s)</span>
-              <input
-                type="range"
-                min={0.075}
-                max={0.22}
-                step={0.005}
-                value={settings.voice.step}
-                onChange={(e) =>
-                  props.onUpdate({
-                    voice: { ...settings.voice, step: Number(e.target.value) },
-                  })
-                }
-              />
-            </label>
+                <label className="toggle-row highlight-toggle">
+                  <div>
+                    <strong>English syllable splitter</strong>
+                    <span className="toggle-sub">
+                      Splits long English words into syllable blips instead of 1 blip per word
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.voice.splitEnglishSyllables}
+                    onChange={(e) =>
+                      props.onUpdate({
+                        voice: { ...settings.voice, splitEnglishSyllables: e.target.checked },
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="slider-row">
+                  <span>
+                    Pitch shift ({settings.voice.pitchShift > 0 ? '+' : ''}
+                    {settings.voice.pitchShift} st)
+                  </span>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={6}
+                    step={1}
+                    value={settings.voice.pitchShift}
+                    onChange={(e) =>
+                      props.onUpdate({
+                        voice: { ...settings.voice, pitchShift: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="slider-row">
+                  <span>Cadence step ({settings.voice.step.toFixed(3)}s)</span>
+                  <input
+                    type="range"
+                    min={0.075}
+                    max={0.22}
+                    step={0.005}
+                    value={settings.voice.step}
+                    onChange={(e) =>
+                      props.onUpdate({
+                        voice: { ...settings.voice, step: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </label>
+
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() =>
+                      props.onTestVoice('おはよう！今日もがんばろうね！', 'Good morning!')
+                    }
+                  >
+                    Test voice
+                  </button>
+                </div>
+              </>
+            )}
 
             <label className="slider-row">
               <span>Volume ({Math.round(settings.voice.volume * 100)}%)</span>
@@ -379,34 +641,13 @@ export function TweakPanel(props: TweakPanelProps) {
                 max={1}
                 step={0.05}
                 value={settings.voice.volume}
-                onChange={(e) =>
-                  props.onUpdate({
-                    voice: { ...settings.voice, volume: Number(e.target.value) },
-                  })
-                }
+                onChange={(e) => {
+                  const volume = Number(e.target.value);
+                  props.onUpdate({ voice: { ...settings.voice, volume } });
+                  void props.onUpdateTtsConfig({ volume });
+                }}
               />
             </label>
-
-            <div className="row-actions">
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() =>
-                  props.onTestVoice(
-                    'Hello! Extraordinary congratulations on your presentation. Ready for tomorrow?',
-                  )
-                }
-              >
-                Test English voice
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => props.onTestVoice('你好呀！今天的日程都安排好了吗？')}
-              >
-                Test Chinese
-              </button>
-            </div>
           </div>
         )}
 
@@ -444,12 +685,12 @@ export function TweakPanel(props: TweakPanelProps) {
               </button>
               {props.canLogout && (
                 <button type="button" className="btn-secondary" onClick={props.onLogout}>
-                  Sign out / Switch account
+                  Sign out
                 </button>
               )}
             </div>
 
-            <label className="field-label">Recent agy sessions</label>
+            <label className="field-label">Recent Gemini sessions</label>
             <div className="session-list">
               {props.sessions.length === 0 ? (
                 <p className="hint-text">No previous CLI sessions found in this folder.</p>

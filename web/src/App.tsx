@@ -358,10 +358,13 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               phase={c.companionTurnPhase}
               showSubtitles={c.settings.stage.showSubtitles}
               muted={c.settings.voice.muted}
+              ttsProvider={c.ttsConfig.provider}
+              ttsProcess={c.ttsProcess}
               ttsError={c.ttsError}
               companionError={c.companionError}
               onReplay={c.replayCompanionBubble}
               onToggleMute={c.toggleMute}
+              onOpenVoiceSettings={() => setActiveTool('tweaks')}
             />
           </div>
 
@@ -396,6 +399,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             phase={c.companionTurnPhase}
             ttsProvider={c.ttsConfig.provider}
             ttsHealth={c.ttsHealth}
+            ttsProcess={c.ttsProcess}
             muted={c.settings.voice.muted}
             showPetHint={c.settings.stage.showPetHint}
             turnCount={c.companionState?.totalTurns ?? 0}
@@ -731,6 +735,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           canLogout={c.canLogout}
           ttsConfig={c.ttsConfig}
           ttsHealth={c.ttsHealth}
+          ttsProcess={c.ttsProcess}
           ttsVoices={c.ttsVoices}
           ttsError={c.ttsError}
           ttsBusy={c.ttsBusy}
@@ -753,6 +758,10 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           onUpdateTtsConfig={c.updateTtsConfig}
           onRefreshTtsHealth={c.refreshTtsHealth}
           onRefreshTtsVoices={c.refreshTtsVoices}
+          onRefreshTtsProcess={c.refreshTtsProcess}
+          onStartTtsServer={c.startTtsServer}
+          onStopTtsServer={c.stopTtsServer}
+          onRestartTtsServer={c.restartTtsServer}
           onSetModel={c.setModel}
           onSetThoughtLevel={c.setThoughtLevel}
           onNewSession={c.startNewSession}

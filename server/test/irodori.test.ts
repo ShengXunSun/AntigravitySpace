@@ -40,9 +40,25 @@ describe('Irodori-TTS loopback adapter and routes', () => {
     expect(() => assertLoopbackHttpUrl('http://192.168.1.5:8088')).toThrow(/loopback/i);
   });
 
-  it('nests style_caption inside irodori with response_format wav and no voice_caption or CFG', () => {
+  it('builds speech.cpp payload with instructions and optional steps', () => {
     const payload = buildIrodoriSpeechPayload(
-      { model: 'irodori-tts', voice: 'kotone', speed: 1.05, streamSse: true },
+      { backend: 'speech_cpp', model: 'Irodori-TTS-v5-Small', voice: 'kotone', speed: 1.0, streamSse: false },
+      { input: '[cheerful]おはよう！', voice: 'kotone_happy', styleCaption: '明るい話し方', steps: 40 },
+    );
+    expect(payload).toEqual({
+      model: 'Irodori-TTS-v5-Small',
+      input: '[cheerful]おはよう！',
+      voice: 'kotone_happy',
+      instructions: '明るい話し方',
+      response_format: 'wav',
+      speed: 1.0,
+      steps: 40,
+    });
+  });
+
+  it('nests style_caption inside irodori for irodori_server backend', () => {
+    const payload = buildIrodoriSpeechPayload(
+      { backend: 'irodori_server', model: 'irodori-tts', voice: 'kotone', speed: 1.05, streamSse: true },
       { input: '[cheerful]おはよう！', styleCaption: '明るい話し方' },
     );
     expect(payload).toEqual({
@@ -129,8 +145,8 @@ describe('Irodori-TTS loopback adapter and routes', () => {
     await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()));
     const upPort = (upstream.address() as { port: number }).port;
 
-    const store = new TtsConfigStore(dir);
-    store.update({ endpointUrl: `http://127.0.0.1:${upPort}`, apiKey: 'tok-123' });
+    const store = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+    store.update({ backend: 'irodori_server', endpointUrl: `http://127.0.0.1:${upPort}`, apiKey: 'tok-123' });
     const handler = createTtsRoutesHandler({ store });
     const bridge = createServer((req, res) => {
       void handler(req, res, (req.url ?? '/').split('?')[0] ?? '/', {});

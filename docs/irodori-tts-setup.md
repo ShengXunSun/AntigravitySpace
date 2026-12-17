@@ -1,59 +1,28 @@
-# Irodori-TTS v5 local setup guide
+# Irodori-TTS v5 local voice engine setup
 
-AntigravitySpace calls the official OpenAI-compatible server `Irodori-TTS-Server` (https://github.com/Aratako/Irodori-TTS-Server) over loopback HTTP only.
+AntigravitySpace bundles and manages `speech.cpp` (`v0.19.0`, Windows x64 Vulkan, MIT license, https://github.com/nyosegawa/speech.cpp) over loopback HTTP (`http://127.0.0.1:8088`). It runs offline with no Python, no PyTorch, and no writes to `C:\`.
 
-## 1. Clone and install with `uv` (NVIDIA CUDA 12.8)
+## Default bundled model and voices
 
-```powershell
-git clone https://github.com/Aratako/Irodori-TTS-Server.git
-cd Irodori-TTS-Server
-uv sync --extra cu128
-Copy-Item .env.example .env
-```
+Inside the self-contained portable folder (`D:\AI Projects\AntigravitySpace-Portable\`), the voice engine lives under `resources\speech-cpp\`:
 
-## 2. Configure `.env` for low-latency MeanFlow (4 steps)
+- `speech.exe` and ggml Vulkan/CPU DLLs (about 55 MB)
+- `models\Irodori-TTS-1.3B-v5-F16.gguf` (2.56 GiB, full 40-step Rectified Flow teacher of `Aratako/Irodori-TTS-v5-Small` plus bundled 48 kHz `F32` DACVAE codec)
+- `voices\*.voice.gguf` (5 pre-encoded Fujita Kotone emotion sets, 615 KB total: `kotone`, `kotone_happy`, `kotone_excited`, `kotone_gentle`, `kotone_soft`)
 
-Edit `.env` in `Irodori-TTS-Server` with these values. Leave `IRODORI_DEFAULT_NUM_STEPS` unset or commented out so the server uses the MeanFlow default of 4 steps.
+## Tuning speed and quality
 
-```env
-IRODORI_HOST=127.0.0.1
-IRODORI_PORT=8088
-IRODORI_HF_CHECKPOINT=Aratako/Irodori-TTS-v5-Small-MF
-IRODORI_MODEL_PRECISION=bf16
-IRODORI_CODEC_PRECISION=bf16
-IRODORI_SDPA_CUDNN=0
-IRODORI_PRELOAD=true
-IRODORI_DEFAULT_RESPONSE_FORMAT=wav
-IRODORI_VOICES_DIR=voices
-# Optional bearer token (paste the same value into AntigravitySpace Tweaks -> Irodori-TTS API Key):
-# IRODORI_API_KEY=change-me
-```
+Open **Tweaks** in the right navigation rail and select the **Voice** tab:
 
-Notes:
+- **Sampling steps** controls Rectified Flow `Irodori-TTS-v5-Small` (default `40` for highest quality; drop to `16` for faster replies). Distilled 4-step models (`MF`, `PDD4`) automatically use 4 steps.
+- **GGUF model file** lists every `.gguf` inside `models\`. Drop in `Irodori-TTS-1.3B-MF-v5-Q8_0.gguf`, `Irodori-TTS-1.3B-MF-v5-F16.gguf`, or `Irodori-TTS-1.3B-PDD-4step-v5-F16.gguf`, pick it, save, and click **Restart**.
+- **Compute device** switches between `Auto`, `Vulkan0` (RTX 5080), `Vulkan1` (integrated GPU), and `cpu` (0 VRAM).
+- **Auto-start with AntigravitySpace** starts `speech.exe` when the app opens and stops only its spawned PID when the app closes.
 
-- `IRODORI_HOST=127.0.0.1` overrides the upstream `0.0.0.0` default so the server stays off your LAN.
-- `IRODORI_SDPA_CUDNN=0` avoids cuDNN plan rebuild stalls on variable-length chat sentences.
-- `IRODORI_DEFAULT_RESPONSE_FORMAT=wav` serves 48 kHz WAV without requiring `ffmpeg`.
-- MeanFlow checkpoints ignore CFG and Sway flags and do not accept a `voice_caption` (reference audio works as expected).
+## Automatic emotion steering
 
-## 3. Add Fujita Kotone reference clips
+Every companion turn outputs `[mood:...]`, `[cue:...]`, `[style:...]`, and a leading plain-English Irodori delivery tag inside Japanese `[SPEAK]` text (for example `[cheerful, animated]` or `[shy, flustered]`), plus optional scoped tags (`<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>`, `<forceful>`). AntigravitySpace routes the line to the matching `kotone_*` voice when the selected voice is `kotone`, forwards `[style:...]` as `instructions`, and strips tags from the visible speech bubble.
 
-Follow `docs/voice-references.md` to extract the five curated `.wav` clips from `参考音频.zip` into `Irodori-TTS-Server/voices/` and save `voices/voices.json`. Do not place GPT-SoVITS `.ckpt` or `.pth` files there.
+## Optional external Python server
 
-## 4. Start the server
-
-Always pass `--no-sync` after `uv sync --extra cu128` so `uv` keeps the CUDA PyTorch backend.
-
-```powershell
-uv run --no-sync python -m irodori_openai_tts --host 127.0.0.1 --port 8088
-```
-
-Verify health:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8088/health
-```
-
-## 5. Enable in AntigravitySpace
-
-Open **Tweaks** in the right navigation rail, set **Voice Provider** to `Irodori-TTS (local HTTP)`, confirm endpoint http://127.0.0.1:8088, pick `kotone` (or click **Refresh Voices**), optionally save `IRODORI_API_KEY` (encrypted with Windows DPAPI), and click **Test Voice**.
+If you prefer running `Aratako/Irodori-TTS-Server` directly, switch **Local runtime backend** to **Python server** in Tweaks, set **Engine folder** to your checkout, and save. Keep `IRODORI_HOST=127.0.0.1` so the server stays off your LAN.

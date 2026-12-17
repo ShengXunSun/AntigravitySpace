@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { TtsProviderSchema } from '@antigravity-space/shared';
+import { TtsBackendSchema, TtsProviderSchema } from '@antigravity-space/shared';
 import {
   MAX_TTS_AUDIO_BYTES,
   callIrodoriSpeech,
@@ -8,11 +8,18 @@ import {
   listIrodoriVoices,
   readBoundedBytes,
 } from './irodori.js';
+import type { IrodoriLauncher } from './irodoriLauncher.js';
 import type { TtsConfigStore } from './ttsConfigStore.js';
 
 const ConfigPatchSchema = z.object({
   provider: TtsProviderSchema.optional(),
+  backend: TtsBackendSchema.optional(),
   endpointUrl: z.string().trim().min(1).max(200).optional(),
+  serverDir: z.string().max(400).optional(),
+  modelFile: z.string().trim().min(1).max(200).optional(),
+  device: z.string().trim().min(1).max(60).optional(),
+  steps: z.number().int().min(1).max(100).optional(),
+  autoStart: z.boolean().optional(),
   model: z.string().trim().min(1).max(120).optional(),
   voice: z.string().trim().max(120).optional(),
   streamSse: z.boolean().optional(),
@@ -71,6 +78,7 @@ function writeJson(
 
 export interface TtsRoutesOptions {
   readonly store: TtsConfigStore;
+  readonly launcher?: IrodoriLauncher;
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
 }
@@ -111,10 +119,51 @@ export function createTtsRoutesHandler(options: TtsRoutesOptions) {
       return true;
     }
 
+    if (urlPath === '/api/tts/process' && req.method === 'GET') {
+      if (!options.launcher) {
+        writeJson(res, 404, { error: 'Voice launcher is not attached.' }, cors);
+        return true;
+      }
+      writeJson(res, 200, options.launcher.getStatus(), cors);
+      return true;
+    }
+
+    if (urlPath === '/api/tts/process/start' && req.method === 'POST') {
+      if (!options.launcher) {
+        writeJson(res, 404, { error: 'Voice launcher is not attached.' }, cors);
+        return true;
+      }
+      void options.launcher.start();
+      writeJson(res, 202, options.launcher.getStatus(), cors);
+      return true;
+    }
+
+    if (urlPath === '/api/tts/process/stop' && req.method === 'POST') {
+      if (!options.launcher) {
+        writeJson(res, 404, { error: 'Voice launcher is not attached.' }, cors);
+        return true;
+      }
+      const status = await options.launcher.stop();
+      writeJson(res, 200, status, cors);
+      return true;
+    }
+
+    if (urlPath === '/api/tts/process/restart' && req.method === 'POST') {
+      if (!options.launcher) {
+        writeJson(res, 404, { error: 'Voice launcher is not attached.' }, cors);
+        return true;
+      }
+      await options.launcher.stop();
+      void options.launcher.start();
+      writeJson(res, 202, options.launcher.getStatus(), cors);
+      return true;
+    }
+
     if (urlPath === '/api/tts/voices' && req.method === 'GET') {
       const cfg = options.store.getPublicConfig();
       try {
         const voices = await listIrodoriVoices(cfg.endpointUrl, {
+          backend: cfg.backend,
           apiKey: options.store.getApiKey(),
           fetchImpl: options.fetchImpl,
         });
@@ -146,9 +195,27 @@ export function createTtsRoutesHandler(options: TtsRoutesOptions) {
       });
 
       try {
+        const resolvedVoice =
+          cfg.voice === 'kotone' && body.voice && body.voice.startsWith('kotone_')
+            ? body.voice
+            : cfg.voice;
+        const servedModel = options.launcher?.getServedModelId();
+        const effectiveModel =
+          cfg.backend === 'speech_cpp' && servedModel ? servedModel : cfg.model;
+        const passSteps =
+          cfg.backend === 'speech_cpp' &&
+          (options.launcher
+            ? options.launcher.shouldPassCustomSteps()
+            : effectiveModel === 'Irodori-TTS-v5-Small')
+            ? cfg.steps
+            : undefined;
         const upstream = await callIrodoriSpeech({
-          config: cfg,
-          request: body,
+          config: { ...cfg, model: effectiveModel },
+          request: {
+            ...body,
+            voice: resolvedVoice,
+            ...(passSteps !== undefined ? { steps: passSteps } : {}),
+          },
           apiKey: options.store.getApiKey(),
           fetchImpl: options.fetchImpl,
           timeoutMs: options.timeoutMs,

@@ -3,6 +3,7 @@ import {
   CLICK_ZONE_CUES,
   CUE_TO_MOUTH_HINT,
   INITIAL_TURN_STATE,
+  IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
@@ -19,6 +20,7 @@ import {
   type CompanionMemoryConfig,
   type CompanionStateSnapshot,
   type ContextUsage,
+  type IrodoriProcessStatus,
   type IrodoriTtsConfig,
   type LayoutPreset,
   type LoopCreateInput,
@@ -29,6 +31,7 @@ import {
   type PlanQuota,
   type SessionSummary,
   type StageConfig,
+  type TtsBackend,
   type TtsHealth,
   type TtsProvider,
   type TurnState,
@@ -124,12 +127,19 @@ export interface CompanionBubbleState {
   readonly spokenRaw: string;
   readonly displayText: string;
   readonly styleCaption?: string;
+  readonly voice?: string;
   readonly mood: AvatarMood;
 }
 
 export interface TtsConfigPatch {
   readonly provider?: TtsProvider;
+  readonly backend?: TtsBackend;
   readonly endpointUrl?: string;
+  readonly serverDir?: string;
+  readonly modelFile?: string;
+  readonly device?: string;
+  readonly steps?: number;
+  readonly autoStart?: boolean;
   readonly model?: string;
   readonly voice?: string;
   readonly streamSse?: boolean;
@@ -152,8 +162,14 @@ const STORAGE_KEY = 'antigravity-space-settings-v2';
 
 export const DEFAULT_TTS_CONFIG: IrodoriTtsConfig = {
   provider: 'irodori_http',
+  backend: 'speech_cpp',
   endpointUrl: 'http://127.0.0.1:8088',
-  model: 'irodori-tts',
+  serverDir: '',
+  modelFile: 'Irodori-TTS-1.3B-v5-F16.gguf',
+  device: 'auto',
+  steps: 40,
+  autoStart: true,
+  model: 'Irodori-TTS-v5-Small',
   voice: 'kotone',
   responseFormat: 'wav',
   streamSse: false,
@@ -398,6 +414,7 @@ export interface CompanionController {
 
   readonly ttsConfig: IrodoriTtsConfig;
   readonly ttsHealth: TtsHealth | null;
+  readonly ttsProcess: IrodoriProcessStatus | null;
   readonly ttsVoices: readonly string[];
   readonly ttsError: string | null;
   readonly ttsBusy: boolean;
@@ -447,6 +464,10 @@ export interface CompanionController {
   updateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
   refreshTtsHealth(): Promise<void>;
   refreshTtsVoices(): Promise<void>;
+  refreshTtsProcess(): Promise<void>;
+  startTtsServer(): Promise<void>;
+  stopTtsServer(): Promise<void>;
+  restartTtsServer(): Promise<void>;
 
   mutateSpace(mutation: SpaceMutation): Promise<boolean>;
   refreshWeather(force?: boolean): Promise<void>;
@@ -472,7 +493,7 @@ export interface CompanionController {
   refreshGakumasCache(): Promise<void>;
   prefetchGakumasStarter(): Promise<void>;
   clearGakumasCache(): Promise<void>;
-  testVoice(sampleText: string, subtitle?: string): void;
+  testVoice(sampleText: string, subtitle?: string, opts?: { readonly styleCaption?: string; readonly voice?: string }): void;
   subscribeMouth(cb: (amount: number, vowel?: MouthVowel) => void): () => void;
   uploadWallpaper(file: File): Promise<void>;
   uploadAvatar(file: File): Promise<void>;
@@ -544,6 +565,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     volume: settings.voice.volume,
   }));
   const [ttsHealth, setTtsHealth] = useState<TtsHealth | null>(null);
+  const [ttsProcess, setTtsProcess] = useState<IrodoriProcessStatus | null>(null);
   const [ttsVoices, setTtsVoices] = useState<string[]>([]);
   const [ttsError, setTtsError] = useState<string | null>(null);
   const [ttsBusy, setTtsBusy] = useState(false);
@@ -566,6 +588,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const companionBubbleRef = useRef(companionBubble);
   const lastBubbleScopeRef = useRef<string>('');
   const spaceSnapshotRef = useRef<SpaceSnapshot | null>(null);
+  const ttsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
+  const prevTtsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
   const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
@@ -583,6 +607,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   companionTurnPhaseRef.current = companionTurnPhase;
   companionBubbleRef.current = companionBubble;
   spaceSnapshotRef.current = spaceSnapshot;
+  ttsProcessStateRef.current = ttsProcess?.state ?? null;
 
   const triggerCue = useCallback((cue: CompanionCue) => {
     cueSeqRef.current += 1;
@@ -694,6 +719,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   useEffect(() => {
     const provider = ttsConfig.provider;
     const voice = voiceFactoryRef.current(provider, settingsRef.current.voice, (msg) => {
+      const procState = ttsProcessStateRef.current;
+      if (procState === 'starting' || procState === 'stopped' || procState === 'stopping' || procState === 'not_installed') {
+        return;
+      }
       setTtsError(msg);
     });
     voiceRef.current = voice;
@@ -784,6 +813,62 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     }
   }, []);
 
+  const refreshTtsProcess = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    try {
+      const res = await fetch('/api/tts/process');
+      if (!res.ok) return;
+      const parsed = IrodoriProcessStatusSchema.safeParse(await res.json());
+      if (parsed.success) {
+        setTtsProcess(parsed.data);
+      }
+    } catch {
+      // Ignore offline probe.
+    }
+  }, []);
+
+  const controlTtsProcess = useCallback(async (action: 'start' | 'stop' | 'restart') => {
+    if (typeof fetch !== 'function') return;
+    setTtsBusy(true);
+    try {
+      const res = await fetch(`/api/tts/process/${action}`, { method: 'POST' });
+      const data: unknown = await res.json().catch(() => null);
+      const parsed = IrodoriProcessStatusSchema.safeParse(data);
+      if (parsed.success) {
+        setTtsProcess(parsed.data);
+        if (action === 'stop') {
+          setTtsHealth(null);
+        }
+        setTtsError(null);
+      } else if (!res.ok && data && typeof data === 'object' && 'error' in data) {
+        setTtsError(String((data as { error?: unknown }).error));
+      }
+    } catch (err) {
+      setTtsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTtsBusy(false);
+    }
+  }, []);
+
+  const startTtsServer = useCallback(() => controlTtsProcess('start'), [controlTtsProcess]);
+  const stopTtsServer = useCallback(() => controlTtsProcess('stop'), [controlTtsProcess]);
+  const restartTtsServer = useCallback(() => controlTtsProcess('restart'), [controlTtsProcess]);
+
+  useEffect(() => {
+    const state = ttsProcess?.state ?? null;
+    const prev = prevTtsProcessStateRef.current;
+    prevTtsProcessStateRef.current = state;
+    if (state === 'ready' && prev !== 'ready') {
+      void refreshTtsHealth();
+      void refreshTtsVoices();
+    }
+    if (state !== 'starting' && state !== 'stopping') return;
+    const timer = window.setInterval(() => {
+      void refreshTtsProcess();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [ttsProcess?.state, refreshTtsHealth, refreshTtsProcess, refreshTtsVoices]);
+
   useEffect(() => {
     let cancelled = false;
     const loadTts = async () => {
@@ -806,6 +891,15 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         }
       } catch {
         // Bridge may not be reachable yet during startup or tests.
+      }
+      try {
+        const procRes = await fetch('/api/tts/process');
+        if (!cancelled && procRes.ok) {
+          const parsed = IrodoriProcessStatusSchema.safeParse(await procRes.json());
+          if (parsed.success) setTtsProcess(parsed.data);
+        }
+      } catch {
+        // Ignore offline process probe.
       }
       try {
         const healthRes = await fetch('/api/tts/health');
@@ -1035,12 +1129,14 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 spokenRaw: nextRaw,
                 displayText: sameTurn ? prev.displayText : '',
                 styleCaption: event.styleCaption ?? (sameTurn ? prev.styleCaption : undefined),
+                voice: event.voice ?? (sameTurn ? prev.voice : undefined),
                 mood: event.mood,
               };
             });
             voiceRef.current?.enqueue({
               text: event.text,
               styleCaption: event.styleCaption,
+              voice: event.voice,
               mood: event.mood,
             });
             break;
@@ -1422,6 +1518,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     voiceRef.current?.enqueue({
       text,
       styleCaption: bubble.styleCaption,
+      voice: bubble.voice,
       mood: bubble.mood,
     });
   }, []);
@@ -1687,12 +1784,19 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       triggerCue(cue);
       setCompanionBubble({
         turnId: `quip-${Date.now()}`,
-        spokenPreview: next.spoken,
+        spokenPreview: stripIrodoriTags(next.spoken),
         spokenRaw: next.spoken,
         displayText: next.subtitle,
+        styleCaption: next.styleCaption,
+        voice: next.voice,
         mood,
       });
-      voiceRef.current?.enqueue({ text: next.spoken, mood });
+      voiceRef.current?.enqueue({
+        text: next.spoken,
+        styleCaption: next.styleCaption,
+        voice: next.voice,
+        mood,
+      });
     },
     [triggerCue],
   );
@@ -1701,19 +1805,33 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     pokeZone('body');
   }, [pokeZone]);
 
-  const testVoice = useCallback((sampleText: string, subtitle?: string) => {
-    const clean = stripIrodoriTags(sampleText);
-    voiceRef.current?.interrupt();
-    setCompanionMood('happy');
-    setCompanionBubble({
-      turnId: `test-${Date.now()}`,
-      spokenPreview: clean,
-      spokenRaw: sampleText,
-      displayText: subtitle ?? clean,
-      mood: 'happy',
-    });
-    voiceRef.current?.enqueue({ text: sampleText, mood: 'happy' });
-  }, []);
+  const testVoice = useCallback(
+    (
+      sampleText: string,
+      subtitle?: string,
+      opts?: { readonly styleCaption?: string; readonly voice?: string },
+    ) => {
+      const clean = stripIrodoriTags(sampleText);
+      voiceRef.current?.interrupt();
+      setCompanionMood('happy');
+      setCompanionBubble({
+        turnId: `test-${Date.now()}`,
+        spokenPreview: clean,
+        spokenRaw: sampleText,
+        displayText: subtitle ?? clean,
+        styleCaption: opts?.styleCaption,
+        voice: opts?.voice,
+        mood: 'happy',
+      });
+      voiceRef.current?.enqueue({
+        text: sampleText,
+        styleCaption: opts?.styleCaption,
+        voice: opts?.voice,
+        mood: 'happy',
+      });
+    },
+    [],
+  );
 
   const subscribeMouth = useCallback((cb: (amount: number, vowel?: MouthVowel) => void) => {
     mouthListenersRef.current.add(cb);
@@ -1871,6 +1989,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     gakumasCacheBusy,
     ttsConfig,
     ttsHealth,
+    ttsProcess,
     ttsVoices,
     ttsError,
     ttsBusy,
@@ -1915,6 +2034,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     updateTtsConfig,
     refreshTtsHealth,
     refreshTtsVoices,
+    refreshTtsProcess,
+    startTtsServer,
+    stopTtsServer,
+    restartTtsServer,
     mutateSpace,
     refreshWeather,
     refreshNews,

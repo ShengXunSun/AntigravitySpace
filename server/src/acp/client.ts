@@ -13,6 +13,7 @@ import {
   CompanionReplyStreamParser,
   MOOD_TO_DEFAULT_CUES,
   pickCueFromPool,
+  resolveKotoneVoiceForEmotion,
   stripIrodoriTags,
   type AuthMethod,
   type AvatarMood,
@@ -215,6 +216,7 @@ export class AcpClient {
   private activeTurnRawChunks: string[] = [];
   private activeTurnMood: AvatarMood = 'neutral';
   private activeTurnCue: CompanionCue | null = null;
+  private activeTurnStyleCaption: string | null = null;
   private lastEmittedCue: CompanionCue | null = null;
 
   private activeSessionId: string | null = null;
@@ -879,6 +881,7 @@ export class AcpClient {
     this.activeTurnRawChunks = [];
     this.activeTurnMood = 'neutral';
     this.activeTurnCue = null;
+    this.activeTurnStyleCaption = null;
     this.companionParser.reset();
     const startedAtMs = performance.now();
 
@@ -914,14 +917,20 @@ export class AcpClient {
             source: finalized.cue ? 'model' : 'mood_fallback',
           });
         }
+        if (finalized.styleCaption) {
+          this.activeTurnStyleCaption = finalized.styleCaption;
+        }
         if (this.speechEnabled) {
+          const styleCaption = (this.activeTurnStyleCaption ?? STYLE_CAPTION_BY_MOOD[finalized.mood]).slice(0, 180);
+          const voice = resolveKotoneVoiceForEmotion(finalized.mood, this.activeTurnCue);
           for (const utterance of finalized.speakableUtterances) {
             this.emitCompanion({
               channel: 'companion',
               kind: 'companion_speakable_utterance',
               turnId,
               text: utterance,
-              styleCaption: STYLE_CAPTION_BY_MOOD[finalized.mood],
+              styleCaption,
+              voice,
               mood: finalized.mood,
             });
           }
@@ -1270,6 +1279,9 @@ export class AcpClient {
               source: 'model',
             });
           }
+          for (const styleCaption of split.styleCaptions) {
+            this.activeTurnStyleCaption = styleCaption;
+          }
           if (split.displayDelta.length > 0 || split.spokenPreviewDelta.length > 0) {
             this.emitCompanion({
               channel: 'companion',
@@ -1282,13 +1294,18 @@ export class AcpClient {
             });
           }
           if (this.speechEnabled) {
+            const styleCaption = (
+              this.activeTurnStyleCaption ?? STYLE_CAPTION_BY_MOOD[this.activeTurnMood]
+            ).slice(0, 180);
+            const voice = resolveKotoneVoiceForEmotion(this.activeTurnMood, this.activeTurnCue);
             for (const utterance of split.speakableUtterances) {
               this.emitCompanion({
                 channel: 'companion',
                 kind: 'companion_speakable_utterance',
                 turnId,
                 text: utterance,
-                styleCaption: STYLE_CAPTION_BY_MOOD[this.activeTurnMood],
+                styleCaption,
+                voice,
                 mood: this.activeTurnMood,
               });
             }

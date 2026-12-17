@@ -1,12 +1,23 @@
-import { join } from 'node:path';
-import type { IrodoriTtsConfig } from '@antigravity-space/shared';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { IrodoriTtsConfig, TtsBackend } from '@antigravity-space/shared';
 import { ensureDirSync, readJsonSafeSync, writeJsonAtomicSync } from '../companion/atomicFs.js';
 import { createPlainSecretBox, type SecretBox } from '../workspace/secretBox.js';
 import { assertLoopbackHttpUrl, DEFAULT_IRODORI_ENDPOINT } from './irodori.js';
 
+export const DEFAULT_SPEECH_CPP_MODEL_FILE = 'Irodori-TTS-1.3B-v5-F16.gguf';
+export const DEFAULT_SPEECH_CPP_MODEL_ID = 'Irodori-TTS-v5-Small';
+export const DEFAULT_SPEECH_CPP_STEPS = 40;
+
 interface StoredTtsFile {
   provider: IrodoriTtsConfig['provider'];
+  backend: TtsBackend;
   endpointUrl: string;
+  serverDir: string;
+  modelFile: string;
+  device: string;
+  steps: number;
+  autoStart: boolean;
   model: string;
   voice: string;
   streamSse: boolean;
@@ -18,7 +29,13 @@ interface StoredTtsFile {
 
 export interface TtsConfigPatch {
   readonly provider?: IrodoriTtsConfig['provider'];
+  readonly backend?: TtsBackend;
   readonly endpointUrl?: string;
+  readonly serverDir?: string;
+  readonly modelFile?: string;
+  readonly device?: string;
+  readonly steps?: number;
+  readonly autoStart?: boolean;
   readonly model?: string;
   readonly voice?: string;
   readonly streamSse?: boolean;
@@ -29,23 +46,78 @@ export interface TtsConfigPatch {
   readonly clearApiKey?: boolean;
 }
 
+export interface TtsConfigStoreOptions {
+  readonly defaultServerDir?: string;
+  readonly skipAutoDetect?: boolean;
+}
+
+export function isSpeechCppDirInstalled(dir: string): boolean {
+  if (!dir.trim()) return false;
+  const bin = process.platform === 'win32' ? 'speech.exe' : 'speech';
+  return existsSync(join(dir, bin));
+}
+
+export function isIrodoriServerDirInstalled(dir: string): boolean {
+  if (!dir.trim()) return false;
+  const py =
+    process.platform === 'win32'
+      ? join(dir, '.venv', 'Scripts', 'python.exe')
+      : join(dir, '.venv', 'bin', 'python');
+  return existsSync(py);
+}
+
+export function detectDefaultSpeechCppDir(preferred?: string): string {
+  const candidates: string[] = [];
+  if (process.env.SPEECH_CPP_DIR?.trim()) {
+    candidates.push(process.env.SPEECH_CPP_DIR.trim());
+  }
+  if (preferred?.trim()) {
+    candidates.push(preferred.trim());
+  }
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    candidates.push(join(resourcesPath, 'speech-cpp'));
+  }
+  candidates.push(join(dirname(process.execPath), 'speech-cpp'));
+  candidates.push(join(dirname(process.execPath), 'resources', 'speech-cpp'));
+  candidates.push(join(process.cwd(), 'speech-cpp'));
+  candidates.push('D:\\AI Projects\\speech-cpp');
+
+  for (const dir of candidates) {
+    if (isSpeechCppDirInstalled(dir)) return dir;
+  }
+  return preferred?.trim() ?? '';
+}
+
 export class TtsConfigStore {
   private readonly filePath: string;
   private readonly secretBox: SecretBox;
+  private readonly options: TtsConfigStoreOptions;
   private data: StoredTtsFile;
 
-  public constructor(dataDir: string, secretBox?: SecretBox) {
+  public constructor(dataDir: string, secretBox?: SecretBox, options: TtsConfigStoreOptions = {}) {
     ensureDirSync(dataDir);
     this.filePath = join(dataDir, 'tts-config.json');
     this.secretBox = secretBox ?? createPlainSecretBox();
+    this.options = options;
     this.data = this.loadInitial();
   }
 
   private loadInitial(): StoredTtsFile {
+    const detectedDir = this.options.skipAutoDetect
+      ? (this.options.defaultServerDir?.trim() ?? '')
+      : detectDefaultSpeechCppDir(this.options.defaultServerDir);
+
     const defaults: StoredTtsFile = {
       provider: 'irodori_http',
+      backend: 'speech_cpp',
       endpointUrl: DEFAULT_IRODORI_ENDPOINT,
-      model: 'irodori-tts',
+      serverDir: detectedDir,
+      modelFile: DEFAULT_SPEECH_CPP_MODEL_FILE,
+      device: 'auto',
+      steps: DEFAULT_SPEECH_CPP_STEPS,
+      autoStart: true,
+      model: DEFAULT_SPEECH_CPP_MODEL_ID,
       voice: 'kotone',
       streamSse: false,
       speed: 1.0,
@@ -54,6 +126,24 @@ export class TtsConfigStore {
     };
     const saved = readJsonSafeSync<Partial<StoredTtsFile>>(this.filePath);
     if (!saved) return defaults;
+
+    const backend: TtsBackend =
+      saved.backend === 'irodori_server' || saved.backend === 'speech_cpp'
+        ? saved.backend
+        : 'speech_cpp';
+
+    let serverDir = typeof saved.serverDir === 'string' ? saved.serverDir.trim() : defaults.serverDir;
+    if (backend === 'speech_cpp' && !isSpeechCppDirInstalled(serverDir) && detectedDir) {
+      serverDir = detectedDir;
+    }
+
+    // Auto-migrate legacy pre-speech.cpp placeholder model name.
+    const savedModel = typeof saved.model === 'string' ? saved.model.trim() : '';
+    const model =
+      backend === 'speech_cpp' && (!savedModel || savedModel === 'irodori-tts')
+        ? DEFAULT_SPEECH_CPP_MODEL_ID
+        : savedModel || defaults.model;
+
     return {
       ...defaults,
       ...saved,
@@ -61,6 +151,22 @@ export class TtsConfigStore {
         saved.provider === 'off' || saved.provider === 'irodori_http'
           ? saved.provider
           : 'irodori_http',
+      backend,
+      serverDir,
+      modelFile:
+        typeof saved.modelFile === 'string' && saved.modelFile.trim()
+          ? saved.modelFile.trim().slice(0, 200)
+          : defaults.modelFile,
+      device:
+        typeof saved.device === 'string' && saved.device.trim()
+          ? saved.device.trim().slice(0, 60)
+          : defaults.device,
+      steps:
+        typeof saved.steps === 'number' && Number.isFinite(saved.steps)
+          ? Math.max(1, Math.min(100, Math.round(saved.steps)))
+          : defaults.steps,
+      autoStart: typeof saved.autoStart === 'boolean' ? saved.autoStart : defaults.autoStart,
+      model,
       speed:
         typeof saved.speed === 'number' && Number.isFinite(saved.speed)
           ? Math.max(0.25, Math.min(4.0, saved.speed))
@@ -75,7 +181,13 @@ export class TtsConfigStore {
   public getPublicConfig(): IrodoriTtsConfig {
     return {
       provider: this.data.provider,
+      backend: this.data.backend,
       endpointUrl: this.data.endpointUrl,
+      serverDir: this.data.serverDir,
+      modelFile: this.data.modelFile,
+      device: this.data.device,
+      steps: this.data.steps,
+      autoStart: this.data.autoStart,
       model: this.data.model,
       voice: this.data.voice,
       responseFormat: 'wav',
@@ -100,10 +212,22 @@ export class TtsConfigStore {
   public update(patch: TtsConfigPatch): IrodoriTtsConfig {
     const next: StoredTtsFile = { ...this.data };
     if (patch.provider !== undefined) next.provider = patch.provider;
+    if (patch.backend !== undefined) next.backend = patch.backend;
     if (patch.endpointUrl !== undefined) {
       assertLoopbackHttpUrl(patch.endpointUrl);
       next.endpointUrl = patch.endpointUrl.trim().replace(/\/+$/, '');
     }
+    if (patch.serverDir !== undefined) next.serverDir = patch.serverDir.trim().slice(0, 400);
+    if (patch.modelFile !== undefined && patch.modelFile.trim()) {
+      next.modelFile = patch.modelFile.trim().slice(0, 200);
+    }
+    if (patch.device !== undefined && patch.device.trim()) {
+      next.device = patch.device.trim().slice(0, 60);
+    }
+    if (patch.steps !== undefined && Number.isFinite(patch.steps)) {
+      next.steps = Math.max(1, Math.min(100, Math.round(patch.steps)));
+    }
+    if (patch.autoStart !== undefined) next.autoStart = patch.autoStart;
     if (patch.model !== undefined && patch.model.trim()) next.model = patch.model.trim().slice(0, 120);
     if (patch.voice !== undefined) next.voice = patch.voice.trim().slice(0, 120);
     if (patch.streamSse !== undefined) next.streamSse = patch.streamSse;

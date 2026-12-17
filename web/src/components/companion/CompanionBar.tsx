@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { TtsHealth, TtsProvider } from '@antigravity-space/shared';
+import type { IrodoriProcessStatus, TtsHealth, TtsProvider } from '@antigravity-space/shared';
 import type { CompanionTurnPhase } from '../../hooks/useCompanion.js';
 import { ClockIcon } from '../space/Icons.js';
 
@@ -8,6 +8,7 @@ export interface CompanionBarProps {
   readonly phase: CompanionTurnPhase;
   readonly ttsProvider: TtsProvider;
   readonly ttsHealth: TtsHealth | null;
+  readonly ttsProcess?: IrodoriProcessStatus | null;
   readonly muted: boolean;
   readonly showPetHint: boolean;
   readonly turnCount: number;
@@ -21,15 +22,19 @@ export interface CompanionBarProps {
 function getVoiceDotState(
   provider: TtsProvider,
   health: TtsHealth | null,
+  proc: IrodoriProcessStatus | null | undefined,
   muted: boolean,
 ): { readonly cls: string; readonly label: string } {
   if (muted || provider === 'off') {
     return { cls: 'voice-dot--muted', label: muted ? 'Voice muted' : 'Voice off' };
   }
-  if (health?.ok) {
+  if (health?.ok || proc?.state === 'ready') {
     return { cls: 'voice-dot--ok', label: 'Voice: Irodori-TTS ready' };
   }
-  return { cls: 'voice-dot--warn', label: 'Voice: Irodori-TTS offline' };
+  if (proc?.state === 'starting') {
+    return { cls: 'voice-dot--starting', label: 'Voice starting (loading model)...' };
+  }
+  return { cls: 'voice-dot--warn', label: 'Voice offline' };
 }
 
 export function CompanionBar({
@@ -37,6 +42,7 @@ export function CompanionBar({
   phase,
   ttsProvider,
   ttsHealth,
+  ttsProcess,
   muted,
   showPetHint,
   turnCount,
@@ -48,7 +54,7 @@ export function CompanionBar({
 }: CompanionBarProps) {
   const [draft, setDraft] = useState('');
   const busy = phase === 'thinking' || phase === 'speaking';
-  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, muted);
+  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted);
   const shortName = characterName.trim().split(/\s+/).pop() || 'Kotone';
 
   const submit = () => {

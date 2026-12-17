@@ -1,6 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { Readable } from 'node:stream';
-import type { IrodoriTtsConfig, TtsHealth } from '@antigravity-space/shared';
+import type { IrodoriTtsConfig, TtsBackend, TtsHealth } from '@antigravity-space/shared';
 
 export const DEFAULT_IRODORI_ENDPOINT = 'http://127.0.0.1:8088';
 export const MAX_TTS_AUDIO_BYTES = 15 * 1024 * 1024;
@@ -41,16 +41,35 @@ export interface IrodoriSpeechRequest {
   readonly voice?: string;
   readonly styleCaption?: string;
   readonly speed?: number;
+  readonly steps?: number;
   readonly streamSse?: boolean;
 }
 
 export function buildIrodoriSpeechPayload(
-  config: Pick<IrodoriTtsConfig, 'model' | 'voice' | 'speed' | 'streamSse'>,
+  config: Pick<IrodoriTtsConfig, 'model' | 'voice' | 'speed' | 'streamSse'> & {
+    readonly backend?: TtsBackend;
+  },
   req: IrodoriSpeechRequest,
 ): Record<string, unknown> {
-  const stream = req.streamSse ?? config.streamSse;
+  const backend = config.backend ?? 'speech_cpp';
   const voice = (req.voice ?? config.voice).trim();
   const styleCaption = req.styleCaption?.trim() ?? '';
+
+  if (backend === 'speech_cpp') {
+    return {
+      model: config.model.trim() || 'Irodori-TTS-v5-Small',
+      input: req.input,
+      ...(voice ? { voice } : {}),
+      ...(styleCaption ? { instructions: styleCaption } : {}),
+      response_format: 'wav',
+      speed: req.speed ?? config.speed,
+      ...(typeof req.steps === 'number' && Number.isFinite(req.steps)
+        ? { steps: Math.max(1, Math.min(100, Math.round(req.steps))) }
+        : {}),
+    };
+  }
+
+  const stream = req.streamSse ?? config.streamSse;
   const irodori: Record<string, unknown> = {
     chunking_enabled: true,
     ...(stream ? { first_sentence_chunk_min_chars: 1 } : {}),
@@ -109,10 +128,75 @@ export async function checkIrodoriHealth(
   }
 }
 
-export async function listIrodoriVoices(
+export interface SpeechCppModelInfo {
+  readonly id: string;
+  readonly finetune: string;
+  readonly defaultSteps: number | null;
+  readonly voices: readonly string[];
+  readonly device: string | null;
+}
+
+export async function fetchSpeechCppModelInfo(
   endpointUrl: string,
   options: { readonly apiKey?: string; readonly fetchImpl?: typeof fetch; readonly timeoutMs?: number } = {},
+): Promise<SpeechCppModelInfo | null> {
+  const base = assertLoopbackHttpUrl(endpointUrl);
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const res = await fetchImpl(new URL('/v1/models', base).href, {
+    method: 'GET',
+    headers: buildAuthHeaders(options.apiKey),
+    redirect: 'error',
+    signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const list = Array.isArray(json?.data) ? json.data : [];
+  const first = list[0] && typeof list[0] === 'object' ? (list[0] as Record<string, unknown>) : null;
+  if (!first || typeof first.id !== 'string') return null;
+  const speech = first.speech && typeof first.speech === 'object' ? (first.speech as Record<string, unknown>) : null;
+  const voicesRaw = Array.isArray(speech?.voices) ? speech.voices : [];
+  const voices: string[] = [];
+  for (const v of voicesRaw) {
+    if (v && typeof v === 'object') {
+      const name = (v as Record<string, unknown>).name;
+      if (typeof name === 'string' && name.trim() && name.trim() !== 'none') {
+        voices.push(name.trim());
+      }
+    }
+  }
+  const optsRaw = Array.isArray(speech?.options) ? speech.options : [];
+  let defaultSteps: number | null = null;
+  for (const opt of optsRaw) {
+    if (opt && typeof opt === 'object') {
+      const rec = opt as Record<string, unknown>;
+      if (rec.name === 'steps' && typeof rec.default === 'number' && Number.isFinite(rec.default)) {
+        defaultSteps = rec.default;
+      }
+    }
+  }
+  return {
+    id: first.id,
+    finetune: typeof speech?.finetune === 'string' ? speech.finetune : '',
+    defaultSteps,
+    voices: [...new Set(voices)].sort(),
+    device: typeof speech?.device === 'string' ? speech.device : null,
+  };
+}
+
+export async function listIrodoriVoices(
+  endpointUrl: string,
+  options: {
+    readonly backend?: TtsBackend;
+    readonly apiKey?: string;
+    readonly fetchImpl?: typeof fetch;
+    readonly timeoutMs?: number;
+  } = {},
 ): Promise<string[]> {
+  if (options.backend === 'speech_cpp') {
+    const info = await fetchSpeechCppModelInfo(endpointUrl, options);
+    if (info) return [...info.voices];
+    throw new Error('Failed to load voices from speech.cpp /v1/models');
+  }
   const base = assertLoopbackHttpUrl(endpointUrl);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const target = new URL('/v1/audio/voices', base).href;
@@ -228,7 +312,9 @@ function postLoopbackHttp(
 }
 
 export async function callIrodoriSpeech(params: {
-  readonly config: Pick<IrodoriTtsConfig, 'endpointUrl' | 'model' | 'voice' | 'speed' | 'streamSse'>;
+  readonly config: Pick<IrodoriTtsConfig, 'endpointUrl' | 'model' | 'voice' | 'speed' | 'streamSse'> & {
+    readonly backend?: TtsBackend;
+  };
   readonly request: IrodoriSpeechRequest;
   readonly apiKey?: string;
   readonly fetchImpl?: typeof fetch;

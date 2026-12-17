@@ -26,3 +26,12 @@ Modifications made for AntigravitySpace:
 Only the transitive ES-module closure of `live-portrait.js` (50 modules), `vendor/three/` (r152), core manifests (`library.json`, `gakumas-motion-map.json`, `resource-manifest.json`, `outfit-manifest.json`, `gakumas-secondary-motion.json`, `secondary-motion-manifest.json`), `secondary-motion-profiles/`, and `assets/props/` are vendored under `third_party/gakumas-stage/`. Chat, sandbox, prompt-override toggle, external TTS proxies, editors, live-concert engine, minigames, and the local video-export server are excluded.
 
 Game-related character models, textures, motions, and audio remain the property of their respective rights holders and are not licensed under `GPL-3.0-only`. AntigravitySpace keeps this integration in a private repository for personal use and does not redistribute downloaded game assets. If you ever distribute a compiled build publicly, the combined source code is subject to `GPL-3.0-only` and must exclude third-party copyrighted game assets.
+
+## speech.cpp and Irodori-TTS v5
+
+- Runtime repository: https://github.com/nyosegawa/speech.cpp (`v0.19.0`, Windows x64 Vulkan release)
+- Runtime license: MIT License (https://opensource.org/license/mit)
+- Model repository: https://huggingface.co/Aratako/Irodori-TTS-v5-Small (GGUF conversion at https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF, bundling `Aratako/Semantic-DACVAE-Japanese-32dim`)
+- Model license: MIT License (https://opensource.org/license/mit)
+
+The `speech.cpp` runtime binaries, `.gguf` weights, and local `.voice.gguf` speaker files are excluded from Git and copied only into the local self-contained portable release folder under `resources/speech-cpp/`.

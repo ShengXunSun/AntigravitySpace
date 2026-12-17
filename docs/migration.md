@@ -4,10 +4,14 @@ AntigravitySpace keeps its own local storage separate from earlier prototypes an
 
 ## Where AntigravitySpace stores data
 
-All persistent files live under:
+All persistent files live beside `AntigravitySpace.exe` inside its self-contained `data\` folder (or `<repo>\data\` in development), keeping `C:\` untouched:
 
 ```text
-%APPDATA%\antigravity-space\antigravity-space\
+AntigravitySpace-Portable\data\
+  antigravity-space\   # app state, memories, automations, 3D cache, TTS config
+  chromium\            # browser cache and local storage
+  logs\                # runtime logs
+  tmp\                 # temporary files
 ```
 
 | File or folder | Purpose |

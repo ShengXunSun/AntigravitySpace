@@ -1,4 +1,4 @@
-import { hasJapaneseText, stripIrodoriTags } from '@antigravity-space/shared';
+import { hasJapaneseText, stripIrodoriTags, type IrodoriProcessStatus, type TtsProvider } from '@antigravity-space/shared';
 import {
   stripMemorySummaryForUi,
   type CompanionBubbleState,
@@ -11,10 +11,13 @@ export interface SpeechBubbleProps {
   readonly phase: CompanionTurnPhase;
   readonly showSubtitles: boolean;
   readonly muted: boolean;
+  readonly ttsProvider?: TtsProvider;
+  readonly ttsProcess?: IrodoriProcessStatus | null;
   readonly ttsError: string | null;
   readonly companionError: string | null;
   readonly onReplay: () => void;
   readonly onToggleMute: () => void;
+  readonly onOpenVoiceSettings?: () => void;
 }
 
 export function SpeechBubble({
@@ -22,10 +25,13 @@ export function SpeechBubble({
   phase,
   showSubtitles,
   muted,
+  ttsProvider,
+  ttsProcess,
   ttsError,
   companionError,
   onReplay,
   onToggleMute,
+  onOpenVoiceSettings,
 }: SpeechBubbleProps) {
   const spoken = stripIrodoriTags(stripMemorySummaryForUi(bubble.spokenPreview));
   const subtitle = stripMemorySummaryForUi(bubble.displayText);
@@ -60,9 +66,18 @@ export function SpeechBubble({
             {hasDistinctSubtitle && <p className="speech-bubble-subtitle">{subtitle}</p>}
           </>
         )}
-        {ttsError && (
+        {ttsProvider !== 'off' && !muted && ttsProcess?.state === 'starting' && (
+          <p className="speech-bubble-tts-note">Voice starting...</p>
+        )}
+        {ttsProvider !== 'off' && !muted && ttsProcess?.state !== 'starting' && ttsError && (
           <p className="speech-bubble-tts-note" title={ttsError}>
-            Voice offline: {ttsError}
+            {onOpenVoiceSettings ? (
+              <button type="button" className="speech-bubble-tts-link" onClick={onOpenVoiceSettings}>
+                Voice offline (open Voice settings)
+              </button>
+            ) : (
+              'Voice offline'
+            )}
           </p>
         )}
       </div>

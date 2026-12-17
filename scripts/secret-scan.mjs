@@ -26,6 +26,8 @@ const BANNED_EXTENSIONS = new Set([
   '.pth',
   '.safetensors',
   '.exe',
+  '.dll',
+  '.gguf',
   '.wav',
   '.vmd',
 ]);

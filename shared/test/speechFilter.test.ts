@@ -103,4 +103,33 @@ describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
     expect(f2.speakableUtterances).toEqual([]);
     expect(f2.displayText).toBe('Hello there!');
   });
+
+  it('parses chunk-split [style:...] captions, clamps length, ignores them inside <memory_summary>, and strips from output', () => {
+    const parser = new CompanionReplyStreamParser();
+    const chunks = [
+      '[mood:happy]\n[cue:tereru]\n[st',
+      'yle:少し照れて慌てつつ、最後は小さくやさしく感謝する話し方。]\n',
+      '[SPEAK][shy, flustered]も、もうっ、プロデューサー！[/SPEAK]\n',
+      '[SUBTITLE]H-hey, プロデューサー![/SUBTITLE]\n',
+      '<memory_summary>Keep [style:ignored inside memory] untouched.</memory_summary>',
+    ];
+
+    const styles: string[] = [];
+    let display = '';
+    const utterances: string[] = [];
+    for (const chunk of chunks) {
+      const delta = parser.push(chunk);
+      styles.push(...delta.styleCaptions);
+      display += delta.displayDelta;
+      utterances.push(...delta.speakableUtterances);
+    }
+    const final = parser.flush();
+
+    expect(styles).toEqual(['少し照れて慌てつつ、最後は小さくやさしく感謝する話し方。']);
+    expect(final.styleCaption).toBe('少し照れて慌てつつ、最後は小さくやさしく感謝する話し方。');
+    expect(display).toBe('H-hey, プロデューサー!');
+    expect(utterances).toEqual(['[shy, flustered]も、もうっ、プロデューサー！']);
+    expect(final.memorySummary).toContain('[style:ignored inside memory]');
+    expect(sanitizeForSpeech('[style:bright and fast]おはよう！')).toBe('おはよう！');
+  });
 });

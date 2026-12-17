@@ -555,6 +555,17 @@ html[data-lighting='day'] #root {
   text-overflow: ellipsis;
 }
 
+.speech-bubble-tts-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .speech-bubble-actions {
   display: flex;
   align-items: center;
@@ -802,6 +813,11 @@ html[data-lighting='day'] #root {
 
 .voice-dot--warn {
   background: #f59e0b;
+}
+
+.voice-dot--starting {
+  background: #f59e0b;
+  animation: pulse-dot 1.2s ease-in-out infinite;
 }
 
 .voice-dot--muted {
@@ -1418,6 +1434,53 @@ html[data-lighting='day'] #root {
 .tts-health-pill.is-offline {
   background: rgba(245, 158, 11, 0.2);
   color: #fcd34d;
+}
+
+.tts-health-pill.is-starting {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.tts-health-pill.is-error {
+  background: rgba(220, 38, 38, 0.25);
+  color: #fca5a5;
+}
+
+.tts-voice-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  margin-right: auto;
+}
+
+.tts-voice-badge.is-ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.tts-logs-details {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.tts-logs-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.tts-logs-pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tts-error-box {

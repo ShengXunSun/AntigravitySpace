@@ -1,62 +1,25 @@
-# Fujita Kotone voice references for Irodori-TTS
+# Fujita Kotone voice references for Irodori-TTS v5
 
-Irodori-TTS v5 clones speakers directly from short `.wav` clips at inference time. It does not load GPT-SoVITS `.ckpt` or `.pth` checkpoints (`kotone.ckpt` and `kotone.pth` stay unused and out of git).
+Irodori-TTS v5 clones speakers directly from short `.wav` recordings and does not load GPT-SoVITS `.ckpt` or `.pth` checkpoints. With `speech.cpp`, each emotion group is pre-encoded once on CPU (99 dB SNR against the official DACVAE encoder) into a compact `.voice.gguf` file so startup stays fast.
 
-Keep extracted `.wav` clips inside your local `Irodori-TTS-Server/voices/` directory. AntigravitySpace ignores `*.wav` in `.gitignore`.
+Both `.wav` and `.gguf` files are ignored by Git and blocked by `scripts/secret-scan.mjs`.
 
-## Curated clips from `参考音频.zip`
+## Five emotion-grouped voice sets (33 clips, all 32 s or longer)
 
-These five clean neutral and bright clips stay well inside Irodori-TTS v5's 120-second combined reference limit and match its concatenated short-clip training format.
+Extracted from `参考音频.zip` (48 kHz mono WAV):
 
-| Target file | Source entry inside `参考音频.zip` | Bytes |
-| --- | --- | --- |
-| `kotone_01_neutral.wav` | `参考音频/无特殊感情/オーディションに合格できなかった日々のこと、忘れられません。.wav` | 485,172 |
-| `kotone_02_neutral.wav` | `参考音频/无特殊感情/ステージの上に立っているときは、ちゃんとわかっているのに。.wav` | 426,130 |
-| `kotone_03_bright.wav` | `参考音频/轻快/さっそく練習しよっか～。じゃ、リーリヤちゃんどーぞっ！.wav` | 392,008 |
-| `kotone_04_bright.wav` | `参考音频/轻快/咲季のおかげでぇ、すっごい元気出た！だからもうだいじょ～ぶっ！.wav` | 539,700 |
-| `kotone_05_happy.wav` | `参考音频/欣喜/あたしぃ、夢をちょっぴりだ～け、更新しようと思うんです。.wav` | 493,404 |
+| Voice ID | Source folders in `参考音频.zip` | Clips | Total length | Pre-encoded file |
+| --- | --- | ---: | ---: | --- |
+| `kotone` | `无特殊感情` | 8 | 44.3 s | `kotone.voice.gguf` (139.8 KB) |
+| `kotone_happy` | `轻快`, `欣喜` | 6 | 36.4 s | `kotone_happy.voice.gguf` (114.8 KB) |
+| `kotone_excited` | `欣喜+激动` | 6 | 38.1 s | `kotone_excited.voice.gguf` (120.0 KB) |
+| `kotone_gentle` | `认真+倾诉` | 6 | 32.7 s | `kotone_gentle.voice.gguf` (103.4 KB) |
+| `kotone_soft` | `迟疑` | 7 | 43.7 s | `kotone_soft.voice.gguf` (137.3 KB) |
 
-## Extract with PowerShell
-
-Run from your `Irodori-TTS-Server` folder after replacing `$zipPath` if you moved the archive.
+## Re-encoding a `.voice.gguf`
 
 ```powershell
-$zipPath = 'D:\AI Projects\Antigravity\学马仕13小偶像GSV模型+参考音频等39个文件\学马仕13小偶像GSV模型+参考音频\VoiceModels\藤田琴音\参考音频.zip'
-$outDir = Join-Path (Get-Location) 'voices'
-New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-$map = @{
-  '参考音频/无特殊感情/オーディションに合格できなかった日々のこと、忘れられません。.wav' = 'kotone_01_neutral.wav'
-  '参考音频/无特殊感情/ステージの上に立っているときは、ちゃんとわかっているのに。.wav' = 'kotone_02_neutral.wav'
-  '参考音频/轻快/さっそく練習しよっか～。じゃ、リーリヤちゃんどーぞっ！.wav' = 'kotone_03_bright.wav'
-  '参考音频/轻快/咲季のおかげでぇ、すっごい元気出た！だからもうだいじょ～ぶっ！.wav' = 'kotone_04_bright.wav'
-  '参考音频/欣喜/あたしぃ、夢をちょっぴりだ～け、更新しようと思うんです。.wav' = 'kotone_05_happy.wav'
-}
-foreach ($pair in $map.GetEnumerator()) {
-  $entry = $zip.GetEntry($pair.Key)
-  if ($entry) {
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $outDir $pair.Value), $true)
-    Write-Host "Extracted $($pair.Value)"
-  }
-}
-$zip.Dispose()
+& .\speech.exe voice .\models\Irodori-TTS-1.3B-v5-F16.gguf clip1.wav clip2.wav .\voices\custom.voice.gguf --device cpu
 ```
 
-## `voices/voices.json`
-
-Save this file inside `Irodori-TTS-Server/voices/voices.json` to register all five clips under one `kotone` voice ID.
-
-```json
-{
-  "kotone": {
-    "ref_wavs": [
-      "kotone_01_neutral.wav",
-      "kotone_02_neutral.wav",
-      "kotone_03_bright.wav",
-      "kotone_04_bright.wav",
-      "kotone_05_happy.wav"
-    ]
-  }
-}
-```
+Place the output `.voice.gguf` in `resources\speech-cpp\voices\` and restart the voice engine from **Tweaks** (`Voice` tab).

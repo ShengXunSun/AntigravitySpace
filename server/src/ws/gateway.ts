@@ -45,6 +45,7 @@ import {
 import { LoopRunner } from '../scheduler/loopRunner.js';
 import { ReminderRunner } from '../scheduler/reminderRunner.js';
 import { SpaceService } from '../space/spaceService.js';
+import { IrodoriLauncher } from '../tts/irodoriLauncher.js';
 import { TtsConfigStore } from '../tts/ttsConfigStore.js';
 import { createTtsRoutesHandler } from '../tts/ttsRoutes.js';
 import { GoogleWorkspaceApis } from '../workspace/googleApis.js';
@@ -63,6 +64,8 @@ export interface BridgeServerOptions {
   readonly acpSpawner?: AcpSpawner;
   readonly companionAcpSpawner?: AcpSpawner;
   readonly gakumasExtraReadRoots?: readonly string[];
+  readonly defaultTtsServerDir?: string;
+  readonly autoStartTts?: boolean;
 }
 
 export interface RunningBridge {
@@ -207,8 +210,28 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     version: '2.0.0',
   });
 
-  const ttsStore = new TtsConfigStore(options.dataDir, options.secretBox);
-  const handleTtsRoute = createTtsRoutesHandler({ store: ttsStore });
+  const ttsStore = new TtsConfigStore(options.dataDir, options.secretBox, {
+    defaultServerDir: options.defaultTtsServerDir,
+    skipAutoDetect: Boolean(options.acpSpawner) && !options.defaultTtsServerDir,
+  });
+  const ttsLauncher = new IrodoriLauncher({
+    getConfig: () => ttsStore.getPublicConfig(),
+    getApiKey: () => ttsStore.getApiKey(),
+    cacheDir: join(options.dataDir, 'tts-cache'),
+  });
+  const handleTtsRoute = createTtsRoutesHandler({ store: ttsStore, launcher: ttsLauncher });
+
+  const shouldAutoStartTts =
+    options.autoStartTts ?? (options.acpSpawner === undefined);
+  const initialTts = ttsStore.getPublicConfig();
+  if (
+    shouldAutoStartTts &&
+    initialTts.provider === 'irodori_http' &&
+    initialTts.autoStart &&
+    ttsLauncher.getStatus().installed
+  ) {
+    void ttsLauncher.start();
+  }
 
   const envGakumasRoots = (process.env.GAKUMAS_LOCAL_LIBRARY ?? '')
     .split(';')
@@ -952,6 +975,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         Promise.allSettled([
           acpClient.stop(),
           companionClient.stop(),
+          ttsLauncher.stop(),
           companionSessions.flush(),
           new Promise<void>((resolveClose) => server.close(() => resolveClose())),
         ]),
@@ -962,6 +986,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       ]);
       acpClient.forceKillSync();
       companionClient.forceKillSync();
+      ttsLauncher.forceStopSync();
     },
     forceStopSync(): void {
       closed = true;
@@ -978,6 +1003,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       server.closeAllConnections();
       acpClient.forceKillSync();
       companionClient.forceKillSync();
+      ttsLauncher.forceStopSync();
     },
   };
 }

@@ -36,9 +36,18 @@ export type LayoutPreset = z.infer<typeof LayoutPresetSchema>;
 export const TtsProviderSchema = z.enum(['irodori_http', 'off']);
 export type TtsProvider = z.infer<typeof TtsProviderSchema>;
 
+export const TtsBackendSchema = z.enum(['speech_cpp', 'irodori_server']);
+export type TtsBackend = z.infer<typeof TtsBackendSchema>;
+
 export const IrodoriTtsConfigSchema = z.object({
   provider: TtsProviderSchema,
+  backend: TtsBackendSchema.default('speech_cpp'),
   endpointUrl: z.string().trim().min(1).max(200),
+  serverDir: z.string().max(400).default(''),
+  modelFile: z.string().trim().max(200).default('Irodori-TTS-1.3B-v5-F16.gguf'),
+  device: z.string().trim().min(1).max(60).default('auto'),
+  steps: z.number().int().min(1).max(100).default(40),
+  autoStart: z.boolean().default(true),
   model: z.string().trim().min(1).max(120),
   voice: z.string().trim().max(120),
   responseFormat: z.literal('wav'),
@@ -49,6 +58,31 @@ export const IrodoriTtsConfigSchema = z.object({
   hasApiKey: z.boolean(),
 });
 export type IrodoriTtsConfig = z.infer<typeof IrodoriTtsConfigSchema>;
+
+export const IrodoriProcessStateSchema = z.enum([
+  'not_installed',
+  'stopped',
+  'starting',
+  'ready',
+  'stopping',
+  'error',
+]);
+export type IrodoriProcessState = z.infer<typeof IrodoriProcessStateSchema>;
+
+export const IrodoriProcessStatusSchema = z.object({
+  state: IrodoriProcessStateSchema,
+  backend: TtsBackendSchema,
+  pid: z.number().nullable(),
+  serverDir: z.string(),
+  installed: z.boolean(),
+  hasKotoneVoice: z.boolean(),
+  availableModels: z.array(z.string()),
+  servedModelId: z.string().nullable(),
+  autoStart: z.boolean(),
+  lastError: z.string().nullable(),
+  logs: z.array(z.string()),
+});
+export type IrodoriProcessStatus = z.infer<typeof IrodoriProcessStatusSchema>;
 
 export const TtsHealthSchema = z.object({
   ok: z.boolean(),
@@ -588,6 +622,7 @@ export const CompanionSpeakableUtteranceEventSchema = z.object({
   turnId: z.string(),
   text: z.string(),
   styleCaption: z.string().optional(),
+  voice: z.string().optional(),
   mood: AvatarMoodSchema,
 });
 

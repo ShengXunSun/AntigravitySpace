@@ -8,6 +8,7 @@ export interface SanitizeSpeechOptions {
 export interface CompanionStreamDelta {
   readonly moods: readonly AvatarMood[];
   readonly cues: readonly CompanionCue[];
+  readonly styleCaptions: readonly string[];
   readonly displayDelta: string;
   readonly spokenPreviewDelta: string;
   readonly speakableUtterances: readonly string[];
@@ -16,6 +17,7 @@ export interface CompanionStreamDelta {
 export interface CompanionStreamFinal {
   readonly mood: AvatarMood;
   readonly cue: CompanionCue | null;
+  readonly styleCaption: string | null;
   readonly spokenText: string;
   readonly displayText: string;
   readonly memorySummary: string;
@@ -24,6 +26,8 @@ export interface CompanionStreamFinal {
 
 const MOOD_TAG_PATTERN = /\[mood:([a-z]+)\]\s*/gi;
 const CUE_TAG_PATTERN = /\[cue:[^\]\r\n]{0,48}\]\s*/gi;
+const STYLE_TAG_PATTERN = /\[style:[^\]\r\n]{0,240}\]\s*/gi;
+const MAX_STYLE_CAPTION_CHARS = 180;
 const JAPANESE_CHAR_PATTERN = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]/;
 const MEMORY_SUMMARY_PATTERN = /<memory_summary\b[^>]*>[\s\S]*?<\/memory_summary>/gi;
 const IRODORI_SCOPED_TAG_PATTERN =
@@ -47,6 +51,7 @@ export function sanitizeForSpeech(
     .replace(MEMORY_SUMMARY_PATTERN, ' ')
     .replace(MOOD_TAG_PATTERN, ' ')
     .replace(CUE_TAG_PATTERN, ' ')
+    .replace(STYLE_TAG_PATTERN, ' ')
     .replace(STRUCTURAL_TAG_PATTERN, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`]*`/g, ' ')
@@ -81,6 +86,7 @@ type CompanionParseMode = 'free' | 'speak' | 'subtitle' | 'memory';
 const MARKER_PREFIXES = [
   '[mood:',
   '[cue:',
+  '[style:',
   '[speak]',
   '[/speak]',
   '[subtitle]',
@@ -104,6 +110,9 @@ function findPartialMarkerStart(buf: string): number {
     if (tail.startsWith('[cue:') && !tail.includes(']') && tail.length <= 48) {
       return i;
     }
+    if (tail.startsWith('[style:') && !tail.includes(']') && !tail.includes('\n')) {
+      return i;
+    }
     if (tail.startsWith('<memory_summary') && !tail.includes('>') && tail.length <= 32) {
       return i;
     }
@@ -111,6 +120,13 @@ function findPartialMarkerStart(buf: string): number {
       if (prefix.startsWith(tail)) {
         return i;
       }
+    }
+  }
+  const styleIdx = lower.lastIndexOf('[style:');
+  if (styleIdx !== -1 && buf.length - styleIdx <= 248) {
+    const tail = lower.slice(styleIdx);
+    if (!tail.includes(']') && !tail.includes('\n')) {
+      return styleIdx;
     }
   }
   return buf.length;
@@ -121,6 +137,7 @@ export class CompanionReplyStreamParser {
   private carry = '';
   private currentMood: AvatarMood = 'neutral';
   private currentCue: CompanionCue | null = null;
+  private currentStyleCaption: string | null = null;
   private sawStructuredTag = false;
   private spokenRaw = '';
   private spokenEmitted = false;
@@ -131,6 +148,7 @@ export class CompanionReplyStreamParser {
   public push(chunk: string): CompanionStreamDelta {
     const moods: AvatarMood[] = [];
     const cues: CompanionCue[] = [];
+    const styleCaptions: string[] = [];
     const speakableUtterances: string[] = [];
     let displayDelta = '';
     let spokenPreviewDelta = '';
@@ -201,6 +219,35 @@ export class CompanionReplyStreamParser {
         continue;
       }
 
+      if (lower.startsWith('[style:')) {
+        const close = buf.indexOf(']');
+        const nl = buf.indexOf('\n');
+        if (nl !== -1 && (close === -1 || nl < close)) {
+          buf = buf.slice(nl + 1);
+          continue;
+        }
+        if (close === -1) {
+          if (buf.length <= 248) {
+            this.carry = buf;
+            break;
+          }
+          buf = buf.slice(7);
+          continue;
+        }
+        const rawStyle = buf.slice(7, close).replace(/\s+/g, ' ').trim();
+        if (rawStyle.length > 0) {
+          const clamped = rawStyle.slice(0, MAX_STYLE_CAPTION_CHARS).trim();
+          this.currentStyleCaption = clamped;
+          styleCaptions.push(clamped);
+        }
+        let nextPos = close + 1;
+        while (nextPos < buf.length && (buf[nextPos] === ' ' || buf[nextPos] === '\r' || buf[nextPos] === '\n')) {
+          nextPos += 1;
+        }
+        buf = buf.slice(nextPos);
+        continue;
+      }
+
       if (lower.startsWith('[speak]')) {
         this.sawStructuredTag = true;
         this.mode = 'speak';
@@ -250,7 +297,7 @@ export class CompanionReplyStreamParser {
       buf = buf.slice(1);
     }
 
-    return { moods, cues, displayDelta, spokenPreviewDelta, speakableUtterances };
+    return { moods, cues, styleCaptions, displayDelta, spokenPreviewDelta, speakableUtterances };
   }
 
   public flush(): CompanionStreamFinal {
@@ -281,6 +328,7 @@ export class CompanionReplyStreamParser {
     return {
       mood: this.currentMood,
       cue: this.currentCue,
+      styleCaption: this.currentStyleCaption,
       spokenText: spokenClean,
       displayText,
       memorySummary: this.memoryRaw.trim(),
@@ -293,6 +341,7 @@ export class CompanionReplyStreamParser {
     this.carry = '';
     this.currentMood = 'neutral';
     this.currentCue = null;
+    this.currentStyleCaption = null;
     this.sawStructuredTag = false;
     this.spokenRaw = '';
     this.spokenEmitted = false;
@@ -345,6 +394,7 @@ export class CompanionReplyStreamParser {
 
     consider(lower.indexOf('[mood:'));
     consider(lower.indexOf('[cue:'));
+    consider(lower.indexOf('[style:'));
     consider(lower.indexOf('[speak]'));
     consider(lower.indexOf('[/speak]'));
     consider(lower.indexOf('[subtitle]'));

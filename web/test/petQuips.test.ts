@@ -20,8 +20,11 @@ describe('pickNextPetQuip', () => {
 
     for (const item of [...HEAD_PAT_QUIPS, ...BODY_POKE_QUIPS]) {
       expect(JA_PATTERN.test(item.spoken)).toBe(true);
+      expect(item.spoken).toMatch(/^\[[^\]]+\]/);
       expect(item.spoken).toContain('プロデューサー');
       expect(item.subtitle).toContain('プロデューサー');
+      expect(item.styleCaption.length).toBeGreaterThan(4);
+      expect(item.voice).toMatch(/^kotone(_[a-z]+)?$/);
     }
 
     const fixed = pickNextPetQuip(2, () => 2 / PET_QUIPS.length);

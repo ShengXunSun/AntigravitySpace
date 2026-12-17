@@ -4,10 +4,12 @@ import {
   CUE_LABELS,
   type AvatarMood,
   type CompanionCue,
+  type IrodoriProcessStatus,
   type IrodoriTtsConfig,
   type ModelOption,
   type SessionSummary,
   type StageConfig,
+  type TtsBackend,
   type TtsHealth,
   type TtsProvider,
 } from '@antigravity-space/shared';
@@ -30,6 +32,7 @@ export interface TweakPanelProps {
   readonly canLogout: boolean;
   readonly ttsConfig: IrodoriTtsConfig;
   readonly ttsHealth: TtsHealth | null;
+  readonly ttsProcess?: IrodoriProcessStatus | null;
   readonly ttsVoices: readonly string[];
   readonly ttsError: string | null;
   readonly ttsBusy: boolean;
@@ -49,10 +52,14 @@ export interface TweakPanelProps {
   onRefreshGakumasCache(): Promise<void>;
   onPrefetchGakumasStarter(): Promise<void>;
   onClearGakumasCache(): Promise<void>;
-  onTestVoice(sample: string, subtitle?: string): void;
+  onTestVoice(sample: string, subtitle?: string, opts?: { readonly styleCaption?: string; readonly voice?: string }): void;
   onUpdateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
   onRefreshTtsHealth(): Promise<void>;
   onRefreshTtsVoices(): Promise<void>;
+  onRefreshTtsProcess?(): Promise<void>;
+  onStartTtsServer?(): Promise<void>;
+  onStopTtsServer?(): Promise<void>;
+  onRestartTtsServer?(): Promise<void>;
   onSetModel(model: string): void;
   onSetThoughtLevel(level: string): void;
   onNewSession(): void;
@@ -67,9 +74,12 @@ const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised
 
 export function TweakPanel(props: TweakPanelProps) {
   const [tab, setTab] = useState<TweakTab>('voice');
-  const { settings, ttsConfig, ttsHealth } = props;
+  const { settings, ttsConfig, ttsHealth, ttsProcess } = props;
 
   const [endpointDraft, setEndpointDraft] = useState(ttsConfig.endpointUrl);
+  const [serverDirDraft, setServerDirDraft] = useState(ttsConfig.serverDir);
+  const [modelFileDraft, setModelFileDraft] = useState(ttsConfig.modelFile);
+  const [deviceDraft, setDeviceDraft] = useState(ttsConfig.device);
   const [modelDraft, setModelDraft] = useState(ttsConfig.model);
   const [voiceDraft, setVoiceDraft] = useState(ttsConfig.voice);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
@@ -77,6 +87,18 @@ export function TweakPanel(props: TweakPanelProps) {
   useEffect(() => {
     setEndpointDraft(ttsConfig.endpointUrl);
   }, [ttsConfig.endpointUrl]);
+
+  useEffect(() => {
+    setServerDirDraft(ttsConfig.serverDir);
+  }, [ttsConfig.serverDir]);
+
+  useEffect(() => {
+    setModelFileDraft(ttsConfig.modelFile);
+  }, [ttsConfig.modelFile]);
+
+  useEffect(() => {
+    setDeviceDraft(ttsConfig.device);
+  }, [ttsConfig.device]);
 
   useEffect(() => {
     setModelDraft(ttsConfig.model);
@@ -89,8 +111,10 @@ export function TweakPanel(props: TweakPanelProps) {
   useEffect(() => {
     if (tab === 'avatar') {
       void props.onRefreshGakumasCache();
+    } else if (tab === 'voice') {
+      void props.onRefreshTtsProcess?.();
     }
-    // Refresh disk cache stats whenever the Avatar tab becomes active.
+    // Refresh disk cache or voice engine stats whenever the matching tab becomes active.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
@@ -101,15 +125,41 @@ export function TweakPanel(props: TweakPanelProps) {
   const saveIrodoriConnection = async () => {
     const ok = await props.onUpdateTtsConfig({
       endpointUrl: endpointDraft,
+      serverDir: serverDirDraft,
+      modelFile: modelFileDraft,
+      device: deviceDraft,
       model: modelDraft,
       voice: voiceDraft,
       ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
     });
     if (ok) {
       setApiKeyDraft('');
+      await props.onRefreshTtsProcess?.();
       await props.onRefreshTtsHealth();
     }
   };
+
+  const procState = ttsProcess?.state ?? (ttsHealth?.ok ? 'ready' : 'stopped');
+  const procLabel =
+    procState === 'ready'
+      ? 'Ready'
+      : procState === 'starting'
+        ? 'Starting...'
+        : procState === 'stopping'
+          ? 'Stopping...'
+          : procState === 'not_installed'
+            ? 'Not installed'
+            : procState === 'error'
+              ? 'Error'
+              : 'Stopped';
+  const procPillClass =
+    procState === 'ready'
+      ? 'is-ok'
+      : procState === 'starting'
+        ? 'is-starting'
+        : procState === 'error'
+          ? 'is-error'
+          : 'is-offline';
 
   return (
     <aside className={`dock-card ${props.embedded ? 'dock-card--embedded' : ''}`} aria-label="Tweak Studio">
@@ -612,23 +662,170 @@ export function TweakPanel(props: TweakPanelProps) {
             {ttsConfig.provider === 'irodori_http' && (
               <div className="tts-section">
                 <div className="tts-health-row">
-                  <span
-                    className={`tts-health-pill ${ttsHealth?.ok ? 'is-ok' : 'is-offline'}`}
-                  >
-                    {ttsHealth?.ok ? 'Connected' : 'Offline'}
-                  </span>
+                  <span className={`tts-health-pill ${procPillClass}`}>{procLabel}</span>
                   <span className="hint-text tts-health-detail">
-                    {ttsHealth?.detail ?? 'Not checked yet.'}
+                    {ttsProcess?.servedModelId
+                      ? `${ttsProcess.servedModelId}${ttsProcess.hasKotoneVoice ? ' · Kotone voices ready' : ''}`
+                      : ttsProcess?.lastError ?? ttsHealth?.detail ?? 'Not checked yet.'}
                   </span>
                   <button
                     type="button"
                     className="btn-secondary"
                     disabled={props.ttsBusy}
-                    onClick={() => void props.onRefreshTtsHealth()}
+                    onClick={() => {
+                      void props.onRefreshTtsProcess?.();
+                      void props.onRefreshTtsHealth();
+                    }}
                   >
                     Check
                   </button>
                 </div>
+
+                {ttsProcess && (
+                  <div className="row-actions">
+                    <span className={`tts-voice-badge ${ttsProcess.hasKotoneVoice ? 'is-ok' : ''}`}>
+                      {ttsProcess.hasKotoneVoice ? 'Kotone voice pack detected' : 'Kotone voice missing'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={props.ttsBusy || !ttsProcess.installed || procState === 'starting' || procState === 'ready'}
+                      onClick={() => void props.onStartTtsServer?.()}
+                    >
+                      Start
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={props.ttsBusy || procState === 'stopped' || procState === 'not_installed'}
+                      onClick={() => void props.onStopTtsServer?.()}
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={props.ttsBusy || !ttsProcess.installed}
+                      onClick={() => void props.onRestartTtsServer?.()}
+                    >
+                      Restart
+                    </button>
+                  </div>
+                )}
+
+                <label className="field-label">Local runtime backend</label>
+                <div className="segmented segmented--two">
+                  {(
+                    [
+                      ['speech_cpp', 'speech.cpp (GGUF)'],
+                      ['irodori_server', 'Python server'],
+                    ] as readonly (readonly [TtsBackend, string])[]
+                  ).map(([backend, label]) => (
+                    <button
+                      key={backend}
+                      type="button"
+                      className={ttsConfig.backend === backend ? 'active' : ''}
+                      onClick={() =>
+                        void props.onUpdateTtsConfig({
+                          backend,
+                          model: backend === 'speech_cpp' ? 'Irodori-TTS-v5-Small' : 'irodori-tts',
+                        })
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="toggle-row">
+                  <div>
+                    <strong>Auto-start with AntigravitySpace</strong>
+                    <span className="toggle-sub">
+                      Launch the bundled local engine on startup and stop it on exit
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={ttsConfig.autoStart}
+                    onChange={(e) =>
+                      void props.onUpdateTtsConfig({ autoStart: e.target.checked })
+                    }
+                  />
+                </label>
+
+                <label className="field-label">Engine folder</label>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={serverDirDraft}
+                  placeholder="resources\\speech-cpp or D:\\AI Projects\\speech-cpp"
+                  onChange={(e) => setServerDirDraft(e.target.value)}
+                />
+
+                {ttsConfig.backend === 'speech_cpp' && (
+                  <>
+                    <div className="two-col">
+                      <div>
+                        <label className="field-label">GGUF model file</label>
+                        {ttsProcess && ttsProcess.availableModels.length > 0 ? (
+                          <select
+                            className="select-input"
+                            value={modelFileDraft}
+                            onChange={(e) => setModelFileDraft(e.target.value)}
+                          >
+                            {ttsProcess.availableModels.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                            {!ttsProcess.availableModels.includes(modelFileDraft) && modelFileDraft && (
+                              <option value={modelFileDraft}>{modelFileDraft}</option>
+                            )}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            className="text-input"
+                            value={modelFileDraft}
+                            placeholder="Irodori-TTS-1.3B-v5-F16.gguf"
+                            onChange={(e) => setModelFileDraft(e.target.value)}
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <label className="field-label">Compute device</label>
+                        <select
+                          className="select-input"
+                          value={deviceDraft}
+                          onChange={(e) => setDeviceDraft(e.target.value)}
+                        >
+                          <option value="auto">Auto (first GPU)</option>
+                          <option value="Vulkan0">Vulkan0 (RTX 5080)</option>
+                          <option value="Vulkan1">Vulkan1 (AMD iGPU)</option>
+                          <option value="cpu">CPU only (0 VRAM)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="slider-row">
+                      <span>Sampling steps ({ttsConfig.steps}, RF v5 only)</span>
+                      <input
+                        type="range"
+                        min={8}
+                        max={50}
+                        step={2}
+                        value={ttsConfig.steps}
+                        onChange={(e) =>
+                          void props.onUpdateTtsConfig({ steps: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <p className="hint-text">
+                      Drop any Irodori-TTS v5 GGUF into the folder's models directory and restart to
+                      switch quality or speed. Lower steps (such as 16) respond faster.
+                    </p>
+                  </>
+                )}
 
                 <label className="field-label">Loopback server URL</label>
                 <input
@@ -760,14 +957,25 @@ export function TweakPanel(props: TweakPanelProps) {
                     className="btn-primary"
                     onClick={() =>
                       props.onTestVoice(
-                        '[cheerful]おはよう、プロデューサー！今日もいっしょにがんばろうね！',
+                        '[cheerful, animated]おはよう、プロデューサー！今日もいっしょにがんばろうね！',
                         'Good morning, プロデューサー! Let us do our best together today!',
+                        {
+                          styleCaption: '明るく元気で、楽しそうに弾む朝のあいさつの話し方。',
+                          voice: 'kotone_happy',
+                        },
                       )
                     }
                   >
                     Test Japanese voice
                   </button>
                 </div>
+
+                {ttsProcess && ttsProcess.logs.length > 0 && (
+                  <details className="tts-logs-details">
+                    <summary>Engine logs ({ttsProcess.logs.length} lines)</summary>
+                    <pre className="tts-logs-pre">{ttsProcess.logs.join('\n')}</pre>
+                  </details>
+                )}
               </div>
             )}
 

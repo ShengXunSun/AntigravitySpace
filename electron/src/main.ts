@@ -1,6 +1,31 @@
 import { app, BrowserWindow, ipcMain, Notification, safeStorage, shell } from 'electron';
-import { join } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { startBridgeServer, type RunningBridge, type SecretBox } from '@antigravity-space/server';
+
+function resolvePortableDataRoot(): string {
+  const override = process.env.ANTIGRAVITY_SPACE_USER_DATA?.trim();
+  if (override) return resolve(override);
+  if (app.isPackaged) {
+    return join(dirname(process.execPath), 'data');
+  }
+  const cwd = process.env.ANTIGRAVITY_SPACE_CWD?.trim() || process.cwd();
+  return join(resolve(cwd), 'data');
+}
+
+const portableDataRoot = resolvePortableDataRoot();
+const chromiumUserDataDir = join(portableDataRoot, 'chromium');
+const logsDir = join(portableDataRoot, 'logs');
+const tmpDir = join(portableDataRoot, 'tmp');
+mkdirSync(chromiumUserDataDir, { recursive: true });
+mkdirSync(logsDir, { recursive: true });
+mkdirSync(tmpDir, { recursive: true });
+app.setPath('userData', chromiumUserDataDir);
+app.setPath('sessionData', chromiumUserDataDir);
+app.setPath('temp', tmpDir);
+app.setAppLogsPath(logsDir);
+process.env.TMP = tmpDir;
+process.env.TEMP = tmpDir;
 
 function createElectronSecretBox(): SecretBox | undefined {
   if (!safeStorage.isEncryptionAvailable()) return undefined;
@@ -60,11 +85,27 @@ async function createAppWindow(): Promise<void> {
   const appRoot = app.getAppPath();
   const webDistDir = join(appRoot, 'web', 'dist');
   const preloadPath = join(appRoot, 'electron', 'preload.cjs');
-  const dataDir = join(app.getPath('userData'), 'antigravity-space');
-  const cwd = process.env.ANTIGRAVITY_SPACE_CWD ?? (app.isPackaged ? app.getPath('home') : process.cwd());
+  const dataDir =
+    process.env.ANTIGRAVITY_SPACE_DATA_DIR?.trim() ||
+    join(portableDataRoot, 'antigravity-space');
+  const cwd =
+    process.env.ANTIGRAVITY_SPACE_CWD ??
+    (app.isPackaged ? dirname(process.execPath) : process.cwd());
 
-  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR?.trim();
-  const gakumasExtraReadRoots = portableDir ? [join(portableDir, 'gakumas-cache')] : [];
+  const bundledSpeechDir = join(process.resourcesPath, 'speech-cpp');
+  const siblingSpeechDir = join(dirname(process.execPath), 'speech-cpp');
+  const defaultTtsServerDir = existsSync(join(bundledSpeechDir, 'speech.exe'))
+    ? bundledSpeechDir
+    : existsSync(join(siblingSpeechDir, 'speech.exe'))
+      ? siblingSpeechDir
+      : undefined;
+
+  const gakumasExtraReadRoots = [
+    join(dirname(process.execPath), 'gakumas-cache'),
+    ...(process.env.PORTABLE_EXECUTABLE_DIR?.trim()
+      ? [join(process.env.PORTABLE_EXECUTABLE_DIR.trim(), 'gakumas-cache')]
+      : []),
+  ];
 
   bridge = await startBridgeServer({
     port: 0,
@@ -72,6 +113,7 @@ async function createAppWindow(): Promise<void> {
     dataDir,
     webDistDir,
     gakumasExtraReadRoots,
+    defaultTtsServerDir,
     secretBox: createElectronSecretBox(),
     onReminderNotify: ({ title, body }) => {
       if (Notification.isSupported()) {

@@ -20,6 +20,8 @@ reminder-log.json
 *.pth
 *.safetensors
 *.exe
+*.dll
+*.gguf
 *.wav
 *.vmd
 gakumas-cache/

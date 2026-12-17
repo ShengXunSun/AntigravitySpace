@@ -1,0 +1,314 @@
+import type {
+  CharacterProfile,
+  CompanionMemoryConfig,
+  CompanionServerEvent,
+  CompanionStateSnapshot,
+  MemoryEntry,
+  UserPersona,
+} from '@astra/shared';
+import type { AcpClient } from '../acp/client.js';
+import { parseCharacterCardJson, parseCharacterCardPng } from './cardImporter.js';
+import { CompanionStore } from './companionStore.js';
+import { scanMemoryEntries } from './lorebook.js';
+import { buildFallbackSummary, extractMemorySummary } from './memoryEngine.js';
+import { assembleL1SystemPrompt, assembleTurnPrompt } from './promptAssembler.js';
+import { CompanionStoryLog, resolveStoryKey } from './storyLog.js';
+
+export interface CompanionServiceOptions {
+  readonly dataDir: string;
+  readonly client: AcpClient;
+  readonly onEvent: (event: CompanionServerEvent) => void;
+  readonly getDailySummary?: () => string;
+  readonly onSessionRetired?: (sessionId: string) => void;
+}
+
+export class CompanionService {
+  private readonly store: CompanionStore;
+  private readonly log: CompanionStoryLog;
+  private readonly client: AcpClient;
+  private readonly onEvent: (event: CompanionServerEvent) => void;
+  private readonly getDailySummary?: () => string;
+  private readonly onSessionRetired?: (sessionId: string) => void;
+
+  public constructor(options: CompanionServiceOptions) {
+    this.store = new CompanionStore(options.dataDir);
+    this.log = new CompanionStoryLog(this.store.dir);
+    this.client = options.client;
+    this.onEvent = options.onEvent;
+    this.getDailySummary = options.getDailySummary;
+    this.onSessionRetired = options.onSessionRetired;
+  }
+
+  private getActiveStoryKey(): string {
+    const rt = this.store.getRuntime();
+    return resolveStoryKey(rt.activeCardId, rt.activeSlotId);
+  }
+
+  public getSnapshot(): CompanionStateSnapshot {
+    const card = this.store.getActiveCard();
+    const rt = this.store.getRuntime();
+    const storyKey = resolveStoryKey(card.id, rt.activeSlotId);
+    const turns = this.log.readTurns(storyKey);
+    const usage = this.client.getContextUsage();
+    const contextRatio = usage.size > 0 ? Math.min(1, usage.used / usage.size) : 0;
+
+    return {
+      card,
+      cards: [...this.store.getCards()],
+      persona: this.store.getPersona(),
+      memories: [...this.store.getMemories()],
+      config: this.store.getConfig(),
+      liveState: rt.liveState,
+      activeSlotId: rt.activeSlotId,
+      slots: this.log.listSlots(card.id, rt.activeSlotId),
+      turns: turns.slice(-200),
+      totalTurns: turns.length,
+      turnsSinceRotation: rt.turnsSinceRotation,
+      contextUsed: usage.used,
+      contextSize: usage.size,
+      contextRatio,
+    };
+  }
+
+  public emitState(): void {
+    this.onEvent({
+      channel: 'companion',
+      kind: 'companion_state',
+      state: this.getSnapshot(),
+    });
+  }
+
+  public async sendMessage(userMessage: string): Promise<void> {
+    const trimmed = userMessage.trim();
+    if (!trimmed) return;
+
+    const card = this.store.getActiveCard();
+    const persona = this.store.getPersona();
+    const config = this.store.getConfig();
+    const rt = this.store.getRuntime();
+    const storyKey = resolveStoryKey(card.id, rt.activeSlotId);
+    const turns = this.log.readTurns(storyKey);
+    const nextTurnNum = turns.length + 1;
+
+    const usage = this.client.getContextUsage();
+    const contextRatio = usage.size > 0 ? usage.used / usage.size : 0;
+    const l1Hash = this.store.computeL1Hash();
+    const hasSession = this.client.isRunning() && this.client.getActiveSessionId() !== null;
+
+    const shouldRotate =
+      !hasSession ||
+      rt.needsRotation ||
+      rt.lastL1Hash !== l1Hash ||
+      contextRatio >= config.rotateAtContextRatio ||
+      rt.turnsSinceRotation >= config.rotateEveryTurns;
+
+    const recentTexts = [
+      ...turns.slice(-6).flatMap((t) => [t.userMessage, t.displayText || t.spokenText]),
+      trimmed,
+    ];
+    const scan = scanMemoryEntries(this.store.getMemories(), {
+      recentMessages: recentTexts,
+      currentTurn: nextTurnNum,
+      cooldownTurns: config.cooldownTurns,
+      injectedTurns: shouldRotate ? {} : rt.injectedMemoryTurns,
+      tokenBudget: config.lorebookTokenBudget,
+      ignoreCooldown: shouldRotate,
+    });
+
+    const now = new Date();
+    let rotatedSession = false;
+
+    if (shouldRotate) {
+      const l1 = assembleL1SystemPrompt({
+        card,
+        persona,
+        pinnedMemories: scan.pinned,
+        config,
+        now,
+      });
+      this.client.setSystemPromptAppend(l1);
+      const oldSessionId = await this.client.closeActiveSession();
+      if (oldSessionId) {
+        this.onSessionRetired?.(oldSessionId);
+      }
+      rotatedSession = true;
+    }
+
+    const resumeBlock =
+      rotatedSession && turns.length > 0
+        ? this.log.formatForResume(turns, card.name, persona.name || 'User', {
+            recentFullFloors: config.recentFullFloors,
+            maxResumeTokens: config.maxResumeTokens,
+            summaryLengthHint: config.summaryLengthHint,
+          })
+        : '';
+
+    const includeL3Anchor =
+      rotatedSession ||
+      nextTurnNum - rt.lastAnchorTurn >= Math.max(1, config.anchorRefreshInterval) ||
+      (card.authorsNoteEnabled && card.authorsNote.trim().length > 0);
+
+    const promptPayload = assembleTurnPrompt({
+      card,
+      persona,
+      userMessage: trimmed,
+      triggeredMemories: scan.triggered,
+      resumeBlock,
+      isFreshEmptySession: rotatedSession && turns.length === 0,
+      includeL3Anchor,
+      liveState: rt.liveState,
+      dailySummary: this.getDailySummary?.(),
+      config,
+      now,
+    });
+
+    const result = await this.client.promptWithResult(promptPayload);
+
+    const extracted = extractMemorySummary(result.rawText);
+    const summary =
+      extracted.summary ||
+      result.memorySummary ||
+      buildFallbackSummary(trimmed, result.displayText || result.spokenText, config.summaryLengthHint);
+
+    let totalTurns = turns.length;
+    if (result.stopReason !== 'error' || result.displayText || result.spokenText) {
+      const saved = this.log.appendTurn(storyKey, {
+        turnId: result.turnId || `turn-${Date.now()}`,
+        userName: persona.name || 'User',
+        userMessage: trimmed,
+        spokenText: result.spokenText,
+        displayText: result.displayText,
+        mood: result.mood,
+        memorySummary: summary,
+      });
+      totalTurns = saved.index;
+
+      const nextInjected: Record<string, number> = rotatedSession
+        ? {}
+        : { ...rt.injectedMemoryTurns };
+      for (const entry of scan.triggered) {
+        nextInjected[entry.id] = totalTurns;
+      }
+
+      this.store.updateRuntime({
+        turnsSinceRotation: rotatedSession ? 1 : rt.turnsSinceRotation + 1,
+        lastAnchorTurn: includeL3Anchor ? totalTurns : rt.lastAnchorTurn,
+        lastL1Hash: l1Hash,
+        injectedMemoryTurns: nextInjected,
+        needsRotation: false,
+        liveState: {
+          ...rt.liveState,
+          mood: result.mood,
+          summary,
+        },
+      });
+    }
+
+    this.onEvent({
+      channel: 'companion',
+      kind: 'companion_turn_complete',
+      turnId: result.turnId,
+      stopReason: result.stopReason,
+      spokenText: result.spokenText,
+      displayText: result.displayText,
+      summary,
+      rotatedSession,
+      totalTurns,
+    });
+    this.emitState();
+  }
+
+  public saveCard(card: CharacterProfile): void {
+    this.store.saveCard(card);
+    this.emitState();
+  }
+
+  public selectCard(cardId: string): void {
+    this.store.setActiveCard(cardId);
+    this.emitState();
+  }
+
+  public savePersona(persona: UserPersona): void {
+    this.store.savePersona(persona);
+    this.emitState();
+  }
+
+  public upsertMemory(entry: MemoryEntry): void {
+    this.store.upsertMemory(entry);
+    this.emitState();
+  }
+
+  public deleteMemory(id: string): void {
+    this.store.deleteMemory(id);
+    this.emitState();
+  }
+
+  public saveConfig(patch: Partial<CompanionMemoryConfig>): void {
+    this.store.saveConfig(patch);
+    this.emitState();
+  }
+
+  public editSummary(turnId: string, summary: string): void {
+    this.log.editTurnSummary(this.getActiveStoryKey(), turnId, summary);
+    this.store.markNeedsRotation();
+    this.emitState();
+  }
+
+  public rollback(turnId: string, inclusive: boolean): void {
+    this.log.rollbackToTurn(this.getActiveStoryKey(), turnId, inclusive);
+    this.store.markNeedsRotation();
+    this.emitState();
+  }
+
+  public importCard(params: {
+    readonly format: 'json' | 'png_base64';
+    readonly payload: string;
+    readonly fallbackName?: string;
+  }): { readonly strippedScriptCount: number; readonly importedEntries: number } {
+    const parsed =
+      params.format === 'png_base64'
+        ? parseCharacterCardPng(Buffer.from(params.payload, 'base64'), params.fallbackName)
+        : parseCharacterCardJson(JSON.parse(params.payload), params.fallbackName);
+    this.store.saveCard(parsed.card);
+    if (parsed.entries.length > 0) {
+      this.store.addMemories(parsed.entries);
+    }
+    this.emitState();
+    return {
+      strippedScriptCount: parsed.strippedScriptCount,
+      importedEntries: parsed.entries.length,
+    };
+  }
+
+  public createSlot(): void {
+    const card = this.store.getActiveCard();
+    const { slotId } = this.log.createSlot(card.id);
+    this.store.updateRuntime({ activeSlotId: slotId, needsRotation: true });
+    this.emitState();
+  }
+
+  public switchSlot(slotId: string): void {
+    this.store.updateRuntime({ activeSlotId: slotId || 'default', needsRotation: true });
+    this.emitState();
+  }
+
+  public deleteSlot(slotId: string): void {
+    if (!slotId || slotId === 'default') return;
+    const card = this.store.getActiveCard();
+    this.log.deleteSlot(resolveStoryKey(card.id, slotId));
+    if (this.store.getRuntime().activeSlotId === slotId) {
+      this.store.updateRuntime({ activeSlotId: 'default', needsRotation: true });
+    }
+    this.emitState();
+  }
+
+  public async rotateNow(): Promise<void> {
+    this.store.markNeedsRotation();
+    const oldSessionId = await this.client.closeActiveSession();
+    if (oldSessionId) {
+      this.onSessionRetired?.(oldSessionId);
+    }
+    this.store.updateRuntime({ turnsSinceRotation: 0, needsRotation: true });
+    this.emitState();
+  }
+}

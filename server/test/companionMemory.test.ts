@@ -1,0 +1,325 @@
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import type { CompanionServerEvent, MemoryEntry } from '@astra/shared';
+import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
+import { renameWithRetry } from '../src/companion/atomicFs.js';
+import { parseCharacterCardJson, parseCharacterCardPng } from '../src/companion/cardImporter.js';
+import { CompanionService } from '../src/companion/companionService.js';
+import { scanMemoryEntries } from '../src/companion/lorebook.js';
+import { extractMemorySummary, splitTurnsByRecentFloors } from '../src/companion/memoryEngine.js';
+import { expandBasicMacros } from '../src/companion/promptAssembler.js';
+import { CompanionStoryLog, estimateContextTokens } from '../src/companion/storyLog.js';
+
+function makePngWithTextChunk(keyword: string, payloadObj: unknown): Buffer {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const b64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64');
+  const data = Buffer.concat([Buffer.from(keyword, 'latin1'), Buffer.from([0]), Buffer.from(b64, 'latin1')]);
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const type = Buffer.from('tEXt', 'ascii');
+  const crc = Buffer.alloc(4);
+  const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0]);
+  return Buffer.concat([sig, len, type, data, crc, iend]);
+}
+
+function createMockCompanionAcp(options: { readonly reportUsedTokens?: () => number } = {}) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const emitter = new EventEmitter();
+  const sessionNews: unknown[] = [];
+  const prompts: string[] = [];
+  let seq = 0;
+
+  let buf = '';
+  stdin.on('data', (chunk: Buffer) => {
+    buf += chunk.toString();
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+      if (msg.method === 'initialize') {
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }) + '\n');
+      } else if (msg.method === 'session/new') {
+        seq += 1;
+        sessionNews.push(msg.params);
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: `cs-${seq}` } }) + '\n');
+      } else if (msg.method === 'session/prompt' && msg.id !== undefined) {
+        const promptArr = (msg.params?.prompt as Array<{ text?: string }>) ?? [];
+        prompts.push(promptArr[0]?.text ?? '');
+        const used = options.reportUsedTokens?.();
+        if (typeof used === 'number') {
+          stdout.write(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: msg.params?.sessionId,
+                update: { sessionUpdate: 'usage_update', used, size: 1000 },
+              },
+            }) + '\n',
+          );
+        }
+        stdout.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: msg.params?.sessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: {
+                  type: 'text',
+                  text: `[mood:happy]\n[SPEAK]はいっ！[/SPEAK]\n[SUBTITLE]Got it![/SUBTITLE]\n<memory_summary>Fact #${prompts.length} stored.</memory_summary>`,
+                },
+              },
+            },
+          }) + '\n',
+        );
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\n');
+      } else if (msg.id !== undefined) {
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+      }
+    }
+  });
+
+  const proc: AcpProcessLike = {
+    stdin,
+    stdout,
+    stderr,
+    kill: () => {
+      emitter.emit('exit', 0);
+      return true;
+    },
+    on: ((ev: 'exit' | 'error', fn: (...args: unknown[]) => void) => emitter.on(ev, fn)) as AcpProcessLike['on'],
+  };
+  return { proc, sessionNews, prompts };
+}
+
+describe('companion memory engine', () => {
+  it('extracts <memory_summary> while ignoring <think>, code fences, and <details>', () => {
+    const raw = [
+      '<think>Mentioning <memory_summary>fake1</memory_summary></think>',
+      '```xml\n<memory_summary>fake2</memory_summary>\n```',
+      '<details><memory_summary>fake3</memory_summary></details>',
+      'Hello!',
+      '<memory_summary>Real summary here.</memory_summary>',
+    ].join('\n');
+    const out = extractMemorySummary(raw);
+    expect(out.summary).toBe('Real summary here.');
+    expect(out.strippedText).toContain('Hello!');
+    expect(out.strippedText).not.toContain('Real summary here.');
+    expect(out.strippedText).toContain('fake1');
+  });
+
+  it('counts Hiragana and Katakana tokens accurately and expands local-date macros', () => {
+    expect(estimateContextTokens('おはよう')).toBeGreaterThanOrEqual(4);
+    expect(estimateContextTokens('カタカナ')).toBeGreaterThanOrEqual(4);
+    const expanded = expandBasicMacros('Hi {{user}}, I am {{char}} ({{date}} {{time}} {{unknown}})', {
+      char: 'Kotone',
+      user: 'Producer',
+      persona: '',
+      scenario: '',
+      now: new Date(2026, 11, 17, 18, 30, 0),
+    });
+    expect(expanded).toBe('Hi Producer, I am Kotone (2026-12-17 18:30 {{unknown}})');
+  });
+
+  it('splits turns by recent full floors and honors resume token budget', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-log-'));
+    try {
+      const log = new CompanionStoryLog(dir);
+      for (let i = 1; i <= 12; i++) {
+        log.appendTurn('kotone-default', {
+          turnId: `t${i}`,
+          userName: 'Producer',
+          userMessage: `Message ${i}`,
+          spokenText: `返事${i}`,
+          displayText: `Reply ${i}`,
+          mood: 'happy',
+          memorySummary: i === 1 ? 'Favorite tea is hojicha.' : `Summary ${i}`,
+        });
+      }
+      const turns = log.readTurns('kotone-default');
+      const split = splitTurnsByRecentFloors(turns, 10);
+      expect(split.fullFloorCount).toBe(10);
+      expect(split.summarizedTurns.map((t) => t.index)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+
+      const resumed = log.formatForResume(turns, 'Kotone', 'Producer', {
+        recentFullFloors: 6,
+        maxResumeTokens: 4000,
+        summaryLengthHint: 160,
+      });
+      expect(resumed).toContain('Favorite tea is hojicha.');
+      expect(resumed).toContain('Turn 12 (Kotone): Reply 12');
+
+      log.editTurnSummary('kotone-default', 't1', 'Favorite tea is genmaicha.');
+      expect(log.readTurns('kotone-default')[0]?.memorySummary).toBe('Favorite tea is genmaicha.');
+
+      const rolled = log.rollbackToTurn('kotone-default', 't10', true);
+      expect(rolled).toHaveLength(10);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('scans pinned vs keyword memories with cooldown deduplication and no RegExp', () => {
+    const entries: MemoryEntry[] = [
+      {
+        id: 'pin',
+        title: 'Rule',
+        content: 'Always call user Producer.',
+        constant: true,
+        keys: [],
+        secondaryKeys: [],
+        enabled: true,
+        order: 100,
+        updatedAt: '',
+      },
+      {
+        id: 'tea',
+        title: 'Tea',
+        content: 'User loves hojicha.',
+        constant: false,
+        keys: ['tea', 'hojicha', '(a+)+$'],
+        secondaryKeys: [],
+        enabled: true,
+        order: 50,
+        updatedAt: '',
+      },
+    ];
+    const first = scanMemoryEntries(entries, {
+      recentMessages: ['Want some TEA?'],
+      currentTurn: 1,
+      cooldownTurns: 12,
+      injectedTurns: {},
+      tokenBudget: 2048,
+    });
+    expect(first.pinned.map((e) => e.id)).toEqual(['pin']);
+    expect(first.triggered.map((e) => e.id)).toEqual(['tea']);
+
+    const cooled = scanMemoryEntries(entries, {
+      recentMessages: ['More tea please'],
+      currentTurn: 5,
+      cooldownTurns: 12,
+      injectedTurns: { tea: 1 },
+      tokenBudget: 2048,
+    });
+    expect(cooled.triggered).toEqual([]);
+    expect(cooled.skippedByCooldown).toEqual(['tea']);
+
+    const t0 = performance.now();
+    scanMemoryEntries(entries, {
+      recentMessages: ['a'.repeat(10_000) + '!'],
+      currentTurn: 20,
+      cooldownTurns: 12,
+      injectedTurns: {},
+      tokenBudget: 2048,
+    });
+    expect(performance.now() - t0).toBeLessThan(10);
+  });
+
+  it('imports V2/V3 JSON and PNG cards while stripping tavern_helper and regex_scripts', () => {
+    const v2 = {
+      spec: 'chara_card_v2',
+      data: {
+        name: 'Test Idol',
+        description: 'Bright singer.',
+        first_mes: 'Hello!',
+        extensions: {
+          regex_scripts: [{ scriptName: 'evil', findRegex: '/.*/' }],
+          tavern_helper: { scripts: [{ name: 'js', content: 'alert(1)' }] },
+        },
+        character_book: {
+          entries: [{ uid: 1, comment: 'Dorm', key: ['dorm'], content: 'Cozy room.', constant: false }],
+        },
+      },
+    };
+    const jsonRes = parseCharacterCardJson(v2);
+    expect(jsonRes.card.name).toBe('Test Idol');
+    expect(jsonRes.strippedScriptCount).toBe(2);
+    expect(jsonRes.entries).toHaveLength(1);
+    expect('tavernHelperScripts' in jsonRes.card).toBe(false);
+
+    const pngRes = parseCharacterCardPng(makePngWithTextChunk('ccv3', v2));
+    expect(pngRes.card.name).toBe('Test Idol');
+    expect(pngRes.strippedScriptCount).toBe(2);
+  });
+
+  it('retries rename on transient EBUSY', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-fs-'));
+    try {
+      const tmp = join(dir, 'a.tmp');
+      const dst = join(dir, 'a.json');
+      writeFileSync(tmp, '{"ok":true}', 'utf8');
+      let calls = 0;
+      renameWithRetry(tmp, dst, 4, (s, d) => {
+        calls += 1;
+        if (calls < 3) {
+          const err = new Error('busy') as NodeJS.ErrnoException;
+          err.code = 'EBUSY';
+          throw err;
+        }
+        renameSync(s, d);
+      });
+      expect(calls).toBe(3);
+      expect(readFileSync(dst, 'utf8')).toBe('{"ok":true}');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rotates session proactively on context ratio, card edit, and turn threshold, rehydrating memory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-svc-'));
+    let reportedUsed = 100;
+    const mock = createMockCompanionAcp({ reportUsedTokens: () => reportedUsed });
+    const events: CompanionServerEvent[] = [];
+    const client = new AcpClient({
+      cwd: dir,
+      channel: 'companion',
+      denyUnexpectedPermissions: true,
+      suppressTurnCompleteEmit: true,
+      spawner: () => mock.proc,
+      onEvent: (ev) => {
+        if ('channel' in ev && ev.channel === 'companion') events.push(ev);
+      },
+    });
+    const service = new CompanionService({
+      dataDir: dir,
+      client,
+      onEvent: (ev) => events.push(ev),
+    });
+
+    try {
+      service.saveConfig({ rotateAtContextRatio: 0.65, rotateEveryTurns: 3, recentFullFloors: 2 });
+      await service.sendMessage('Turn 1');
+      expect(mock.sessionNews).toHaveLength(1);
+
+      await service.sendMessage('Turn 2');
+      expect(mock.sessionNews).toHaveLength(1);
+
+      reportedUsed = 700;
+      await service.sendMessage('Turn 3');
+      expect(mock.sessionNews).toHaveLength(1);
+
+      reportedUsed = 100;
+      await service.sendMessage('Turn 4 triggers ratio rotation');
+      expect(mock.sessionNews).toHaveLength(2);
+      expect(mock.prompts[3]).toContain('Fact #1 stored.');
+
+      const card = service.getSnapshot().card;
+      service.saveCard({ ...card, personality: 'Extra energetic!' });
+      await service.sendMessage('Turn 5 triggers card-hash rotation');
+      expect(mock.sessionNews).toHaveLength(3);
+      expect(JSON.stringify(mock.sessionNews[2])).toContain('Extra energetic!');
+    } finally {
+      await client.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

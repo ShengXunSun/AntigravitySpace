@@ -14,6 +14,7 @@ import {
 import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
 import { CompanionSessionStore } from '../acp/companionSessions.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
+import { CompanionService } from '../companion/companionService.js';
 import {
   installAgyPlugin,
   listAgyPlugins,
@@ -352,6 +353,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     systemPromptAppend: DEFAULT_COMPANION_PROMPT,
     enableSpeechParser: true,
     denyUnexpectedPermissions: true,
+    suppressTurnCompleteEmit: true,
     spawner: options.companionAcpSpawner ?? options.acpSpawner,
     mcpServers: [],
     onSessionCreated: (sessionId) => {
@@ -359,6 +361,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         logEvent('warn', 'companion_session_save_failed', { error: String(err) });
       });
     },
+    onEvent: broadcast,
+  });
+
+  const companionService = new CompanionService({
+    dataDir: options.dataDir,
+    client: companionClient,
     onEvent: broadcast,
   });
 
@@ -435,6 +443,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       cliPlugins: cachedPlugins,
     });
     send({ kind: 'status', state: 'ready', message: 'Connected to agy acp' });
+    send({
+      channel: 'companion',
+      kind: 'companion_state',
+      state: companionService.getSnapshot(),
+    });
     if (!cachedQuota && !options.acpSpawner) {
       void refreshQuota();
     }
@@ -513,10 +526,62 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             await acpClient.cancel();
             break;
           case 'companion_prompt':
-            await companionClient.prompt(cmd.text);
+            await companionService.sendMessage(cmd.text);
             break;
           case 'companion_cancel':
             await companionClient.cancel();
+            break;
+          case 'companion_get_state':
+            ws.send(
+              JSON.stringify({
+                channel: 'companion',
+                kind: 'companion_state',
+                state: companionService.getSnapshot(),
+              }),
+            );
+            break;
+          case 'companion_save_card':
+            companionService.saveCard(cmd.card);
+            break;
+          case 'companion_select_card':
+            companionService.selectCard(cmd.cardId);
+            break;
+          case 'companion_save_persona':
+            companionService.savePersona(cmd.persona);
+            break;
+          case 'companion_upsert_memory':
+            companionService.upsertMemory(cmd.entry);
+            break;
+          case 'companion_delete_memory':
+            companionService.deleteMemory(cmd.id);
+            break;
+          case 'companion_save_config':
+            companionService.saveConfig(cmd.patch);
+            break;
+          case 'companion_edit_summary':
+            companionService.editSummary(cmd.turnId, cmd.summary);
+            break;
+          case 'companion_rollback':
+            companionService.rollback(cmd.turnId, cmd.inclusive);
+            break;
+          case 'companion_import_card':
+            companionService.importCard({
+              format: cmd.format,
+              payload: cmd.payload,
+              fallbackName: cmd.fallbackName,
+            });
+            break;
+          case 'companion_create_slot':
+            companionService.createSlot();
+            break;
+          case 'companion_switch_slot':
+            companionService.switchSlot(cmd.slotId);
+            break;
+          case 'companion_delete_slot':
+            companionService.deleteSlot(cmd.slotId);
+            break;
+          case 'companion_rotate_session':
+            await companionService.rotateNow();
             break;
           case 'permission_response':
             acpClient.respondToPermission(cmd.requestId, cmd.optionId);

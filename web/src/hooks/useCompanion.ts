@@ -505,6 +505,9 @@ export function useCompanion(): CompanionController {
             setErrorBanner(event.message);
             break;
 
+          case 'companion_state':
+            break;
+
           case 'thought_delta':
             break;
 

@@ -175,6 +175,105 @@ export const CliPluginSummarySchema = z.object({
 });
 export type CliPluginSummary = z.infer<typeof CliPluginSummarySchema>;
 
+export const CharacterProfileSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
+  description: z.string().max(24_000),
+  personality: z.string().max(12_000),
+  scenario: z.string().max(12_000),
+  firstMessage: z.string().max(8000),
+  messageExample: z.string().max(16_000),
+  systemPrompt: z.string().max(12_000),
+  postHistoryInstructions: z.string().max(8000),
+  authorsNote: z.string().max(4000),
+  authorsNoteEnabled: z.boolean(),
+  updatedAt: z.string(),
+});
+export type CharacterProfile = z.infer<typeof CharacterProfileSchema>;
+
+export const UserPersonaSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(4000),
+  updatedAt: z.string(),
+});
+export type UserPersona = z.infer<typeof UserPersonaSchema>;
+
+export const MemoryEntrySchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120),
+  content: z.string().max(8000),
+  constant: z.boolean(),
+  keys: z.array(z.string().max(120)).max(40),
+  secondaryKeys: z.array(z.string().max(120)).max(40),
+  enabled: z.boolean(),
+  order: z.number(),
+  scanDepth: z.number().int().min(1).max(20).optional(),
+  updatedAt: z.string(),
+});
+export type MemoryEntry = z.infer<typeof MemoryEntrySchema>;
+
+export const CompanionTurnSchema = z.object({
+  turnId: z.string(),
+  index: z.number().int().min(1),
+  createdAt: z.string(),
+  userName: z.string(),
+  userMessage: z.string(),
+  spokenText: z.string(),
+  displayText: z.string(),
+  mood: AvatarMoodSchema,
+  memorySummary: z.string().optional(),
+});
+export type CompanionTurn = z.infer<typeof CompanionTurnSchema>;
+
+export const CompanionSlotSummarySchema = z.object({
+  slotId: z.string(),
+  storyKey: z.string(),
+  label: z.string(),
+  turnCount: z.number().int().min(0),
+  updatedAt: z.string(),
+});
+export type CompanionSlotSummary = z.infer<typeof CompanionSlotSummarySchema>;
+
+export const CompanionMemoryConfigSchema = z.object({
+  recentFullFloors: z.number().int().min(1).max(200),
+  summaryLengthHint: z.number().int().min(50).max(800),
+  maxResumeTokens: z.number().int().min(1000).max(200_000),
+  cooldownTurns: z.number().int().min(0).max(200),
+  anchorRefreshInterval: z.number().int().min(1).max(100),
+  rotateAtContextRatio: z.number().min(0.1).max(0.95),
+  rotateEveryTurns: z.number().int().min(2).max(500),
+  lorebookTokenBudget: z.number().int().min(256).max(32_000),
+  replyLanguage: z.enum(['ja_with_subtitle', 'ja_only']),
+  subtitleLanguage: z.enum(['en', 'zh']),
+});
+export type CompanionMemoryConfig = z.infer<typeof CompanionMemoryConfigSchema>;
+
+export const CompanionLiveStateSchema = z.object({
+  location: z.string().max(120),
+  mood: AvatarMoodSchema,
+  outfit: z.string().max(200),
+  summary: z.string().max(800),
+});
+export type CompanionLiveState = z.infer<typeof CompanionLiveStateSchema>;
+
+export const CompanionStateSnapshotSchema = z.object({
+  card: CharacterProfileSchema,
+  cards: z.array(CharacterProfileSchema),
+  persona: UserPersonaSchema,
+  memories: z.array(MemoryEntrySchema),
+  config: CompanionMemoryConfigSchema,
+  liveState: CompanionLiveStateSchema,
+  activeSlotId: z.string(),
+  slots: z.array(CompanionSlotSummarySchema),
+  turns: z.array(CompanionTurnSchema),
+  totalTurns: z.number().int().min(0),
+  turnsSinceRotation: z.number().int().min(0),
+  contextUsed: z.number().min(0),
+  contextSize: z.number().min(1),
+  contextRatio: z.number().min(0).max(1),
+});
+export type CompanionStateSnapshot = z.infer<typeof CompanionStateSnapshotSchema>;
+
 export const ClientCommandSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('prompt'),
@@ -189,6 +288,63 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('companion_cancel'),
+  }),
+  z.object({
+    kind: z.literal('companion_get_state'),
+  }),
+  z.object({
+    kind: z.literal('companion_save_card'),
+    card: CharacterProfileSchema,
+  }),
+  z.object({
+    kind: z.literal('companion_select_card'),
+    cardId: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('companion_save_persona'),
+    persona: UserPersonaSchema,
+  }),
+  z.object({
+    kind: z.literal('companion_upsert_memory'),
+    entry: MemoryEntrySchema,
+  }),
+  z.object({
+    kind: z.literal('companion_delete_memory'),
+    id: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('companion_save_config'),
+    patch: CompanionMemoryConfigSchema.partial(),
+  }),
+  z.object({
+    kind: z.literal('companion_edit_summary'),
+    turnId: z.string().trim().min(1),
+    summary: z.string().max(1000),
+  }),
+  z.object({
+    kind: z.literal('companion_rollback'),
+    turnId: z.string().trim().min(1),
+    inclusive: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('companion_import_card'),
+    format: z.enum(['json', 'png_base64']),
+    payload: z.string().min(2).max(14_000_000),
+    fallbackName: z.string().max(100).optional(),
+  }),
+  z.object({
+    kind: z.literal('companion_create_slot'),
+  }),
+  z.object({
+    kind: z.literal('companion_switch_slot'),
+    slotId: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('companion_delete_slot'),
+    slotId: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('companion_rotate_session'),
   }),
   z.object({
     kind: z.literal('permission_response'),
@@ -376,12 +532,19 @@ export const CompanionErrorEventSchema = z.object({
   message: z.string(),
 });
 
+export const CompanionStateEventSchema = z.object({
+  channel: z.literal('companion'),
+  kind: z.literal('companion_state'),
+  state: CompanionStateSnapshotSchema,
+});
+
 export const CompanionServerEventSchema = z.discriminatedUnion('kind', [
   CompanionDisplayDeltaEventSchema,
   CompanionMoodChangeEventSchema,
   CompanionSpeakableUtteranceEventSchema,
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,
+  CompanionStateEventSchema,
 ]);
 export type CompanionServerEvent = z.infer<typeof CompanionServerEventSchema>;
 
@@ -449,6 +612,7 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
   CompanionSpeakableUtteranceEventSchema,
   CompanionTurnCompleteEventSchema,
   CompanionErrorEventSchema,
+  CompanionStateEventSchema,
   z.object({
     kind: z.literal('loops_updated'),
     loops: z.array(LoopJobSchema),

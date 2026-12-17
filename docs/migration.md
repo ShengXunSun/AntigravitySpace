@@ -17,13 +17,15 @@ AntigravitySpace-Portable\data\
 | File or folder | Purpose |
 | --- | --- |
 | `spaces.json` | Daily goals, time blocks, calendar events, weather city, and news links |
+| `automations.json` | Local scheduled automations (migrated once from legacy `loops.json` if present) |
+| `automation-runs\*.jsonl` | Append-only per-automation execution logs (newest 100 read per automation) |
 | `companion\state.json` | Active character card, user persona (defaults to `プロデューサー`), pinned and keyword memories, and rotation settings |
 | `companion\stories\*.jsonl` | Append-only companion conversation history and turn summaries |
-| `tts-config.json` | Loopback Irodori-TTS endpoint, voice ID, volume, and DPAPI-encrypted optional bearer token |
+| `tts-config.json` | Loopback voice engine settings, model selection, device, steps, voice ID, volume, and DPAPI-encrypted optional bearer token |
 | `workspace-auth.json` | Local Google Workspace OAuth client configuration (never committed) |
 | `gakumas-cache\` | SHA-256 verified 3D models, textures, and motions downloaded on demand |
 
-To carry an existing 3D cache next to the portable `.exe`, place it in a folder named `gakumas-cache` beside `AntigravitySpace-2.0.0-portable.exe`, or set `GAKUMAS_LOCAL_LIBRARY` to that folder.
+To carry an existing 3D cache into a portable folder, copy it into `data\antigravity-space\gakumas-cache\` or place a read-only `gakumas-cache\` folder beside `AntigravitySpace.exe` inside `AntigravitySpace-Portable\` (or set `GAKUMAS_LOCAL_LIBRARY`).
 
 ## Importing legacy Daily Space data
 

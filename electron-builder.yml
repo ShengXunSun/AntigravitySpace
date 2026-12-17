@@ -13,9 +13,7 @@ files:
   - "!node_modules/**/*"
 win:
   target:
-    - target: portable
+    - target: dir
       arch:
         - x64
   signAndEditExecutable: false
-portable:
-  artifactName: AntigravitySpace-${version}-portable.exe

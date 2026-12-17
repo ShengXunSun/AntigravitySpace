@@ -32,6 +32,40 @@ export type TurnPhase = z.infer<typeof TurnPhaseSchema>;
 export const LayoutPresetSchema = z.enum(['stage', 'split', 'compact']);
 export type LayoutPreset = z.infer<typeof LayoutPresetSchema>;
 
+export const TtsProviderSchema = z.enum(['off', 'bibibobo', 'irodori_http']);
+export type TtsProvider = z.infer<typeof TtsProviderSchema>;
+
+export const IrodoriTtsConfigSchema = z.object({
+  provider: TtsProviderSchema,
+  endpointUrl: z.string().trim().min(1).max(200),
+  model: z.string().trim().min(1).max(120),
+  voice: z.string().trim().max(120),
+  responseFormat: z.literal('wav'),
+  streamSse: z.boolean(),
+  speed: z.number().min(0.25).max(4.0),
+  muted: z.boolean(),
+  volume: z.number().min(0).max(1),
+  hasApiKey: z.boolean(),
+});
+export type IrodoriTtsConfig = z.infer<typeof IrodoriTtsConfigSchema>;
+
+export const TtsHealthSchema = z.object({
+  ok: z.boolean(),
+  status: z.number().int(),
+  endpointUrl: z.string(),
+  detail: z.string(),
+});
+export type TtsHealth = z.infer<typeof TtsHealthSchema>;
+
+export const StageConfigSchema = z.object({
+  viewMode: z.enum(['stage', 'grid']),
+  lighting: z.enum(['auto', 'day', 'night']),
+  showClockSeconds: z.boolean(),
+  showSubtitles: z.boolean(),
+  showPetHint: z.boolean(),
+});
+export type StageConfig = z.infer<typeof StageConfigSchema>;
+
 export const ModelOptionSchema = z.object({
   value: z.string(),
   name: z.string(),

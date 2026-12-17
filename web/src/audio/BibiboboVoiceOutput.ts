@@ -1,6 +1,6 @@
 import type { MouthVowel } from '@astra/shared';
 import { synthBibibobo, type BlipCue } from './bibibobo.js';
-import type { VoiceOutput, VoiceSettings } from './VoiceOutput.js';
+import type { VoiceOutput, VoiceSettings, VoiceUtterance } from './VoiceOutput.js';
 
 interface QueuedUtterance {
   readonly text: string;
@@ -35,8 +35,9 @@ export class BibiboboVoiceOutput implements VoiceOutput {
     }
   }
 
-  public enqueue(sentence: string): void {
-    const trimmed = sentence.trim();
+  public enqueue(utterance: string | VoiceUtterance): void {
+    const raw = typeof utterance === 'string' ? utterance : utterance.text;
+    const trimmed = raw.trim();
     if (trimmed.length === 0) return;
     this.queue.push({ text: trimmed });
     if (!this.playing) {

@@ -1,4 +1,4 @@
-import type { MouthVowel } from '@astra/shared';
+import type { AvatarMood, MouthVowel } from '@astra/shared';
 import type { VoicePresetName } from './bibibobo.js';
 
 export interface VoiceSettings {
@@ -10,8 +10,15 @@ export interface VoiceSettings {
   readonly splitEnglishSyllables: boolean;
 }
 
+export interface VoiceUtterance {
+  readonly text: string;
+  readonly styleCaption?: string;
+  readonly mood?: AvatarMood;
+  readonly voice?: string;
+}
+
 export interface VoiceOutput {
-  enqueue(sentence: string): void;
+  enqueue(utterance: string | VoiceUtterance): void;
   updateSettings(settings: VoiceSettings): void;
   interrupt(): void;
   isBusy(): boolean;

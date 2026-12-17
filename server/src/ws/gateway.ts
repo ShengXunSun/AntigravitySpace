@@ -40,6 +40,8 @@ import {
 import { LoopRunner } from '../scheduler/loopRunner.js';
 import { ReminderRunner } from '../scheduler/reminderRunner.js';
 import { SpaceService } from '../space/spaceService.js';
+import { TtsConfigStore } from '../tts/ttsConfigStore.js';
+import { createTtsRoutesHandler } from '../tts/ttsRoutes.js';
 import { GoogleWorkspaceApis } from '../workspace/googleApis.js';
 import { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 import type { SecretBox } from '../workspace/secretBox.js';
@@ -187,6 +189,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     version: '2.0.0',
   });
 
+  const ttsStore = new TtsConfigStore(options.dataDir, options.secretBox);
+  const handleTtsRoute = createTtsRoutesHandler({ store: ttsStore });
+
   const reminderRunner = new ReminderRunner({
     store: spaceService.store,
     logDir: join(options.dataDir, 'reminders'),
@@ -287,6 +292,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
     if (urlPath === '/api/health') {
       sendJson(res, 200, { ok: true }, cors);
+      return;
+    }
+
+    if (await handleTtsRoute(req, res, urlPath, cors)) {
       return;
     }
 

@@ -1444,13 +1444,34 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
               if (oldest === undefined) break;
               dismissedReminderIdsRef.current.delete(oldest);
             }
-            setReminderToasts((prev) =>
-              prev.filter((r) => {
-                if (event.key && r.key === event.key) return false;
-                if (event.occurrenceKey && r.occurrenceKey === event.occurrenceKey) return false;
-                return true;
-              }),
-            );
+            const matchesReminder = (r: ReminderToast): boolean =>
+              Boolean(
+                (event.key && r.key === event.key) ||
+                  (event.occurrenceKey && r.occurrenceKey === event.occurrenceKey),
+              );
+            const reason = event.reason;
+            switch (reason) {
+              case 'mute':
+                setReminderToasts((prev) =>
+                  prev.map((r) =>
+                    matchesReminder(r)
+                      ? r.mutedConfirmed && !r.speechPending
+                        ? r
+                        : { ...r, mutedConfirmed: true, speechPending: false }
+                      : r,
+                  ),
+                );
+                break;
+              case 'dismiss':
+              case 'open':
+                setReminderToasts((prev) => prev.filter((r) => !matchesReminder(r)));
+                break;
+              default: {
+                const _exhaustive: never = reason;
+                void _exhaustive;
+                break;
+              }
+            }
             break;
           }
 

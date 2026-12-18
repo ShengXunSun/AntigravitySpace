@@ -206,7 +206,7 @@ function handleReminderAction(action: string, token: string): void {
     if (!entry) return;
     pendingReminderTokens.delete(token);
     closeActiveToast(entry.occurrenceKey);
-    // Broadcast dismiss before mute state so the in-app toast disappears without flickering.
+    // Broadcast mute dismiss before persisting mute state so the in-app toast switches to Undo and drops late speech.
     bridge?.dismissReminder({
       key: entry.key,
       occurrenceKey: entry.occurrenceKey,

@@ -126,7 +126,7 @@ describe('Reminder UI and sync', () => {
     });
   });
 
-  it('removes the in-app toast immediately when space_reminder_dismissed arrives from Windows', () => {
+  it('keeps the in-app toast with Undo when Windows sends reason mute and drops late speech', () => {
     const voice = createSpyVoice();
     render(<App companionOptions={{ createVoiceOutput: () => voice }} />);
     const ws = MockWebSocket.instances[0]!;
@@ -142,6 +142,8 @@ describe('Reminder UI and sync', () => {
         title: 'In 30 min: WoW raid',
         body: '20:00 to 22:00',
         firedAt: '2026-12-18T19:30:00Z',
+        willSpeak: true,
+        speechPending: true,
       });
     });
     expect(screen.getByText('In 30 min: WoW raid')).not.toBeNull();
@@ -162,8 +164,67 @@ describe('Reminder UI and sync', () => {
           mutedKeys: [occKey],
         }),
       );
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_speech_ready',
+          key,
+          occurrenceKey: occKey,
+          spokenText: '[cheerful] プロデューサー、あと30分だよ！',
+          subtitle: 'Late muted subtitle',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: true,
+        }),
+      );
     });
-    expect(screen.queryByText('In 30 min: WoW raid')).toBeNull();
+    expect(screen.getByText('In 30 min: WoW raid')).not.toBeNull();
+    expect(screen.getByText('Future reminders stopped.')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop reminders' })).toBeNull();
+    expect(voice.enqueue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'space_set_reminder_muted',
+      occurrenceKey: occKey,
+      muted: false,
+    });
+    expect(screen.getByRole('button', { name: 'Keep reminding' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop reminders' })).not.toBeNull();
+  });
+
+  it('removes the in-app toast immediately when Windows sends reason dismiss or open', () => {
+    const voice = createSpyVoice();
+    render(<App companionOptions={{ createVoiceOutput: () => voice }} />);
+    const ws = MockWebSocket.instances[0]!;
+
+    for (const reason of ['dismiss', 'open'] as const) {
+      const key = `2026-12-18:gcal:${reason}:m30:2026-12-18T20:00:00Z`;
+      const occKey = makeCalendarOccurrenceKey('2026-12-18', reason, '2026-12-18T20:00:00Z');
+      act(() => {
+        ws.emit({
+          kind: 'space_reminder_fired',
+          key,
+          occurrenceKey: occKey,
+          remainingLeadMinutes: [15, 0],
+          title: `In 30 min: ${reason}`,
+          body: '20:00 to 22:00',
+          firedAt: '2026-12-18T19:30:00Z',
+        });
+      });
+      expect(screen.getByText(`In 30 min: ${reason}`)).not.toBeNull();
+
+      act(() => {
+        ws.emit(
+          ServerEventSchema.parse({
+            kind: 'space_reminder_dismissed',
+            key,
+            occurrenceKey: occKey,
+            reason,
+          }),
+        );
+      });
+      expect(screen.queryByText(`In 30 min: ${reason}`)).toBeNull();
+    }
   });
 
   it('renders speechPending toast immediately, plays on space_reminder_speech_ready, and drops speech if dismissed first', () => {

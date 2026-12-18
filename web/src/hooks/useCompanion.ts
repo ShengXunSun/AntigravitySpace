@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AutomationRunSchema,
   CUE_TO_MOUTH_HINT,
+  CompanionConversationSummarySchema,
+  CompanionHistoryPageSchema,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
@@ -26,7 +28,9 @@ import {
   type CharacterProfile,
   type CliPluginSummary,
   type ClientCommand,
+  type CompanionConversationSummary,
   type CompanionCue,
+  type CompanionHistoryPage,
   type CompanionMemoryConfig,
   type CompanionStateSnapshot,
   type ContextUsage,
@@ -466,6 +470,10 @@ export interface CompanionController {
   sendCompanionPrompt(text: string): void;
   cancelCompanion(): void;
   replayCompanionBubble(): void;
+  replayCompanionText(
+    text: string,
+    opts?: { readonly cardId?: string; readonly mood?: AvatarMood },
+  ): void;
   saveCard(card: CharacterProfile): void;
   selectCard(cardId: string): void;
   selectIdol(idolId: string): void;
@@ -473,12 +481,29 @@ export interface CompanionController {
   upsertMemory(entry: MemoryEntry): void;
   deleteMemory(id: string): void;
   saveCompanionConfig(patch: Partial<CompanionMemoryConfig>): void;
-  editSummary(turnId: string, summary: string): void;
-  rollbackCompanion(turnId: string, inclusive: boolean): void;
+  editSummary(
+    turnId: string,
+    summary: string,
+    target?: { readonly cardId?: string; readonly slotId?: string },
+  ): void;
+  rollbackCompanion(
+    turnId: string,
+    inclusive: boolean,
+    target?: { readonly cardId?: string; readonly slotId?: string },
+  ): void;
   importCard(format: 'json' | 'png_base64', payload: string, fallbackName?: string): void;
-  createSlot(): void;
-  switchSlot(slotId: string): void;
-  deleteSlot(slotId: string): void;
+  createSlot(target?: { readonly cardId?: string; readonly activate?: boolean }): void;
+  switchSlot(slotId: string, cardId?: string): void;
+  deleteSlot(slotId: string, cardId?: string): void;
+  openCompanionConversation(cardId: string, slotId?: string): void;
+  fetchCompanionConversations(): Promise<CompanionConversationSummary[]>;
+  fetchCompanionHistory(params?: {
+    readonly cardId?: string;
+    readonly slotId?: string;
+    readonly limit?: number;
+    readonly beforeIndex?: number;
+    readonly query?: string;
+  }): Promise<CompanionHistoryPage | null>;
   rotateCompanionSession(): void;
 
   updateTtsConfig(patch: TtsConfigPatch): Promise<boolean>;
@@ -1646,6 +1671,37 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     });
   }, []);
 
+  const replayCompanionText = useCallback(
+    (text: string, opts?: { readonly cardId?: string; readonly mood?: AvatarMood }) => {
+      const cleaned = text.trim();
+      if (!cleaned || !hasJapaneseText(cleaned)) return;
+      let baseVoice = '';
+      if (opts?.cardId) {
+        const card = companionStateRef.current?.cards.find((c) => c.id === opts.cardId);
+        const linked = getIdolVoiceBase(card);
+        if (linked === null) return;
+        baseVoice = linked ?? ttsConfigRef.current.voice.trim();
+      } else {
+        baseVoice = ttsConfigRef.current.voice.trim();
+      }
+      if (!baseVoice) return;
+      const mood = opts?.mood ?? 'neutral';
+      const resolvedVoice = resolveVoiceForEmotion(
+        baseVoice,
+        mood,
+        null,
+        ttsVoicesRef.current,
+      );
+      voiceRef.current?.interrupt();
+      voiceRef.current?.enqueue({
+        text: cleaned,
+        voice: resolvedVoice,
+        mood,
+      });
+    },
+    [],
+  );
+
   const saveCard = useCallback(
     (card: CharacterProfile) => {
       sendCommand({ kind: 'companion_save_card', card });
@@ -1732,21 +1788,53 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const saveCompanionConfig = useCallback(
     (patch: Partial<CompanionMemoryConfig>) => {
-      sendCommand({ kind: 'companion_save_config', patch });
+      if (sendCommand({ kind: 'companion_save_config', patch })) {
+        setCompanionState((prev) =>
+          prev
+            ? {
+                ...prev,
+                config: {
+                  ...prev.config,
+                  ...patch,
+                },
+              }
+            : prev,
+        );
+      }
     },
     [sendCommand],
   );
 
   const editSummary = useCallback(
-    (turnId: string, summary: string) => {
-      sendCommand({ kind: 'companion_edit_summary', turnId, summary });
+    (
+      turnId: string,
+      summary: string,
+      target?: { readonly cardId?: string; readonly slotId?: string },
+    ) => {
+      sendCommand({
+        kind: 'companion_edit_summary',
+        turnId,
+        summary,
+        ...(target?.cardId ? { cardId: target.cardId } : {}),
+        ...(target?.slotId ? { slotId: target.slotId } : {}),
+      });
     },
     [sendCommand],
   );
 
   const rollbackCompanion = useCallback(
-    (turnId: string, inclusive: boolean) => {
-      sendCommand({ kind: 'companion_rollback', turnId, inclusive });
+    (
+      turnId: string,
+      inclusive: boolean,
+      target?: { readonly cardId?: string; readonly slotId?: string },
+    ) => {
+      sendCommand({
+        kind: 'companion_rollback',
+        turnId,
+        inclusive,
+        ...(target?.cardId ? { cardId: target.cardId } : {}),
+        ...(target?.slotId ? { slotId: target.slotId } : {}),
+      });
     },
     [sendCommand],
   );
@@ -1758,22 +1846,109 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     [sendCommand],
   );
 
-  const createSlot = useCallback(() => {
-    sendCommand({ kind: 'companion_create_slot' });
-  }, [sendCommand]);
+  const createSlot = useCallback(
+    (target?: { readonly cardId?: string; readonly activate?: boolean }) => {
+      sendCommand({
+        kind: 'companion_create_slot',
+        ...(target?.cardId ? { cardId: target.cardId } : {}),
+        ...(target?.activate !== undefined ? { activate: target.activate } : {}),
+      });
+    },
+    [sendCommand],
+  );
 
   const switchSlot = useCallback(
-    (slotId: string) => {
-      sendCommand({ kind: 'companion_switch_slot', slotId });
+    (slotId: string, cardId?: string) => {
+      sendCommand({
+        kind: 'companion_switch_slot',
+        slotId,
+        ...(cardId ? { cardId } : {}),
+      });
     },
     [sendCommand],
   );
 
   const deleteSlot = useCallback(
-    (slotId: string) => {
-      sendCommand({ kind: 'companion_delete_slot', slotId });
+    (slotId: string, cardId?: string) => {
+      sendCommand({
+        kind: 'companion_delete_slot',
+        slotId,
+        ...(cardId ? { cardId } : {}),
+      });
     },
     [sendCommand],
+  );
+
+  const openCompanionConversation = useCallback(
+    (cardId: string, slotId = 'default') => {
+      const targetSlot = slotId.trim() || 'default';
+      hasSyncedInitialCardRef.current = true;
+      voiceRef.current?.interrupt();
+      lastQuipIdxRef.current = { head: -1, body: -1 };
+      lastCueRef.current = null;
+      setTtsError(null);
+      const currentCardId = companionStateRef.current?.card.id;
+      sendCommand({
+        kind: 'companion_switch_slot',
+        slotId: targetSlot,
+        ...(cardId && cardId !== currentCardId ? { cardId } : {}),
+      });
+      if (cardId && cardId !== currentCardId) {
+        const card = companionStateRef.current?.cards.find((c) => c.id === cardId);
+        const linkedIdol = card?.idolId || getIdolByCardId(cardId)?.idolId;
+        if (linkedIdol && settingsRef.current.idolId !== linkedIdol) {
+          updateSettings({ idolId: linkedIdol, costume: 'Default' });
+        }
+        syncVoiceForCard(card, linkedIdol);
+      }
+    },
+    [sendCommand, syncVoiceForCard, updateSettings],
+  );
+
+  const fetchCompanionConversations = useCallback(async (): Promise<
+    CompanionConversationSummary[]
+  > => {
+    try {
+      const res = await fetch('/api/companion/conversations');
+      if (!res.ok) return [];
+      const body = (await res.json()) as { conversations?: unknown };
+      if (!Array.isArray(body.conversations)) return [];
+      const out: CompanionConversationSummary[] = [];
+      for (const item of body.conversations) {
+        const parsed = CompanionConversationSummarySchema.safeParse(item);
+        if (parsed.success) out.push(parsed.data);
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const fetchCompanionHistory = useCallback(
+    async (params?: {
+      readonly cardId?: string;
+      readonly slotId?: string;
+      readonly limit?: number;
+      readonly beforeIndex?: number;
+      readonly query?: string;
+    }): Promise<CompanionHistoryPage | null> => {
+      try {
+        const qs = new URLSearchParams();
+        if (params?.cardId) qs.set('cardId', params.cardId);
+        if (params?.slotId) qs.set('slotId', params.slotId);
+        if (params?.limit) qs.set('limit', String(params.limit));
+        if (params?.beforeIndex) qs.set('before', String(params.beforeIndex));
+        if (params?.query && params.query.trim()) qs.set('q', params.query.trim());
+        const suffix = qs.toString();
+        const res = await fetch(`/api/companion/history${suffix ? `?${suffix}` : ''}`);
+        if (!res.ok) return null;
+        const parsed = CompanionHistoryPageSchema.safeParse(await res.json());
+        return parsed.success ? parsed.data : null;
+      } catch {
+        return null;
+      }
+    },
+    [],
   );
 
   const rotateCompanionSession = useCallback(() => {
@@ -2243,6 +2418,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     sendCompanionPrompt,
     cancelCompanion,
     replayCompanionBubble,
+    replayCompanionText,
     saveCard,
     selectCard,
     selectIdol,
@@ -2256,6 +2432,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     createSlot,
     switchSlot,
     deleteSlot,
+    openCompanionConversation,
+    fetchCompanionConversations,
+    fetchCompanionHistory,
     rotateCompanionSession,
     updateTtsConfig,
     refreshTtsHealth,

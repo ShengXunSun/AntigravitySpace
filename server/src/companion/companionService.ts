@@ -1,7 +1,11 @@
 import {
+  DEFAULT_AGENT_MODEL,
   getIdolByCardId,
+  getIdolById,
   getIdolVoiceBase,
   type CharacterProfile,
+  type CompanionConversationSummary,
+  type CompanionHistoryPage,
   type CompanionMemoryConfig,
   type CompanionServerEvent,
   type CompanionStateSnapshot,
@@ -40,6 +44,17 @@ export class CompanionService {
     this.getDailySummary = options.getDailySummary;
     this.onSessionRetired = options.onSessionRetired;
     this.syncClientVoice();
+    this.syncClientModelDefaults();
+  }
+
+  private syncClientModelDefaults(): void {
+    const cfg = this.store.getConfig();
+    if (typeof this.client.setPreferredModel === 'function' && cfg.model) {
+      this.client.setPreferredModel(cfg.model);
+    }
+    if (typeof this.client.setPreferredThoughtLevel === 'function' && cfg.thoughtLevel) {
+      this.client.setPreferredThoughtLevel(cfg.thoughtLevel);
+    }
   }
 
   private syncClientVoice(): void {
@@ -54,9 +69,87 @@ export class CompanionService {
     }
   }
 
-  private getActiveStoryKey(): string {
+  private resolveTargetStory(target?: {
+    readonly cardId?: string;
+    readonly slotId?: string;
+  }): { readonly cardId: string; readonly slotId: string; readonly storyKey: string; readonly isActive: boolean } {
     const rt = this.store.getRuntime();
-    return resolveStoryKey(rt.activeCardId, rt.activeSlotId);
+    const cardId = target?.cardId?.trim() || rt.activeCardId;
+    const slotId =
+      target?.slotId?.trim() || (cardId === rt.activeCardId ? rt.activeSlotId : 'default');
+    return {
+      cardId,
+      slotId,
+      storyKey: resolveStoryKey(cardId, slotId),
+      isActive: cardId === rt.activeCardId && slotId === rt.activeSlotId,
+    };
+  }
+
+  public listAllConversations(): CompanionConversationSummary[] {
+    const rt = this.store.getRuntime();
+    const cards = this.store.getCards();
+    const indexed = cards.map((card, order) => {
+      const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+      const isActiveCard = card.id === rt.activeCardId;
+      const slots = this.log.listSlots(card.id, isActiveCard ? rt.activeSlotId : 'default');
+      let totalTurns = 0;
+      let updatedAt = '';
+      for (const slot of slots) {
+        totalTurns += slot.turnCount;
+        if (slot.updatedAt && slot.updatedAt > updatedAt) {
+          updatedAt = slot.updatedAt;
+        }
+      }
+      const shortName =
+        roster?.shortName ?? (card.name.trim().split(/\s+/).pop() || card.name);
+      return {
+        order,
+        isActiveCard,
+        summary: {
+          cardId: card.id,
+          cardName: card.name,
+          shortName,
+          idolId: roster?.idolId ?? card.idolId ?? null,
+          hasVoiceSample: Boolean(getIdolVoiceBase(card)),
+          slots,
+          totalTurns,
+          updatedAt,
+        } satisfies CompanionConversationSummary,
+      };
+    });
+
+    indexed.sort((a, b) => {
+      const aHas = a.summary.totalTurns > 0 ? 1 : 0;
+      const bHas = b.summary.totalTurns > 0 ? 1 : 0;
+      if (aHas !== bHas) return bHas - aHas;
+      if (aHas && bHas && a.summary.updatedAt !== b.summary.updatedAt) {
+        return b.summary.updatedAt.localeCompare(a.summary.updatedAt);
+      }
+      if (a.isActiveCard !== b.isActiveCard) return a.isActiveCard ? -1 : 1;
+      return a.order - b.order;
+    });
+
+    return indexed.map((item) => item.summary);
+  }
+
+  public queryHistory(params: {
+    readonly cardId?: string;
+    readonly slotId?: string;
+    readonly limit?: number;
+    readonly beforeIndex?: number;
+    readonly query?: string;
+  }): CompanionHistoryPage {
+    const resolved = this.resolveTargetStory(params);
+    const page = this.log.queryTurns(resolved.storyKey, {
+      limit: params.limit,
+      beforeIndex: params.beforeIndex,
+      query: params.query,
+    });
+    return {
+      cardId: resolved.cardId,
+      slotId: resolved.slotId,
+      ...page,
+    };
   }
 
   public getSnapshot(): CompanionStateSnapshot {
@@ -188,6 +281,12 @@ export class CompanionService {
 
     let totalTurns = turns.length;
     if (result.stopReason !== 'error' || result.displayText || result.spokenText) {
+      const activeModel =
+        (typeof this.client.getModelConfig === 'function'
+          ? this.client.getModelConfig().model
+          : undefined) ||
+        config.model ||
+        DEFAULT_AGENT_MODEL;
       const saved = this.log.appendTurn(storyKey, {
         turnId: result.turnId || `turn-${Date.now()}`,
         userName: persona.name || 'プロデューサー',
@@ -196,6 +295,7 @@ export class CompanionService {
         displayText: result.displayText,
         mood: result.mood,
         memorySummary: summary,
+        model: activeModel,
       });
       totalTurns = saved.index;
 
@@ -261,20 +361,45 @@ export class CompanionService {
     this.emitState();
   }
 
-  public saveConfig(patch: Partial<CompanionMemoryConfig>): void {
-    this.store.saveConfig(patch);
+  public async saveConfig(patch: Partial<CompanionMemoryConfig>): Promise<void> {
+    const next = this.store.saveConfig(patch);
+    this.syncClientModelDefaults();
+    this.emitState();
+    if (patch.model !== undefined && next.model && typeof this.client.setModel === 'function') {
+      await this.client.setModel(next.model);
+    }
+    if (
+      patch.thoughtLevel !== undefined &&
+      next.thoughtLevel &&
+      typeof this.client.setThoughtLevel === 'function'
+    ) {
+      await this.client.setThoughtLevel(next.thoughtLevel);
+    }
+  }
+
+  public editSummary(
+    turnId: string,
+    summary: string,
+    target?: { readonly cardId?: string; readonly slotId?: string },
+  ): void {
+    const resolved = this.resolveTargetStory(target);
+    this.log.editTurnSummary(resolved.storyKey, turnId, summary);
+    if (resolved.isActive) {
+      this.store.markNeedsRotation();
+    }
     this.emitState();
   }
 
-  public editSummary(turnId: string, summary: string): void {
-    this.log.editTurnSummary(this.getActiveStoryKey(), turnId, summary);
-    this.store.markNeedsRotation();
-    this.emitState();
-  }
-
-  public rollback(turnId: string, inclusive: boolean): void {
-    this.log.rollbackToTurn(this.getActiveStoryKey(), turnId, inclusive);
-    this.store.markNeedsRotation();
+  public rollback(
+    turnId: string,
+    inclusive: boolean,
+    target?: { readonly cardId?: string; readonly slotId?: string },
+  ): void {
+    const resolved = this.resolveTargetStory(target);
+    this.log.rollbackToTurn(resolved.storyKey, turnId, inclusive);
+    if (resolved.isActive) {
+      this.store.markNeedsRotation();
+    }
     this.emitState();
   }
 
@@ -299,23 +424,46 @@ export class CompanionService {
     };
   }
 
-  public createSlot(): void {
-    const card = this.store.getActiveCard();
-    const { slotId } = this.log.createSlot(card.id);
-    this.store.updateRuntime({ activeSlotId: slotId, needsRotation: true });
+  public createSlot(target?: {
+    readonly cardId?: string;
+    readonly activate?: boolean;
+  }): { readonly cardId: string; readonly slotId: string; readonly storyKey: string } {
+    const rt = this.store.getRuntime();
+    const cardId = target?.cardId?.trim() || rt.activeCardId;
+    const { slotId, storyKey } = this.log.createSlot(cardId);
+    const shouldActivate =
+      target?.activate !== undefined ? target.activate : cardId === rt.activeCardId;
+    if (shouldActivate) {
+      if (cardId !== rt.activeCardId) {
+        this.store.setActiveCard(cardId, slotId);
+        this.syncClientVoice();
+      } else {
+        this.store.updateRuntime({ activeSlotId: slotId, needsRotation: true });
+      }
+    }
+    this.emitState();
+    return { cardId, slotId, storyKey };
+  }
+
+  public switchSlot(slotId: string, cardId?: string): void {
+    const rt = this.store.getRuntime();
+    const nextSlot = slotId.trim() || 'default';
+    const nextCardId = cardId?.trim() || rt.activeCardId;
+    if (nextCardId !== rt.activeCardId) {
+      this.store.setActiveCard(nextCardId, nextSlot);
+      this.syncClientVoice();
+    } else {
+      this.store.updateRuntime({ activeSlotId: nextSlot, needsRotation: true });
+    }
     this.emitState();
   }
 
-  public switchSlot(slotId: string): void {
-    this.store.updateRuntime({ activeSlotId: slotId || 'default', needsRotation: true });
-    this.emitState();
-  }
-
-  public deleteSlot(slotId: string): void {
+  public deleteSlot(slotId: string, cardId?: string): void {
     if (!slotId || slotId === 'default') return;
-    const card = this.store.getActiveCard();
-    this.log.deleteSlot(resolveStoryKey(card.id, slotId));
-    if (this.store.getRuntime().activeSlotId === slotId) {
+    const rt = this.store.getRuntime();
+    const targetCardId = cardId?.trim() || rt.activeCardId;
+    this.log.deleteSlot(resolveStoryKey(targetCardId, slotId));
+    if (targetCardId === rt.activeCardId && rt.activeSlotId === slotId) {
       this.store.updateRuntime({ activeSlotId: 'default', needsRotation: true });
     }
     this.emitState();

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { getIdolByCardId, getIdolById } from '@antigravity-space/shared';
+import {
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
+  getIdolByCardId,
+  getIdolById,
+} from '@antigravity-space/shared';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
 import { BackgroundLayer } from './components/BackgroundLayer.js';
@@ -267,6 +272,9 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     getIdolById(c.settings.idolId);
   const characterShortName = activeRoster?.shortName;
   const hasActiveVoiceSample = Boolean(c.ttsConfig.voice.trim());
+  const companionModel = c.companionState?.config.model?.trim() || DEFAULT_AGENT_MODEL;
+  const companionThoughtLevel =
+    c.companionState?.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL;
 
   return (
     <div
@@ -424,6 +432,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             showPetHint={c.settings.stage.showPetHint}
             turnCount={c.companionState?.totalTurns ?? 0}
             historyOpen={activeTool === 'history'}
+            companionModel={companionModel}
+            companionThoughtLevel={companionThoughtLevel}
+            models={c.models}
+            thoughtLevels={c.thoughtLevels}
+            onSetCompanionModel={(model) => c.saveCompanionConfig({ model })}
+            onSetCompanionThoughtLevel={(thoughtLevel) =>
+              c.saveCompanionConfig({ thoughtLevel })
+            }
             onSend={c.sendCompanionPrompt}
             onCancel={c.cancelCompanion}
             onToggleHistory={() => toggleTool('history')}
@@ -578,6 +594,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       >
         <CharacterMemoryModal
           state={c.companionState}
+          models={c.models}
+          thoughtLevels={c.thoughtLevels}
           onSaveCard={c.saveCard}
           onSelectCard={c.selectCard}
           onSavePersona={c.savePersona}
@@ -595,15 +613,31 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       <ToolModal
         open={activeTool === 'history'}
-        title={`${characterName} History`}
-        size="lg"
+        title="Character Chat History"
+        size="xl"
+        bareBody
         onClose={closeTool}
       >
         <CompanionHistoryModal
-          characterName={characterName}
-          turns={c.companionState?.turns ?? []}
+          activeCardId={activeCard?.id ?? 'kotone-default'}
+          activeCardName={characterName}
+          activeSlotId={c.companionState?.activeSlotId ?? 'default'}
+          activeSlots={c.companionState?.slots ?? []}
+          activeTurns={c.companionState?.turns ?? []}
+          activeTotalTurns={c.companionState?.totalTurns ?? 0}
+          cards={c.companionState?.cards ?? []}
+          models={c.models}
+          onFetchConversations={c.fetchCompanionConversations}
+          onFetchHistory={c.fetchCompanionHistory}
+          onContinueInChat={(cardId, slotId) => {
+            c.openCompanionConversation(cardId, slotId);
+            closeTool();
+          }}
+          onCreateSlot={c.createSlot}
+          onDeleteSlot={c.deleteSlot}
           onEditSummary={c.editSummary}
           onRollback={c.rollbackCompanion}
+          onReplayVoice={c.replayCompanionText}
         />
       </ToolModal>
 
@@ -769,6 +803,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           models={c.models}
           currentThoughtLevel={c.currentThoughtLevel}
           thoughtLevels={c.thoughtLevels}
+          companionModel={companionModel}
+          companionThoughtLevel={companionThoughtLevel}
           channelPermissions={c.channelPermissions}
           sessions={c.sessions}
           sessionId={c.sessionId}
@@ -807,6 +843,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           onRestartTtsServer={c.restartTtsServer}
           onSetModel={c.setModel}
           onSetThoughtLevel={c.setThoughtLevel}
+          onSetCompanionModel={(model) => c.saveCompanionConfig({ model })}
+          onSetCompanionThoughtLevel={(thoughtLevel) =>
+            c.saveCompanionConfig({ thoughtLevel })
+          }
+          onOpenCompanionHistory={() => setActiveTool('history')}
           onUpdateChannelPermissions={c.updateChannelPermissions}
           onNewSession={c.startNewSession}
           onLoadSession={(sid) => {

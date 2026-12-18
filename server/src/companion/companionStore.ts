@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import {
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
   IDOL_ROSTER,
   getIdolByCardId,
   getIdolById,
@@ -94,7 +96,14 @@ export class CompanionStore {
         ? { ...defPersona, ...saved.persona }
         : defPersona;
     const memories = Array.isArray(saved?.memories) ? saved.memories : [];
-    const config: CompanionMemoryConfig = { ...defConfig, ...(saved?.config ?? {}) };
+    const rawConfig: Partial<CompanionMemoryConfig> = saved?.config ?? {};
+    const config: CompanionMemoryConfig = {
+      ...defConfig,
+      ...rawConfig,
+      model: rawConfig.model?.trim() || defConfig.model || DEFAULT_AGENT_MODEL,
+      thoughtLevel:
+        rawConfig.thoughtLevel?.trim() || defConfig.thoughtLevel || DEFAULT_THOUGHT_LEVEL,
+    };
     const firstCardId = cards[0]?.id ?? defCard.id;
     const activeCardId =
       saved?.runtime?.activeCardId && cards.some((c) => c.id === saved.runtime?.activeCardId)
@@ -142,12 +151,15 @@ export class CompanionStore {
     return updated;
   }
 
-  public setActiveCard(cardId: string): void {
+  public setActiveCard(cardId: string, slotId = 'default'): void {
     const nextCard = this.data.cards.find((c) => c.id === cardId);
     if (!nextCard) return;
-    if (this.data.runtime.activeCardId === cardId) return;
+    const nextSlot = slotId.trim() || 'default';
+    if (this.data.runtime.activeCardId === cardId && this.data.runtime.activeSlotId === nextSlot) {
+      return;
+    }
     this.data.runtime.activeCardId = cardId;
-    this.data.runtime.activeSlotId = 'default';
+    this.data.runtime.activeSlotId = nextSlot;
     const roster = getIdolById(nextCard.idolId) ?? getIdolByCardId(nextCard.id);
     if (roster) {
       const currentOutfit = this.data.runtime.liveState.outfit.trim();
@@ -217,10 +229,22 @@ export class CompanionStore {
 
   public saveConfig(patch: Partial<CompanionMemoryConfig>): CompanionMemoryConfig {
     const prev = this.data.config;
-    this.data.config = { ...prev, ...patch };
+    const merged: CompanionMemoryConfig = {
+      ...prev,
+      ...patch,
+      model:
+        patch.model !== undefined
+          ? patch.model.trim() || prev.model || DEFAULT_AGENT_MODEL
+          : prev.model || DEFAULT_AGENT_MODEL,
+      thoughtLevel:
+        patch.thoughtLevel !== undefined
+          ? patch.thoughtLevel.trim() || prev.thoughtLevel || DEFAULT_THOUGHT_LEVEL
+          : prev.thoughtLevel || DEFAULT_THOUGHT_LEVEL,
+    };
+    this.data.config = merged;
     if (
-      patch.replyLanguage !== undefined && patch.replyLanguage !== prev.replyLanguage ||
-      patch.subtitleLanguage !== undefined && patch.subtitleLanguage !== prev.subtitleLanguage
+      (patch.replyLanguage !== undefined && patch.replyLanguage !== prev.replyLanguage) ||
+      (patch.subtitleLanguage !== undefined && patch.subtitleLanguage !== prev.subtitleLanguage)
     ) {
       this.data.runtime.needsRotation = true;
     }

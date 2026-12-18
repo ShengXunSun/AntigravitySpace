@@ -361,6 +361,23 @@ export function ChevronRightIcon(props: IconProps): ReactElement {
   );
 }
 
+export function ChevronDownIcon(props: IconProps): ReactElement {
+  return (
+    <Svg {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </Svg>
+  );
+}
+
+export function SearchIcon(props: IconProps): ReactElement {
+  return (
+    <Svg {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </Svg>
+  );
+}
+
 export function NewspaperIcon(props: IconProps): ReactElement {
   return (
     <Svg {...props}>

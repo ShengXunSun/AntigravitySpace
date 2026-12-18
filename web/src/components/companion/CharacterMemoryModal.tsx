@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
   getIdolByCardId,
   getIdolById,
   getIdolVoiceBase,
@@ -7,12 +9,16 @@ import {
   type CompanionMemoryConfig,
   type CompanionStateSnapshot,
   type MemoryEntry,
+  type ModelOption,
   type UserPersona,
 } from '@antigravity-space/shared';
-import { PlusIcon, RefreshIcon, TrashIcon } from '../space/Icons.js';
+import { ensureModelOptions } from '../../utils/modelLabels.js';
+import { ClockIcon, PlusIcon, RefreshIcon, TrashIcon } from '../space/Icons.js';
 
 export interface CharacterMemoryModalProps {
   readonly state: CompanionStateSnapshot | null;
+  readonly models?: readonly ModelOption[];
+  readonly thoughtLevels?: readonly ModelOption[];
   readonly onSaveCard: (card: CharacterProfile) => void;
   readonly onSelectCard: (cardId: string) => void;
   readonly onSavePersona: (persona: UserPersona) => void;
@@ -202,6 +208,17 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
             {label}
           </button>
         ))}
+        {props.onOpenHistory && (
+          <button
+            type="button"
+            className="cm-tab cm-tab--history"
+            onClick={props.onOpenHistory}
+            title="Open character conversation history"
+          >
+            <ClockIcon size={13} />
+            <span>History{state.totalTurns > 0 ? ` (${state.totalTurns})` : ''}</span>
+          </button>
+        )}
       </div>
 
       {notice && (
@@ -688,6 +705,50 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                 </select>
               </label>
             </div>
+
+            <div className="cm-two-col">
+              <label className="cm-field">
+                <span className="cm-label">Character chat model</span>
+                <select
+                  className="ds-input"
+                  aria-label="Character chat model"
+                  value={state.config.model?.trim() || DEFAULT_AGENT_MODEL}
+                  onChange={(e) => props.onSaveConfig({ model: e.target.value })}
+                >
+                  {ensureModelOptions(
+                    props.models ?? [],
+                    state.config.model?.trim() || DEFAULT_AGENT_MODEL,
+                  ).map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="cm-field">
+                <span className="cm-label">Thinking level</span>
+                <select
+                  className="ds-input"
+                  aria-label="Character chat thinking level"
+                  value={state.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL}
+                  onChange={(e) => props.onSaveConfig({ thoughtLevel: e.target.value })}
+                >
+                  {ensureModelOptions(
+                    props.thoughtLevels ?? [],
+                    state.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL,
+                  ).map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <span className="cm-hint">
+              Shared across all 16 characters and saved across restarts (also selectable next to the
+              chat box and in Tweaks).
+            </span>
           </div>
 
           <div className="cm-card">

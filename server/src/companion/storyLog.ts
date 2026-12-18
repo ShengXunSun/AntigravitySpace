@@ -12,8 +12,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
-import type { CompanionSlotSummary, CompanionTurn } from '@antigravity-space/shared';
+import { join, resolve, sep } from 'node:path';
+import {
+  stripIrodoriTags,
+  type CompanionSlotSummary,
+  type CompanionTurn,
+} from '@antigravity-space/shared';
 import { ensureDirSync, safeFileKey, writeFileAtomicSync } from './atomicFs.js';
 import {
   buildFallbackSummary,
@@ -56,16 +60,44 @@ export interface ResumeFormatOptions {
   readonly maxResumeBytes?: number;
 }
 
+export interface QueryTurnsOptions {
+  readonly limit?: number;
+  readonly beforeIndex?: number;
+  readonly query?: string;
+}
+
+export interface QueryTurnsResult {
+  readonly turns: CompanionTurn[];
+  readonly totalTurns: number;
+  readonly matchedTurns: number;
+  readonly hasMore: boolean;
+}
+
+function buildTurnPreview(turn: CompanionTurn): string {
+  const raw =
+    stripMemorySummaryTags(turn.displayText || '') ||
+    stripIrodoriTags(stripMemorySummaryTags(turn.spokenText || '')) ||
+    turn.userMessage ||
+    '';
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= 120) return collapsed;
+  return `${collapsed.slice(0, 119).trimEnd()}…`;
+}
+
 export class CompanionStoryLog {
   private readonly storiesDir: string;
 
   public constructor(companionDataDir: string) {
-    this.storiesDir = join(companionDataDir, 'stories');
+    this.storiesDir = resolve(join(companionDataDir, 'stories'));
     ensureDirSync(this.storiesDir);
   }
 
   private filePath(storyKey: string): string {
-    return join(this.storiesDir, `${safeFileKey(storyKey)}.jsonl`);
+    const candidate = resolve(join(this.storiesDir, `${safeFileKey(storyKey)}.jsonl`));
+    if (!candidate.startsWith(this.storiesDir + sep)) {
+      throw new Error('Invalid story key path');
+    }
+    return candidate;
   }
 
   public listSlots(cardId: string, activeSlotId = 'default'): CompanionSlotSummary[] {
@@ -94,14 +126,24 @@ export class CompanionStoryLog {
       const storyKey = resolveStoryKey(cardId, slotId);
       const turns = this.readTurns(storyKey);
       const file = this.filePath(storyKey);
+      const lastTurn = turns[turns.length - 1];
       const updatedAt =
-        turns[turns.length - 1]?.createdAt ??
+        lastTurn?.createdAt ??
         (existsSync(file) ? statSync(file).mtime.toISOString() : '');
+      const countText = turns.length === 1 ? '1 turn' : `${turns.length} turns`;
       const label =
         slotId === 'default'
-          ? `Slot 1 (${turns.length} turns)`
-          : `Slot ${extraIndex++} (${turns.length} turns)`;
-      return { slotId, storyKey, label, turnCount: turns.length, updatedAt };
+          ? `Slot 1 (${countText})`
+          : `Slot ${extraIndex++} (${countText})`;
+      const preview = lastTurn ? buildTurnPreview(lastTurn) : undefined;
+      return {
+        slotId,
+        storyKey,
+        label,
+        turnCount: turns.length,
+        updatedAt,
+        ...(preview ? { preview } : {}),
+      };
     });
   }
 
@@ -135,6 +177,40 @@ export class CompanionStoryLog {
       }
     }
     return turns;
+  }
+
+  public queryTurns(storyKey: string, opts?: QueryTurnsOptions): QueryTurnsResult {
+    const all = this.readTurns(storyKey);
+    const totalTurns = all.length;
+    const limit = Math.max(1, Math.min(200, Math.floor(opts?.limit ?? 100)));
+    const needle = (opts?.query ?? '').trim().toLowerCase();
+    const matched = needle
+      ? all.filter((t) => {
+          const hay = [
+            t.userMessage,
+            stripIrodoriTags(t.spokenText),
+            t.displayText,
+            t.memorySummary ?? '',
+          ]
+            .join('\n')
+            .toLowerCase();
+          return hay.includes(needle);
+        })
+      : all;
+    const matchedTurns = matched.length;
+    const beforeIndex =
+      typeof opts?.beforeIndex === 'number' && Number.isFinite(opts.beforeIndex)
+        ? Math.floor(opts.beforeIndex)
+        : null;
+    const eligible =
+      beforeIndex !== null ? matched.filter((t) => t.index < beforeIndex) : matched;
+    const start = Math.max(0, eligible.length - limit);
+    return {
+      turns: eligible.slice(start),
+      totalTurns,
+      matchedTurns,
+      hasMore: start > 0,
+    };
   }
 
   public appendTurn(

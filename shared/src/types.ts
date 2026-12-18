@@ -183,6 +183,15 @@ export const PermissionOptionSchema = z.object({
 });
 export type PermissionOption = z.infer<typeof PermissionOptionSchema>;
 
+export const DEFAULT_AGENT_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_THOUGHT_LEVEL = 'low';
+
+export const AgentModelPrefsSchema = z.object({
+  geminiModel: z.string().trim().min(1).max(160).default(DEFAULT_AGENT_MODEL),
+  geminiThoughtLevel: z.string().trim().min(1).max(60).default(DEFAULT_THOUGHT_LEVEL),
+});
+export type AgentModelPrefs = z.infer<typeof AgentModelPrefsSchema>;
+
 export const ChannelPermissionsSchema = z.object({
   geminiTurbo: z.boolean().default(false),
   companionTurbo: z.boolean().default(false),
@@ -294,6 +303,7 @@ export const CompanionTurnSchema = z.object({
   displayText: z.string(),
   mood: AvatarMoodSchema,
   memorySummary: z.string().optional(),
+  model: z.string().max(160).optional(),
 });
 export type CompanionTurn = z.infer<typeof CompanionTurnSchema>;
 
@@ -303,8 +313,31 @@ export const CompanionSlotSummarySchema = z.object({
   label: z.string(),
   turnCount: z.number().int().min(0),
   updatedAt: z.string(),
+  preview: z.string().max(240).optional(),
 });
 export type CompanionSlotSummary = z.infer<typeof CompanionSlotSummarySchema>;
+
+export const CompanionConversationSummarySchema = z.object({
+  cardId: z.string(),
+  cardName: z.string(),
+  shortName: z.string(),
+  idolId: z.string().nullable(),
+  hasVoiceSample: z.boolean(),
+  slots: z.array(CompanionSlotSummarySchema),
+  totalTurns: z.number().int().min(0),
+  updatedAt: z.string(),
+});
+export type CompanionConversationSummary = z.infer<typeof CompanionConversationSummarySchema>;
+
+export const CompanionHistoryPageSchema = z.object({
+  cardId: z.string(),
+  slotId: z.string(),
+  turns: z.array(CompanionTurnSchema),
+  totalTurns: z.number().int().min(0),
+  matchedTurns: z.number().int().min(0),
+  hasMore: z.boolean(),
+});
+export type CompanionHistoryPage = z.infer<typeof CompanionHistoryPageSchema>;
 
 export const CompanionMemoryConfigSchema = z.object({
   recentFullFloors: z.number().int().min(1).max(200),
@@ -317,6 +350,8 @@ export const CompanionMemoryConfigSchema = z.object({
   lorebookTokenBudget: z.number().int().min(256).max(32_000),
   replyLanguage: z.enum(['ja_with_subtitle', 'ja_only']),
   subtitleLanguage: z.enum(['en', 'zh']),
+  model: z.string().trim().min(1).max(160).optional(),
+  thoughtLevel: z.string().trim().min(1).max(60).optional(),
 });
 export type CompanionMemoryConfig = z.infer<typeof CompanionMemoryConfigSchema>;
 
@@ -392,11 +427,15 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     kind: z.literal('companion_edit_summary'),
     turnId: z.string().trim().min(1),
     summary: z.string().max(1000),
+    cardId: z.string().trim().min(1).max(120).optional(),
+    slotId: z.string().trim().min(1).max(120).optional(),
   }),
   z.object({
     kind: z.literal('companion_rollback'),
     turnId: z.string().trim().min(1),
     inclusive: z.boolean(),
+    cardId: z.string().trim().min(1).max(120).optional(),
+    slotId: z.string().trim().min(1).max(120).optional(),
   }),
   z.object({
     kind: z.literal('companion_import_card'),
@@ -406,14 +445,18 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('companion_create_slot'),
+    cardId: z.string().trim().min(1).max(120).optional(),
+    activate: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('companion_switch_slot'),
     slotId: z.string().trim().min(1),
+    cardId: z.string().trim().min(1).max(120).optional(),
   }),
   z.object({
     kind: z.literal('companion_delete_slot'),
     slotId: z.string().trim().min(1),
+    cardId: z.string().trim().min(1).max(120).optional(),
   }),
   z.object({
     kind: z.literal('companion_rotate_session'),

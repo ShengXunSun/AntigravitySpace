@@ -304,7 +304,7 @@ describe('companion memory engine', () => {
     });
 
     try {
-      service.saveConfig({ rotateAtContextRatio: 0.65, rotateEveryTurns: 3, recentFullFloors: 2 });
+      await service.saveConfig({ rotateAtContextRatio: 0.65, rotateEveryTurns: 3, recentFullFloors: 2 });
       await service.sendMessage('Turn 1');
       expect(mock.sessionNews).toHaveLength(1);
 
@@ -506,6 +506,91 @@ describe('companion memory engine', () => {
       expect(new Set(getAllowedCuesForIdol('atbm')).has(cueEv!.cue)).toBe(true);
     } finally {
       await client.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('paginates and searches past 200 turns, lists conversations with previews, and supports targeted slot/turn edits', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-history-'));
+    try {
+      const dummyClient = {
+        getContextUsage: () => ({ used: 0, size: 1000 }),
+        isRunning: () => false,
+        getActiveSessionId: () => null,
+      } as unknown as AcpClient;
+      const service = new CompanionService({
+        dataDir: dir,
+        client: dummyClient,
+        onEvent: () => {},
+      });
+      const log = new CompanionStoryLog(join(dir, 'companion'));
+      for (let i = 1; i <= 250; i++) {
+        log.appendTurn('kotone-default', {
+          turnId: `k-${i}`,
+          userName: 'プロデューサー',
+          userMessage: i === 5 ? 'Secret matcha recipe' : `Message ${i}`,
+          spokenText: `[cheerful]返信 ${i}`,
+          displayText: `Reply ${i}`,
+          mood: 'happy',
+          memorySummary: i === 5 ? 'Matcha note' : `Summary ${i}`,
+        });
+      }
+      log.appendTurn('idol-hski', {
+        turnId: 's-1',
+        userName: 'プロデューサー',
+        userMessage: 'Great run!',
+        spokenText: '[excited]当然よ！',
+        displayText: 'Of course!',
+        mood: 'happy',
+        memorySummary: 'Saki proud of run.',
+      });
+
+      const page1 = service.queryHistory({ cardId: 'kotone-default', limit: 100 });
+      expect(page1.totalTurns).toBe(250);
+      expect(page1.hasMore).toBe(true);
+      expect(page1.turns[0]?.index).toBe(151);
+      expect(page1.turns[99]?.index).toBe(250);
+
+      const page2 = service.queryHistory({ cardId: 'kotone-default', limit: 100, beforeIndex: 151 });
+      expect(page2.hasMore).toBe(true);
+      expect(page2.turns[0]?.index).toBe(51);
+      expect(page2.turns[99]?.index).toBe(150);
+
+      const page3 = service.queryHistory({ cardId: 'kotone-default', limit: 100, beforeIndex: 51 });
+      expect(page3.hasMore).toBe(false);
+      expect(page3.turns[0]?.index).toBe(1);
+      expect(page3.turns[49]?.index).toBe(50);
+
+      const search = service.queryHistory({ cardId: 'kotone-default', query: 'MATCHA' });
+      expect(search.matchedTurns).toBe(1);
+      expect(search.turns[0]?.turnId).toBe('k-5');
+
+      // Creating a slot on a non-active card with activate=false keeps active card untouched.
+      const created = service.createSlot({ cardId: 'idol-hski', activate: false });
+      expect(service.getSnapshot().card.id).toBe('kotone-default');
+      expect(created.cardId).toBe('idol-hski');
+
+      const convs = service.listAllConversations();
+      expect(convs).toHaveLength(16);
+      const topTwoIds = convs.slice(0, 2).map((c) => c.cardId);
+      expect(new Set(topTwoIds)).toEqual(new Set(['kotone-default', 'idol-hski']));
+      const kotoneConv = convs.find((c) => c.cardId === 'kotone-default');
+      expect(kotoneConv?.slots[0]?.preview).toBe('Reply 250');
+      const sakiConv = convs.find((c) => c.cardId === 'idol-hski');
+      expect(sakiConv?.slots).toHaveLength(2);
+
+      // Edit summary on Saki without switching away from Kotone.
+      service.editSummary('s-1', 'Updated Saki note', { cardId: 'idol-hski', slotId: 'default' });
+      expect(service.getSnapshot().card.id).toBe('kotone-default');
+      expect(service.queryHistory({ cardId: 'idol-hski' }).turns[0]?.memorySummary).toBe(
+        'Updated Saki note',
+      );
+
+      // Switch card + slot atomically.
+      service.switchSlot(created.slotId, 'idol-hski');
+      expect(service.getSnapshot().card.id).toBe('idol-hski');
+      expect(service.getSnapshot().activeSlotId).toBe(created.slotId);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

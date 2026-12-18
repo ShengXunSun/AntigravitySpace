@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   COMPANION_CUE_IDS,
   CUE_LABELS,
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
   IDOL_ROSTER,
   getAllowedCuesForIdol,
   getIdolByCardId,
@@ -30,6 +32,7 @@ import type {
   GakumasCacheStats,
   TtsConfigPatch,
 } from '../hooks/useCompanion.js';
+import { ensureModelOptions } from '../utils/modelLabels.js';
 
 export interface TweakPanelProps {
   readonly settings: CompanionSettings;
@@ -37,6 +40,8 @@ export interface TweakPanelProps {
   readonly models: readonly ModelOption[];
   readonly currentThoughtLevel: string;
   readonly thoughtLevels: readonly ModelOption[];
+  readonly companionModel?: string;
+  readonly companionThoughtLevel?: string;
   readonly channelPermissions: ChannelPermissions;
   readonly sessions: readonly SessionSummary[];
   readonly sessionId: string;
@@ -76,6 +81,9 @@ export interface TweakPanelProps {
   onRestartTtsServer?(): Promise<void>;
   onSetModel(model: string): void;
   onSetThoughtLevel(level: string): void;
+  onSetCompanionModel?(model: string): void;
+  onSetCompanionThoughtLevel?(level: string): void;
+  onOpenCompanionHistory?(): void;
   onUpdateChannelPermissions(patch: {
     readonly geminiTurbo?: boolean;
     readonly companionTurbo?: boolean;
@@ -1106,31 +1114,86 @@ export function TweakPanel(props: TweakPanelProps) {
 
         {tab === 'agent' && (
           <div className="control-group">
-            <label className="field-label">Model (via agy acp)</label>
-            <select
-              className="select-input"
-              value={props.currentModel}
-              onChange={(e) => props.onSetModel(e.target.value)}
-            >
-              {props.models.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            <div className="tts-section">
+              <label className="field-label" htmlFor="gemini-model-select">
+                Gemini Assistant (silent)
+              </label>
+              <select
+                id="gemini-model-select"
+                aria-label="Gemini Assistant model"
+                className="select-input"
+                value={props.currentModel}
+                onChange={(e) => props.onSetModel(e.target.value)}
+              >
+                {ensureModelOptions(props.models, props.currentModel).map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
 
-            <label className="field-label">Thinking level</label>
-            <select
-              className="select-input"
-              value={props.currentThoughtLevel}
-              onChange={(e) => props.onSetThoughtLevel(e.target.value)}
-            >
-              {props.thoughtLevels.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+              <label className="field-label" htmlFor="gemini-thought-select">
+                Thinking level
+              </label>
+              <select
+                id="gemini-thought-select"
+                aria-label="Gemini Assistant thinking level"
+                className="select-input"
+                value={props.currentThoughtLevel}
+                onChange={(e) => props.onSetThoughtLevel(e.target.value)}
+              >
+                {ensureModelOptions(props.thoughtLevels, props.currentThoughtLevel).map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="tts-section">
+              <label className="field-label" htmlFor="companion-model-select">
+                Character chat (all characters)
+              </label>
+              <select
+                id="companion-model-select"
+                aria-label="Character chat model"
+                className="select-input"
+                value={props.companionModel?.trim() || DEFAULT_AGENT_MODEL}
+                onChange={(e) => props.onSetCompanionModel?.(e.target.value)}
+              >
+                {ensureModelOptions(
+                  props.models,
+                  props.companionModel?.trim() || DEFAULT_AGENT_MODEL,
+                ).map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+
+              <label className="field-label" htmlFor="companion-thought-select">
+                Thinking level
+              </label>
+              <select
+                id="companion-thought-select"
+                aria-label="Character chat thinking level"
+                className="select-input"
+                value={props.companionThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL}
+                onChange={(e) => props.onSetCompanionThoughtLevel?.(e.target.value)}
+              >
+                {ensureModelOptions(
+                  props.thoughtLevels,
+                  props.companionThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL,
+                ).map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <p className="hint-text">
+                Both model choices are saved across restarts and session rotations.
+              </p>
+            </div>
 
             <div className="tts-section">
               <label className="field-label">Local permissions</label>
@@ -1183,6 +1246,15 @@ export function TweakPanel(props: TweakPanelProps) {
               <button type="button" className="btn-primary" onClick={props.onNewSession}>
                 New conversation
               </button>
+              {props.onOpenCompanionHistory && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={props.onOpenCompanionHistory}
+                >
+                  Character chat history
+                </button>
+              )}
               {props.canLogout && (
                 <button type="button" className="btn-secondary" onClick={props.onLogout}>
                   Sign out

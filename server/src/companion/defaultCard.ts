@@ -1,8 +1,10 @@
-import type {
-  CharacterProfile,
-  CompanionLiveState,
-  CompanionMemoryConfig,
-  UserPersona,
+import {
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
+  type CharacterProfile,
+  type CompanionLiveState,
+  type CompanionMemoryConfig,
+  type UserPersona,
 } from '@antigravity-space/shared';
 import { createDefaultIdolCard } from './idolCards.js';
 
@@ -34,6 +36,8 @@ export function createDefaultMemoryConfig(): CompanionMemoryConfig {
     lorebookTokenBudget: 2048,
     replyLanguage: 'ja_with_subtitle',
     subtitleLanguage: 'en',
+    model: DEFAULT_AGENT_MODEL,
+    thoughtLevel: DEFAULT_THOUGHT_LEVEL,
   };
 }
 

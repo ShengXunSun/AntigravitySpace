@@ -9,7 +9,8 @@ function createMockAcpProcess() {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const emitter = new EventEmitter();
-  const received: unknown[] = [];
+  const received: Array<{ id?: number; method?: string; params?: unknown; result?: unknown }> = [];
+  let sessionSeq = 0;
 
   let buffer = '';
   stdin.on('data', (chunk: Buffer) => {
@@ -24,27 +25,36 @@ function createMockAcpProcess() {
       if (msg.method === 'initialize') {
         stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }) + '\n');
       } else if (msg.method === 'session/new') {
+        sessionSeq += 1;
         stdout.write(
           JSON.stringify({
             jsonrpc: '2.0',
             id: msg.id,
             result: {
-              sessionId: 'sess-1',
+              sessionId: `sess-${sessionSeq}`,
               configOptions: [
                 {
                   id: 'model',
                   currentValue: 'gemini-4-hydrogen',
-                  options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }],
+                  options: [
+                    { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+                    { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+                  ],
                 },
                 {
                   id: 'thought_level',
                   currentValue: 'low',
-                  options: [{ value: 'low', name: 'Low' }],
+                  options: [
+                    { value: 'low', name: 'Low' },
+                    { value: 'high', name: 'High' },
+                  ],
                 },
               ],
             },
           }) + '\n',
         );
+      } else if (msg.method === 'session/set_config_option') {
+        stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
       } else if (msg.method === 'session/prompt') {
         stdout.write(
           JSON.stringify({
@@ -167,6 +177,44 @@ describe('AcpClient', () => {
     expect(
       events.some((e) => e.kind === 'companion_turn_complete' && e.stopReason === 'end_turn'),
     ).toBe(true);
+
+    await client.stop();
+  });
+
+  it('preserves preferred model and thinking level before session start and across createNewSession', async () => {
+    const mock = createMockAcpProcess();
+    let spawns = 0;
+    const client = new AcpClient({
+      cwd: process.cwd(),
+      channel: 'companion',
+      spawner: () => {
+        spawns += 1;
+        return mock.proc;
+      },
+      onEvent: () => {},
+    });
+
+    // Updating before start must not spawn agy and must record preferred values.
+    await client.setModel('gemini-4-neon');
+    await client.setThoughtLevel('high');
+    expect(spawns).toBe(0);
+    expect(client.getModelConfig()).toEqual({ model: 'gemini-4-neon', thoughtLevel: 'high' });
+
+    await client.start();
+    expect(client.getModelConfig()).toEqual({ model: 'gemini-4-neon', thoughtLevel: 'high' });
+
+    await client.createNewSession();
+    expect(client.getModelConfig()).toEqual({ model: 'gemini-4-neon', thoughtLevel: 'high' });
+
+    const setCalls = mock.received
+      .filter((m) => m.method === 'session/set_config_option')
+      .map((m) => m.params as { sessionId: string; configId: string; value: string });
+    expect(setCalls).toEqual([
+      { sessionId: 'sess-1', configId: 'model', value: 'gemini-4-neon' },
+      { sessionId: 'sess-1', configId: 'thought_level', value: 'high' },
+      { sessionId: 'sess-2', configId: 'model', value: 'gemini-4-neon' },
+      { sessionId: 'sess-2', configId: 'thought_level', value: 'high' },
+    ]);
 
     await client.stop();
   });

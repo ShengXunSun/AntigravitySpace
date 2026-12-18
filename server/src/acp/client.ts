@@ -11,6 +11,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   CompanionReplyStreamParser,
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_THOUGHT_LEVEL,
   getMoodCuesForIdol,
   pickCueFromPool,
   resolveVoiceForEmotion,
@@ -177,14 +179,14 @@ function extractConfigOptions(
   raw: unknown,
 ): {
   models: ModelOption[];
-  currentModel: string;
+  currentModel: string | null;
   thoughtLevels: ModelOption[];
-  currentThoughtLevel: string;
+  currentThoughtLevel: string | null;
 } {
   let models: ModelOption[] = [];
-  let currentModel = 'gemini-4-hydrogen';
+  let currentModel: string | null = null;
   let thoughtLevels: ModelOption[] = [];
-  let currentThoughtLevel = 'low';
+  let currentThoughtLevel: string | null = null;
 
   if (!Array.isArray(raw)) {
     return { models, currentModel, thoughtLevels, currentThoughtLevel };
@@ -204,10 +206,14 @@ function extractConfigOptions(
     }
     if (id === 'model') {
       models = parsedOptions;
-      if (typeof rec.currentValue === 'string') currentModel = rec.currentValue;
+      if (typeof rec.currentValue === 'string' && rec.currentValue.trim()) {
+        currentModel = rec.currentValue.trim();
+      }
     } else if (id === 'thought_level') {
       thoughtLevels = parsedOptions;
-      if (typeof rec.currentValue === 'string') currentThoughtLevel = rec.currentValue;
+      if (typeof rec.currentValue === 'string' && rec.currentValue.trim()) {
+        currentThoughtLevel = rec.currentValue.trim();
+      }
     }
   }
 
@@ -240,9 +246,11 @@ export class AcpClient {
   private activeTurnId: string | null = null;
   private tierName = 'Antigravity';
   private models: ModelOption[] = [];
-  private currentModel = 'gemini-4-hydrogen';
+  private preferredModel: string;
+  private currentModel: string;
   private thoughtLevels: ModelOption[] = [];
-  private currentThoughtLevel = 'low';
+  private preferredThoughtLevel: string;
+  private currentThoughtLevel: string;
   private capabilities = { gcalendar: false, gdrive: false, schedule: false };
   private authMethods: AuthMethod[] = [];
   private canLogout = false;
@@ -286,6 +294,10 @@ export class AcpClient {
       options.systemPromptAppend ??
       (this.channel === 'gemini' ? GEMINI_SYSTEM_PROMPT : '');
     this.autoApproveAll = Boolean(options.autoApproveAll);
+    this.preferredModel = options.defaultModel?.trim() || DEFAULT_AGENT_MODEL;
+    this.currentModel = this.preferredModel;
+    this.preferredThoughtLevel = options.defaultThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL;
+    this.currentThoughtLevel = this.preferredThoughtLevel;
   }
 
   public getChannel(): ChatChannel {
@@ -306,6 +318,31 @@ export class AcpClient {
 
   public setActiveIdolId(idolId: string | null): void {
     this.activeIdolId = idolId && idolId.trim() ? idolId.trim() : null;
+  }
+
+  public setPreferredModel(model: string): void {
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    this.preferredModel = trimmed;
+    if (!this.activeSessionId) {
+      this.currentModel = trimmed;
+    }
+  }
+
+  public setPreferredThoughtLevel(thoughtLevel: string): void {
+    const trimmed = thoughtLevel.trim();
+    if (!trimmed) return;
+    this.preferredThoughtLevel = trimmed;
+    if (!this.activeSessionId) {
+      this.currentThoughtLevel = trimmed;
+    }
+  }
+
+  public getModelConfig(): { readonly model: string; readonly thoughtLevel: string } {
+    return {
+      model: this.currentModel,
+      thoughtLevel: this.currentThoughtLevel,
+    };
   }
 
   public setAutoApproveAll(enabled: boolean): void {
@@ -575,9 +612,9 @@ export class AcpClient {
 
     const cfg = extractConfigOptions(rec?.configOptions);
     if (cfg.models.length > 0) this.models = cfg.models;
-    this.currentModel = cfg.currentModel;
+    if (cfg.currentModel !== null) this.currentModel = cfg.currentModel;
     if (cfg.thoughtLevels.length > 0) this.thoughtLevels = cfg.thoughtLevels;
-    this.currentThoughtLevel = cfg.currentThoughtLevel;
+    if (cfg.currentThoughtLevel !== null) this.currentThoughtLevel = cfg.currentThoughtLevel;
 
     const meta = asRecord(rec?._meta);
     const agyMeta = asRecord(meta?.antigravity);
@@ -586,16 +623,18 @@ export class AcpClient {
       this.tierName = tier.name;
     }
 
-    const desiredModel = this.options.defaultModel ?? 'gemini-4-hydrogen';
+    const desiredModel = this.preferredModel;
     if (
+      desiredModel &&
       this.models.some((m) => m.value === desiredModel) &&
       this.currentModel !== desiredModel
     ) {
       await this.setModel(desiredModel);
     }
 
-    const desiredThought = this.options.defaultThoughtLevel ?? 'low';
+    const desiredThought = this.preferredThoughtLevel;
     if (
+      desiredThought &&
       this.thoughtLevels.some((t) => t.value === desiredThought) &&
       this.currentThoughtLevel !== desiredThought
     ) {
@@ -678,23 +717,35 @@ export class AcpClient {
   }
 
   public async setModel(model: string): Promise<void> {
-    if (!this.activeSessionId) return;
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    this.preferredModel = trimmed;
+    if (!this.activeSessionId || !this.proc || this.procExited) {
+      this.currentModel = trimmed;
+      return;
+    }
     await this.rpc('session/set_config_option', {
       sessionId: this.activeSessionId,
       configId: 'model',
-      value: model,
+      value: trimmed,
     });
-    this.currentModel = model;
+    this.currentModel = trimmed;
   }
 
   public async setThoughtLevel(thoughtLevel: string): Promise<void> {
-    if (!this.activeSessionId) return;
+    const trimmed = thoughtLevel.trim();
+    if (!trimmed) return;
+    this.preferredThoughtLevel = trimmed;
+    if (!this.activeSessionId || !this.proc || this.procExited) {
+      this.currentThoughtLevel = trimmed;
+      return;
+    }
     await this.rpc('session/set_config_option', {
       sessionId: this.activeSessionId,
       configId: 'thought_level',
-      value: thoughtLevel,
+      value: trimmed,
     });
-    this.currentThoughtLevel = thoughtLevel;
+    this.currentThoughtLevel = trimmed;
   }
 
   public getReadySnapshot(
@@ -1312,9 +1363,9 @@ export class AcpClient {
     if (kind === 'config_option_update') {
       const cfg = extractConfigOptions(update.configOptions);
       if (cfg.models.length > 0) this.models = cfg.models;
-      this.currentModel = cfg.currentModel;
+      if (cfg.currentModel !== null) this.currentModel = cfg.currentModel;
       if (cfg.thoughtLevels.length > 0) this.thoughtLevels = cfg.thoughtLevels;
-      this.currentThoughtLevel = cfg.currentThoughtLevel;
+      if (cfg.currentThoughtLevel !== null) this.currentThoughtLevel = cfg.currentThoughtLevel;
       return;
     }
 

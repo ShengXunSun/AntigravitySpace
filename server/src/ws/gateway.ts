@@ -13,6 +13,7 @@ import {
 } from '@antigravity-space/shared';
 import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
 import { CompanionSessionStore } from '../acp/companionSessions.js';
+import { ModelPrefsStore } from '../acp/modelPrefsStore.js';
 import { PermissionsStore } from '../acp/permissionsStore.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import { CompanionService } from '../companion/companionService.js';
@@ -151,6 +152,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   };
 
   let acp: AcpClient | null = null;
+  let companion: CompanionService | null = null;
 
   const loops = new LoopRunner({
     dataDir: options.dataDir,
@@ -368,6 +370,50 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       return;
     }
 
+    if (urlPath === '/api/companion/conversations' && req.method === 'GET') {
+      const conversations = companion ? companion.listAllConversations() : [];
+      sendJson(res, 200, { conversations }, cors);
+      return;
+    }
+
+    if (urlPath === '/api/companion/history' && req.method === 'GET') {
+      const parsedUrl = new URL(rawUrl, 'http://127.0.0.1');
+      const rawCardId = parsedUrl.searchParams.get('cardId')?.trim() || undefined;
+      const rawSlotId = parsedUrl.searchParams.get('slotId')?.trim() || undefined;
+      const rawQuery = parsedUrl.searchParams.get('q') ?? undefined;
+      const rawLimit = parsedUrl.searchParams.get('limit');
+      const rawBefore = parsedUrl.searchParams.get('before');
+      const isSafeKey = (v: string) =>
+        v.length > 0 && v.length <= 120 && !/[\\/\0]/.test(v) && !v.includes('..');
+      if ((rawCardId && !isSafeKey(rawCardId)) || (rawSlotId && !isSafeKey(rawSlotId))) {
+        sendJson(res, 400, { error: 'Invalid cardId or slotId' }, cors);
+        return;
+      }
+      const limit = rawLimit !== null && rawLimit.trim() !== '' ? Number(rawLimit) : undefined;
+      const beforeIndex =
+        rawBefore !== null && rawBefore.trim() !== '' ? Number(rawBefore) : undefined;
+      if (
+        (limit !== undefined && (!Number.isFinite(limit) || limit < 1)) ||
+        (beforeIndex !== undefined && (!Number.isFinite(beforeIndex) || beforeIndex < 1))
+      ) {
+        sendJson(res, 400, { error: 'Invalid pagination parameter' }, cors);
+        return;
+      }
+      if (!companion) {
+        sendJson(res, 503, { error: 'Companion service unavailable' }, cors);
+        return;
+      }
+      const page = companion.queryHistory({
+        cardId: rawCardId,
+        slotId: rawSlotId,
+        limit,
+        beforeIndex,
+        query: rawQuery,
+      });
+      sendJson(res, 200, page, cors);
+      return;
+    }
+
     if (urlPath === '/api/automations/preview-cron' && req.method === 'POST') {
       try {
         const body = JSON.parse((await readBody(req, 16_384)).toString('utf8')) as {
@@ -495,6 +541,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   const permissionsStore = new PermissionsStore(options.dataDir);
   const initialPermissions = permissionsStore.get();
+  const modelPrefsStore = new ModelPrefsStore(options.dataDir);
+  const initialModelPrefs = modelPrefsStore.get();
   const sharedAutoApproveMcpServers = [
     {
       serverName: SPACE_DAILY_MCP_SERVER_NAME,
@@ -530,6 +578,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     systemPromptAppend: GEMINI_SYSTEM_PROMPT,
     enableSpeechParser: false,
     autoApproveAll: initialPermissions.geminiTurbo,
+    defaultModel: initialModelPrefs.geminiModel,
+    defaultThoughtLevel: initialModelPrefs.geminiThoughtLevel,
     spawner: options.acpSpawner,
     autoApproveMcpServers: sharedAutoApproveMcpServers,
     mcpServers: sharedMcpServers,
@@ -567,6 +617,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     onEvent: broadcast,
     getDailySummary: () => spaceService.getCachedTodaySummary(),
   });
+  companion = companionService;
 
   const refreshPlugins = async (): Promise<CliPluginSummary[]> => {
     if (options.acpSpawner) return cachedPlugins;
@@ -758,13 +809,19 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             companionService.deleteMemory(cmd.id);
             break;
           case 'companion_save_config':
-            companionService.saveConfig(cmd.patch);
+            await companionService.saveConfig(cmd.patch);
             break;
           case 'companion_edit_summary':
-            companionService.editSummary(cmd.turnId, cmd.summary);
+            companionService.editSummary(cmd.turnId, cmd.summary, {
+              cardId: cmd.cardId,
+              slotId: cmd.slotId,
+            });
             break;
           case 'companion_rollback':
-            companionService.rollback(cmd.turnId, cmd.inclusive);
+            companionService.rollback(cmd.turnId, cmd.inclusive, {
+              cardId: cmd.cardId,
+              slotId: cmd.slotId,
+            });
             break;
           case 'companion_import_card':
             companionService.importCard({
@@ -774,13 +831,13 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             });
             break;
           case 'companion_create_slot':
-            companionService.createSlot();
+            companionService.createSlot({ cardId: cmd.cardId, activate: cmd.activate });
             break;
           case 'companion_switch_slot':
-            companionService.switchSlot(cmd.slotId);
+            companionService.switchSlot(cmd.slotId, cmd.cardId);
             break;
           case 'companion_delete_slot':
-            companionService.deleteSlot(cmd.slotId);
+            companionService.deleteSlot(cmd.slotId, cmd.cardId);
             break;
           case 'companion_rotate_session':
             await companionService.rotateNow();
@@ -798,12 +855,14 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             break;
           }
           case 'set_model': {
+            modelPrefsStore.update({ geminiModel: cmd.model });
             await acpClient.setModel(cmd.model);
             const sList = await listTitledSessions();
             broadcast({ ...acpClient.getReadySnapshot([...loops.getAll()], cachedQuota), sessions: sList });
             break;
           }
           case 'set_thought_level': {
+            modelPrefsStore.update({ geminiThoughtLevel: cmd.thoughtLevel });
             await acpClient.setThoughtLevel(cmd.thoughtLevel);
             const sList = await listTitledSessions();
             broadcast({ ...acpClient.getReadySnapshot([...loops.getAll()], cachedQuota), sessions: sList });

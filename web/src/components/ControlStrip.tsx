@@ -1,4 +1,5 @@
 import type { ContextUsage, ModelOption, PlanQuota } from '@antigravity-space/shared';
+import { ensureModelOptions } from '../utils/modelLabels.js';
 
 export interface ControlStripProps {
   readonly currentModel: string;
@@ -66,6 +67,9 @@ export function ControlStrip(props: ControlStripProps) {
   const quotaColor =
     primaryFrac <= 0.15 ? '#f87171' : primaryFrac <= 0.35 ? '#fbbf24' : '#34d399';
 
+  const modelOptions = ensureModelOptions(props.models, props.currentModel);
+  const thoughtOptions = ensureModelOptions(props.thoughtLevels, props.currentThoughtLevel);
+
   return (
     <div
       className="control-strip"
@@ -76,36 +80,28 @@ export function ControlStrip(props: ControlStripProps) {
       <div className="control-strip-selectors">
         <select
           className="compact-select"
-          aria-label="Model"
+          aria-label="Gemini Assistant model"
           value={props.currentModel}
           onChange={(e) => props.onSetModel(e.target.value)}
         >
-          {props.models.length === 0 ? (
-            <option value={props.currentModel}>{props.currentModel}</option>
-          ) : (
-            props.models.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.name}
-              </option>
-            ))
-          )}
+          {modelOptions.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.name}
+            </option>
+          ))}
         </select>
 
         <select
           className="compact-select thinking-select"
-          aria-label="Thinking level"
+          aria-label="Gemini Assistant thinking level"
           value={props.currentThoughtLevel}
           onChange={(e) => props.onSetThoughtLevel(e.target.value)}
         >
-          {props.thoughtLevels.length === 0 ? (
-            <option value={props.currentThoughtLevel}>Think: {props.currentThoughtLevel}</option>
-          ) : (
-            props.thoughtLevels.map((t) => (
-              <option key={t.value} value={t.value}>
-                Think: {t.name}
-              </option>
-            ))
-          )}
+          {thoughtOptions.map((t) => (
+            <option key={t.value} value={t.value}>
+              Think: {t.name}
+            </option>
+          ))}
         </select>
       </div>
 

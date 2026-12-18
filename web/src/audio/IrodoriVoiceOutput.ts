@@ -241,6 +241,9 @@ export class IrodoriVoiceOutput implements VoiceOutput {
     if (gen !== this.generation || arrayBuffer.byteLength === 0) return;
     const ctx = this.ensureAudioContext();
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => undefined);
+    }
     if (gen !== this.generation || !this.gainNode) return;
 
     this.stopActiveSource();

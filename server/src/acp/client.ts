@@ -280,6 +280,7 @@ export class AcpClient {
   } | null = null;
   private turnQueue: Promise<void> = Promise.resolve();
   private capturingBuffer: string[] | null = null;
+  private backgroundSessionId: string | null = null;
   private lastUserPrompt = '';
   private readonly mirroredScheduleCallIds = new Set<string>();
   private stopping = false;
@@ -806,99 +807,144 @@ export class AcpClient {
       readonly sessionId?: string | null;
       readonly reuseSession?: boolean;
       readonly model?: string;
+      readonly thoughtLevel?: string;
+      readonly disableMcp?: boolean;
+      readonly systemPromptAppend?: string;
+      readonly preserveTags?: boolean;
+      readonly timeoutMs?: number;
+      readonly onSessionCreated?: (sessionId: string) => void;
     },
   ): Promise<{ readonly output: string; readonly sessionId: string; readonly model: string }> {
     let outcome = { output: '', sessionId: opts?.sessionId ?? '', model: opts?.model || this.currentModel };
+    const promptTimeoutMs = Math.max(1_000, Math.min(180_000, Math.trunc(opts?.timeoutMs ?? 180_000)));
+    const systemAppend =
+      opts?.systemPromptAppend ??
+      'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.';
     const task = this.turnQueue.then(async () => {
       if (!this.proc) await this.start();
       let bgSessionId = opts?.reuseSession && opts.sessionId ? opts.sessionId : '';
       let createdNew = false;
 
       const openFresh = async (): Promise<string> => {
-        const rawSession = await this.rpc('session/new', {
-          cwd: this.options.cwd,
-          mcpServers: this.getMcpServersPayload(),
-          _meta: {
-            antigravity: {
-              systemPrompt: {
-                append:
-                  'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.',
-              },
-            },
+        const rawSession = await this.rpc(
+          'session/new',
+          {
+            cwd: this.options.cwd,
+            mcpServers: opts?.disableMcp ? [] : this.getMcpServersPayload(),
+            ...(systemAppend.trim().length > 0
+              ? {
+                  _meta: {
+                    antigravity: {
+                      systemPrompt: {
+                        append: systemAppend,
+                      },
+                    },
+                  },
+                }
+              : {}),
           },
-        });
+          Math.min(promptTimeoutMs, 15_000),
+        );
         const rec = asRecord(rawSession);
         const sid = typeof rec?.sessionId === 'string' ? rec.sessionId : '';
         if (!sid) {
           throw new Error('Failed to create background ACP session');
         }
+        opts?.onSessionCreated?.(sid);
         return sid;
       };
 
-      if (!bgSessionId) {
-        bgSessionId = await openFresh();
-        createdNew = true;
-      }
-
-      const desiredModel = opts?.model?.trim() || '';
-      if (desiredModel) {
-        await this.rpc('session/set_config_option', {
-          sessionId: bgSessionId,
-          configId: 'model',
-          value: desiredModel,
-        }).catch(() => undefined);
-      }
+      const applySessionConfig = async (sid: string): Promise<void> => {
+        const desiredModel = opts?.model?.trim() || '';
+        if (desiredModel) {
+          await this.rpc(
+            'session/set_config_option',
+            {
+              sessionId: sid,
+              configId: 'model',
+              value: desiredModel,
+            },
+            Math.min(promptTimeoutMs, 5_000),
+          ).catch(() => undefined);
+        }
+        const desiredThought = opts?.thoughtLevel?.trim() || '';
+        if (desiredThought) {
+          await this.rpc(
+            'session/set_config_option',
+            {
+              sessionId: sid,
+              configId: 'thought_level',
+              value: desiredThought,
+            },
+            Math.min(promptTimeoutMs, 5_000),
+          ).catch(() => undefined);
+        }
+      };
 
       const prevCapture = this.capturingBuffer;
+      const prevBgSession = this.backgroundSessionId;
       const chunks: string[] = [];
-      this.capturingBuffer = chunks;
       try {
+        if (!bgSessionId) {
+          bgSessionId = await openFresh();
+          createdNew = true;
+        }
+        this.backgroundSessionId = bgSessionId;
+        await applySessionConfig(bgSessionId);
+        this.capturingBuffer = chunks;
+
+        const runPromptOnce = async (sid: string): Promise<void> => {
+          try {
+            await this.rpc(
+              'session/prompt',
+              {
+                sessionId: sid,
+                prompt: [{ type: 'text', text: promptText }],
+              },
+              promptTimeoutMs,
+            );
+          } catch (err) {
+            if (this.proc && !this.procExited) {
+              try {
+                this.writeRaw({
+                  jsonrpc: '2.0',
+                  method: 'session/cancel',
+                  params: { sessionId: sid },
+                });
+              } catch {
+                // Ignore cancel failure on closing transport
+              }
+            }
+            throw err;
+          }
+        };
+
         try {
-          await this.rpc(
-            'session/prompt',
-            {
-              sessionId: bgSessionId,
-              prompt: [{ type: 'text', text: promptText }],
-            },
-            180_000,
-          );
+          await runPromptOnce(bgSessionId);
         } catch (err) {
           if (!createdNew && opts?.reuseSession) {
             chunks.length = 0;
             bgSessionId = await openFresh();
             createdNew = true;
-            if (desiredModel) {
-              await this.rpc('session/set_config_option', {
-                sessionId: bgSessionId,
-                configId: 'model',
-                value: desiredModel,
-              }).catch(() => undefined);
-            }
-            await this.rpc(
-              'session/prompt',
-              {
-                sessionId: bgSessionId,
-                prompt: [{ type: 'text', text: promptText }],
-              },
-              180_000,
-            );
+            this.backgroundSessionId = bgSessionId;
+            await applySessionConfig(bgSessionId);
+            await runPromptOnce(bgSessionId);
           } else {
             throw err;
           }
         }
-        const output = chunks
-          .join('')
-          .replace(/\[mood:[a-z]+\]\s*/gi, '')
-          .trim();
+        const joined = chunks.join('');
+        const output = (opts?.preserveTags ? joined : joined.replace(/\[mood:[a-z]+\]\s*/gi, '')).trim();
         outcome = {
           output,
           sessionId: bgSessionId,
-          model: desiredModel || this.currentModel,
+          model: opts?.model?.trim() || this.currentModel,
         };
       } finally {
         this.capturingBuffer = prevCapture;
-        if (!opts?.reuseSession) {
-          await this.rpc('session/close', { sessionId: bgSessionId }).catch(() => undefined);
+        this.backgroundSessionId = prevBgSession;
+        if (bgSessionId && !opts?.reuseSession) {
+          await this.rpc('session/close', { sessionId: bgSessionId }, 2_000).catch(() => undefined);
         }
       }
     });
@@ -1361,6 +1407,9 @@ export class AcpClient {
     }
 
     if (kind === 'config_option_update') {
+      if (this.backgroundSessionId !== null && sessionId === this.backgroundSessionId) {
+        return;
+      }
       const cfg = extractConfigOptions(update.configOptions);
       if (cfg.models.length > 0) this.models = cfg.models;
       if (cfg.currentModel !== null) this.currentModel = cfg.currentModel;
@@ -1370,6 +1419,9 @@ export class AcpClient {
     }
 
     if (kind === 'usage_update') {
+      if (this.backgroundSessionId !== null && sessionId === this.backgroundSessionId) {
+        return;
+      }
       if (typeof update.used === 'number') {
         this.usedTokens = update.used;
         this.contextUsage = { ...this.contextUsage, used: update.used };

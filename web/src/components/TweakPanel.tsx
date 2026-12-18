@@ -84,6 +84,7 @@ export interface TweakPanelProps {
   onSetCompanionModel?(model: string): void;
   onSetCompanionThoughtLevel?(level: string): void;
   onOpenCompanionHistory?(): void;
+  onOpenCalendarReminders?(): void;
   onUpdateChannelPermissions(patch: {
     readonly geminiTurbo?: boolean;
     readonly companionTurbo?: boolean;
@@ -1253,6 +1254,15 @@ export function TweakPanel(props: TweakPanelProps) {
                   onClick={props.onOpenCompanionHistory}
                 >
                   Character chat history
+                </button>
+              )}
+              {props.onOpenCalendarReminders && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={props.onOpenCalendarReminders}
+                >
+                  Calendar reminders
                 </button>
               )}
               {props.canLogout && (

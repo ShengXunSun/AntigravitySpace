@@ -161,7 +161,10 @@ export class SpaceService {
     return [...results];
   }
 
-  public async syncCalendarFromGoogle(date?: string): Promise<SpaceSnapshot> {
+  public async syncCalendarFromGoogle(
+    date?: string,
+    opts?: { readonly emit?: boolean },
+  ): Promise<SpaceSnapshot> {
     if (!this.calendarApis || (this.isCalendarConnected && !this.isCalendarConnected())) {
       throw new Error('Google Calendar is not connected. Open Plugins and connect Google Calendar first.');
     }
@@ -172,22 +175,25 @@ export class SpaceService {
       date: targetDate,
       timezone: state.settings.timezone,
     });
-    return this.syncCalendarEvents(targetDate, events);
+    return this.syncCalendarEvents(targetDate, events, opts);
   }
 
   public async syncCalendarEvents(
     date: string,
     events: readonly CalendarEventInput[],
+    opts?: { readonly emit?: boolean },
   ): Promise<SpaceSnapshot> {
-    return this.mutate(
-      {
-        kind: 'sync_calendar',
-        date,
-        events: [...events],
-        syncedAt: this.now().toISOString(),
-      },
+    const mutation = SpaceMutationSchema.parse({
+      kind: 'sync_calendar',
       date,
-    );
+      events: [...events],
+      syncedAt: this.now().toISOString(),
+    });
+    if (opts?.emit === false) {
+      await this.store.mutate(mutation, this.now().toISOString());
+      return this.getSnapshot(date);
+    }
+    return this.mutate(mutation, date);
   }
 
   private updateCachedSummary(snapshot: SpaceSnapshot): void {

@@ -25,6 +25,7 @@ export interface WorkspaceMcpHandlerOptions {
   readonly apis: GoogleWorkspaceApis;
   readonly authToken?: string;
   readonly version?: string;
+  readonly onCalendarMutated?: () => void;
 }
 
 const JsonRpcRequestSchema = z.object({
@@ -598,6 +599,13 @@ export function createWorkspaceMcpHandler(
 
       try {
         const result = await dispatchWorkspaceTool(toolName, rawArgs, options.auth, options.apis);
+        if (
+          toolName === 'gcal_create_event' ||
+          toolName === 'gcal_update_event' ||
+          toolName === 'gcal_delete_event'
+        ) {
+          options.onCalendarMutated?.();
+        }
         sendRpcJson(res, 200, { jsonrpc: '2.0', id: msg.id, result: toolResult(result) });
         return;
       } catch (err) {

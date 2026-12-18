@@ -4,10 +4,21 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { Cron } from 'croner';
+import {
+  formatLocalDate,
+  formatLocalHHmm,
+  parseTimeToMinutes,
+} from '@daily-space/core';
 import {
   ClientCommandSchema,
+  getIdolByCardId,
+  getIdolById,
+  getIdolVoiceBase,
+  makeCalendarOccurrenceKey,
   type CliPluginSummary,
   type PlanQuota,
+  type ReminderSettings,
   type ServerEvent,
   type SessionSummary,
 } from '@antigravity-space/shared';
@@ -17,6 +28,7 @@ import { ModelPrefsStore } from '../acp/modelPrefsStore.js';
 import { PermissionsStore } from '../acp/permissionsStore.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import { CompanionService } from '../companion/companionService.js';
+import { generateReminderSpeech } from '../companion/reminderSpeech.js';
 import {
   installAgyPlugin,
   listAgyPlugins,
@@ -45,7 +57,14 @@ import {
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
 import { LoopRunner, previewCronRuns } from '../scheduler/loopRunner.js';
+import {
+  formatReminderMessage,
+  type DueCalendarReminder,
+  type DueReminder,
+} from '../scheduler/evaluator.js';
+import { shiftLocalDate } from '../scheduler/reminderLog.js';
 import { ReminderRunner } from '../scheduler/reminderRunner.js';
+import { ReminderSettingsStore } from '../scheduler/reminderSettingsStore.js';
 import { SpaceService } from '../space/spaceService.js';
 import { IrodoriLauncher } from '../tts/irodoriLauncher.js';
 import { TtsConfigStore } from '../tts/ttsConfigStore.js';
@@ -55,6 +74,18 @@ import { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 import type { SecretBox } from '../workspace/secretBox.js';
 import { buildCorsHeaders, isAllowedOrigin } from './originGuard.js';
 
+export interface ReminderNotifyPayload {
+  readonly key: string;
+  readonly occurrenceKey: string;
+  readonly title: string;
+  readonly body: string;
+  readonly subtitle: string;
+  readonly characterName: string;
+  readonly remainingLeadMinutes: readonly number[];
+  readonly willSpeak: boolean;
+  readonly isTest: boolean;
+}
+
 export interface BridgeServerOptions {
   readonly port: number;
   readonly cwd: string;
@@ -62,7 +93,7 @@ export interface BridgeServerOptions {
   readonly webDistDir?: string;
   readonly secretBox?: SecretBox;
   readonly allowDevOrigin?: boolean;
-  readonly onReminderNotify?: (notification: { readonly title: string; readonly body: string }) => void;
+  readonly onReminderNotify?: (notification: ReminderNotifyPayload) => void;
   readonly acpSpawner?: AcpSpawner;
   readonly companionAcpSpawner?: AcpSpawner;
   readonly gakumasExtraReadRoots?: readonly string[];
@@ -73,6 +104,7 @@ export interface BridgeServerOptions {
 export interface RunningBridge {
   readonly port: number;
   readonly url: string;
+  setReminderMuted(occurrenceKey: string, muted: boolean): Promise<void>;
   close(): Promise<void>;
   forceStopSync(): void;
 }
@@ -169,14 +201,25 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   await companionSessions.load();
   await loops.init();
 
+  let wasCalendarConnected = false;
+  let scheduleCalendarSync: (delayMs?: number) => void = () => undefined;
+
   const workspaceAuth = new GoogleWorkspaceAuth({
     dataDir: options.dataDir,
     secretBox: options.secretBox,
     onChange: (workspace) => {
       broadcast({ kind: 'workspace_updated', workspace });
+      const nowConnected = workspace.services.some((s) => s.id === 'gcalendar' && s.connected);
+      if (nowConnected && !wasCalendarConnected) {
+        scheduleCalendarSync(500);
+      }
+      wasCalendarConnected = nowConnected;
     },
   });
   await workspaceAuth.init();
+  wasCalendarConnected = workspaceAuth
+    .getStatus()
+    .services.some((s) => s.id === 'gcalendar' && s.connected);
   const workspaceApis = new GoogleWorkspaceApis(workspaceAuth);
 
   const mcpToken = randomBytes(24).toString('hex');
@@ -190,6 +233,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     apis: workspaceApis,
     authToken: mcpToken,
     version: '2.0.0',
+    onCalendarMutated: () => {
+      scheduleCalendarSync(1_500);
+    },
   });
 
   const spaceService = new SpaceService({
@@ -250,23 +296,121 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   });
   const handleGakumasRoute = createGakumasRoutesHandler(gakumasCache);
 
+  const reminderSettingsStore = new ReminderSettingsStore(options.dataDir);
+  let closed = false;
+  let dispatchReminder: (params: {
+    readonly title: string;
+    readonly body: string;
+    readonly reminder: DueReminder;
+    readonly isTest?: boolean;
+  }) => Promise<void> = async () => undefined;
+
   const reminderRunner = new ReminderRunner({
     store: spaceService.store,
     logDir: join(options.dataDir, 'reminders'),
-    onNotify: ({ title, body, reminder }) => {
+    getSettings: () => reminderSettingsStore.get(),
+    onMutedChange: (mutedKeys) => {
       broadcast({
-        kind: 'space_reminder_fired',
-        key: reminder.key,
-        title,
-        body,
-        firedAt: new Date().toISOString(),
+        kind: 'space_reminder_state',
+        settings: reminderSettingsStore.get(),
+        mutedKeys,
       });
-      options.onReminderNotify?.({ title, body });
+    },
+    onNotify: ({ title, body, reminder }) => {
+      void dispatchReminder({ title, body, reminder, isTest: false }).catch((err: unknown) => {
+        logEvent('warn', 'reminder_dispatch_failed', { error: String(err), key: reminder.key });
+      });
     },
   });
-  if (!options.acpSpawner) {
-    reminderRunner.start();
-  }
+  await reminderRunner.init();
+
+  let calendarSyncCron: Cron | null = null;
+  let calendarSyncIntervalActive = 0;
+  let calendarSyncDebounce: NodeJS.Timeout | null = null;
+  let calendarSyncInFlight = false;
+  let calendarSyncFailStreak = 0;
+
+  const stopCalendarSync = (): void => {
+    if (calendarSyncDebounce) {
+      clearTimeout(calendarSyncDebounce);
+      calendarSyncDebounce = null;
+    }
+    if (calendarSyncCron) {
+      calendarSyncCron.stop();
+      calendarSyncCron = null;
+      calendarSyncIntervalActive = 0;
+    }
+  };
+
+  const runCalendarSync = async (tickAfter: boolean): Promise<void> => {
+    if (closed || options.acpSpawner || calendarSyncInFlight) return;
+    const settings = reminderSettingsStore.get();
+    if (!settings.enabled || !settings.calendarEnabled) return;
+    const connected = workspaceAuth
+      .getStatus()
+      .services.some((s) => s.id === 'gcalendar' && s.connected);
+    if (!connected) return;
+
+    calendarSyncInFlight = true;
+    try {
+      await spaceService.syncCalendarFromGoogle();
+      const state = await spaceService.store.loadState();
+      const tz = state.settings.timezone;
+      const now = new Date();
+      const today = formatLocalDate(now, tz);
+      const nowMin = parseTimeToMinutes(formatLocalHHmm(now, tz));
+      const maxLead = settings.leadMinutes.length > 0 ? Math.max(...settings.leadMinutes) : 0;
+      if (nowMin + Math.max(maxLead, 60) >= 24 * 60) {
+        const tomorrow = shiftLocalDate(today, 1);
+        await spaceService.syncCalendarFromGoogle(tomorrow, { emit: false }).catch(() => undefined);
+      }
+      calendarSyncFailStreak = 0;
+      if (tickAfter && !closed) {
+        await reminderRunner.tick().catch(() => undefined);
+      }
+    } catch (err) {
+      calendarSyncFailStreak += 1;
+      if (calendarSyncFailStreak === 1) {
+        logEvent('warn', 'calendar_reminder_sync_failed', { error: String(err) });
+      }
+    } finally {
+      calendarSyncInFlight = false;
+    }
+  };
+
+  const ensureCalendarSyncSchedule = (settings: ReminderSettings): void => {
+    if (closed || options.acpSpawner) return;
+    const shouldRun = settings.enabled && settings.calendarEnabled;
+    if (!shouldRun) {
+      if (calendarSyncCron) {
+        calendarSyncCron.stop();
+        calendarSyncCron = null;
+        calendarSyncIntervalActive = 0;
+      }
+      return;
+    }
+    const interval = Math.max(1, Math.min(60, Math.trunc(settings.syncIntervalMinutes)));
+    if (calendarSyncCron && calendarSyncIntervalActive === interval) return;
+    if (calendarSyncCron) {
+      calendarSyncCron.stop();
+      calendarSyncCron = null;
+    }
+    const expr = interval >= 60 ? '0 * * * *' : `*/${interval} * * * *`;
+    calendarSyncIntervalActive = interval;
+    calendarSyncCron = new Cron(expr, () => {
+      void runCalendarSync(false);
+    });
+  };
+
+  scheduleCalendarSync = (delayMs = 1_500): void => {
+    if (closed || options.acpSpawner) return;
+    if (calendarSyncDebounce) clearTimeout(calendarSyncDebounce);
+    calendarSyncDebounce = setTimeout(() => {
+      calendarSyncDebounce = null;
+      void runCalendarSync(true);
+    }, Math.max(100, delayMs));
+    calendarSyncDebounce.unref?.();
+  };
 
   const mirrorFallbackSchedule = async (call: DetectedScheduleCall): Promise<void> => {
     const existing = loops.findMatching(call.cron, call.prompt);
@@ -619,6 +763,88 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   });
   companion = companionService;
 
+  const trackBackgroundSession = (sessionId: string): void => {
+    void companionSessions.add(sessionId).catch((err: unknown) => {
+      logEvent('warn', 'companion_session_save_failed', { error: String(err) });
+    });
+  };
+
+  dispatchReminder = async ({ title, body, reminder, isTest = false }) => {
+    if (closed) return;
+    const settings = reminderSettingsStore.get();
+    const compSnap = companionService.getSnapshot();
+    const card = compSnap.card;
+    const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+    const characterName = roster?.shortName ?? card.name;
+    const ttsCfg = ttsStore.getPublicConfig();
+    const voiceBase = getIdolVoiceBase(card);
+    const willSpeak = Boolean(
+      settings.speakInCharacter &&
+        ttsCfg.provider !== 'off' &&
+        ttsCfg.voice.trim().length > 0 &&
+        voiceBase !== null,
+    );
+
+    const speechClient = options.acpSpawner
+      ? null
+      : companionClient.isRunning()
+        ? companionClient
+        : acpClient.isRunning()
+          ? acpClient
+          : null;
+
+    const speech = await generateReminderSpeech({
+      reminder,
+      card,
+      speechMode: settings.speechMode,
+      subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+      model: compSnap.config.model,
+      client: speechClient,
+      onSessionCreated: trackBackgroundSession,
+    });
+
+    if (closed) return;
+    broadcast({
+      kind: 'space_reminder_fired',
+      key: reminder.key,
+      occurrenceKey: reminder.occurrenceKey,
+      source: reminder.source,
+      eventTitle: reminder.eventTitle,
+      minutesUntilStart: reminder.minutesUntilStart,
+      remainingLeadMinutes: [...reminder.remainingLeadMinutes],
+      title,
+      body,
+      firedAt: new Date().toISOString(),
+      spokenText: speech.spokenText,
+      subtitle: speech.subtitle,
+      styleCaption: speech.styleCaption,
+      mood: speech.mood,
+      cue: speech.cue,
+      willSpeak,
+      isTest,
+    });
+
+    if (settings.windowsPopup) {
+      options.onReminderNotify?.({
+        key: reminder.key,
+        occurrenceKey: reminder.occurrenceKey,
+        title,
+        body,
+        subtitle: speech.subtitle,
+        characterName,
+        remainingLeadMinutes: [...reminder.remainingLeadMinutes],
+        willSpeak,
+        isTest,
+      });
+    }
+  };
+
+  if (!options.acpSpawner) {
+    reminderRunner.start();
+    ensureCalendarSyncSchedule(reminderSettingsStore.get());
+    scheduleCalendarSync(2_000);
+  }
+
   const refreshPlugins = async (): Promise<CliPluginSummary[]> => {
     if (options.acpSpawner) return cachedPlugins;
     const list = await listAgyPlugins(acpClient.getBinaryPath(), options.cwd);
@@ -706,6 +932,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     send({
       kind: 'permissions_updated',
       permissions: permissionsStore.get(),
+    });
+    send({
+      kind: 'space_reminder_state',
+      settings: reminderSettingsStore.get(),
+      mutedKeys: reminderRunner.getMutedKeys(),
     });
     if (!cachedQuota && !options.acpSpawner) {
       void refreshQuota();
@@ -1039,6 +1270,69 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             );
             break;
           }
+          case 'space_save_reminder_settings': {
+            const next = reminderSettingsStore.update(cmd.patch);
+            ensureCalendarSyncSchedule(next);
+            broadcast({
+              kind: 'space_reminder_state',
+              settings: next,
+              mutedKeys: reminderRunner.getMutedKeys(),
+            });
+            break;
+          }
+          case 'space_set_reminder_muted':
+            await reminderRunner.setMuted(cmd.occurrenceKey, cmd.muted);
+            break;
+          case 'space_test_reminder': {
+            const settings = reminderSettingsStore.get();
+            const state = await spaceService.store.loadState();
+            const tz = state.settings.timezone;
+            const now = new Date();
+            const lead = settings.leadMinutes.includes(30)
+              ? 30
+              : (settings.leadMinutes[0] ?? 30);
+            const remainingLeadMinutes = settings.leadMinutes.filter((c) => c < lead);
+            const startDate = new Date(now.getTime() + lead * 60_000);
+            const endDate = new Date(startDate.getTime() + 30 * 60_000);
+            const today = formatLocalDate(startDate, tz);
+            const startHHmm = formatLocalHHmm(startDate, tz);
+            const endHHmm = formatLocalHHmm(endDate, tz);
+            const triggerHHmm = formatLocalHHmm(now, tz);
+            const startIso = startDate.toISOString();
+            const occurrenceKey = makeCalendarOccurrenceKey(today, 'test-sample', startIso);
+            const sampleReminder: DueCalendarReminder = {
+              source: 'calendar',
+              key: `test:${Date.now()}`,
+              occurrenceKey,
+              date: today,
+              phase: lead === 0 ? 'start' : 'lead',
+              leadMinutes: lead,
+              remainingLeadMinutes,
+              triggerHHmm,
+              startHHmm,
+              endHHmm,
+              minutesUntilStart: lead,
+              eventTitle: 'Sample team sync',
+              detail: 'AntigravitySpace reminder preview',
+              event: {
+                id: 'test-sample',
+                summary: 'Sample team sync',
+                startIso,
+                endIso: endDate.toISOString(),
+                allDay: false,
+                location: 'AntigravitySpace reminder preview',
+                htmlLink: '',
+              },
+            };
+            const formatted = formatReminderMessage(sampleReminder);
+            await dispatchReminder({
+              title: formatted.title,
+              body: formatted.body,
+              reminder: sampleReminder,
+              isTest: true,
+            });
+            break;
+          }
           default: {
             const _exhaustive: never = cmd;
             return _exhaustive;
@@ -1061,16 +1355,18 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       });
   });
 
-  let closed = false;
-
   return {
     port: actualPort,
     url,
+    async setReminderMuted(occurrenceKey: string, muted: boolean): Promise<void> {
+      await reminderRunner.setMuted(occurrenceKey, muted);
+    },
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
       loops.stopAll();
       reminderRunner.stop();
+      stopCalendarSync();
       for (const ws of clients) {
         try {
           ws.terminate();
@@ -1103,6 +1399,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       closed = true;
       loops.stopAll();
       reminderRunner.stop();
+      stopCalendarSync();
       for (const ws of clients) {
         try {
           ws.terminate();

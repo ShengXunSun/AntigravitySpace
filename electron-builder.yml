@@ -9,8 +9,12 @@ files:
   - THIRD_PARTY_NOTICES.md
   - electron/dist/main.cjs
   - electron/preload.cjs
+  - electron/toast-preload.cjs
   - web/dist/**/*
   - "!node_modules/**/*"
+extraResources:
+  - from: electron/assets/icon.png
+    to: icon.png
 win:
   target:
     - target: dir

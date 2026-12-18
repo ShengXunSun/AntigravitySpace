@@ -16,6 +16,7 @@ export const DEFAULT_RETENTION_DAYS = 7;
 export const ReminderLogSchema = z.object({
   schemaVersion: z.literal(1),
   sent: z.record(z.string(), z.string()),
+  muted: z.record(z.string(), z.string()).optional().default({}),
 });
 
 export type ReminderLog = z.infer<typeof ReminderLogSchema>;
@@ -72,6 +73,7 @@ export class ReminderLogStore {
   readonly logPath: string;
 
   private readonly sent = new Map<string, string>();
+  private readonly muted = new Map<string, string>();
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(logDir: string = resolveDefaultLogDir()) {
@@ -90,6 +92,7 @@ export class ReminderLogStore {
     } catch (error) {
       if (getErrnoCode(error) === 'ENOENT') {
         this.sent.clear();
+        this.muted.clear();
         return { kind: 'missing', count: 0 };
       }
       throw error;
@@ -100,18 +103,24 @@ export class ReminderLogStore {
       parsedJson = JSON.parse(raw);
     } catch {
       this.sent.clear();
+      this.muted.clear();
       return { kind: 'corrupt', count: 0 };
     }
 
     const validated = ReminderLogSchema.safeParse(parsedJson);
     if (!validated.success) {
       this.sent.clear();
+      this.muted.clear();
       return { kind: 'corrupt', count: 0 };
     }
 
     this.sent.clear();
+    this.muted.clear();
     for (const [key, sentAtIso] of Object.entries(validated.data.sent)) {
       this.sent.set(key, sentAtIso);
+    }
+    for (const [key, mutedAtIso] of Object.entries(validated.data.muted ?? {})) {
+      this.muted.set(key, mutedAtIso);
     }
     return { kind: 'ok', count: this.sent.size };
   }
@@ -136,20 +145,43 @@ export class ReminderLogStore {
     return true;
   }
 
+  isMuted(occurrenceKey: string): boolean {
+    return this.muted.has(occurrenceKey);
+  }
+
+  getMutedKeys(): ReadonlySet<string> {
+    return new Set(this.muted.keys());
+  }
+
+  setMuted(occurrenceKey: string, muted: boolean, mutedAtIso: string = new Date().toISOString()): boolean {
+    const trimmed = occurrenceKey.trim();
+    if (!trimmed) return false;
+    if (muted) {
+      if (this.muted.has(trimmed)) return false;
+      this.muted.set(trimmed, mutedAtIso);
+      return true;
+    }
+    return this.muted.delete(trimmed);
+  }
+
   pruneOlderThan(cutoffDateStr: string): number {
     const cutoff = LocalDateSchema.parse(cutoffDateStr);
     let removed = 0;
-    for (const key of [...this.sent.keys()]) {
-      const colonIndex = key.indexOf(':');
-      if (colonIndex === -1) {
-        continue;
+    const pruneMap = (target: Map<string, string>) => {
+      for (const key of [...target.keys()]) {
+        const colonIndex = key.indexOf(':');
+        if (colonIndex === -1) {
+          continue;
+        }
+        const datePart = key.slice(0, colonIndex);
+        if (isValidLocalDate(datePart) && datePart < cutoff) {
+          target.delete(key);
+          removed += 1;
+        }
       }
-      const datePart = key.slice(0, colonIndex);
-      if (isValidLocalDate(datePart) && datePart < cutoff) {
-        this.sent.delete(key);
-        removed += 1;
-      }
-    }
+    };
+    pruneMap(this.sent);
+    pruneMap(this.muted);
     return removed;
   }
 
@@ -182,6 +214,7 @@ export class ReminderLogStore {
     const snapshot: ReminderLog = {
       schemaVersion: 1,
       sent: Object.fromEntries(this.sent),
+      muted: Object.fromEntries(this.muted),
     };
     const run = this.writeQueue.then(
       () => this.writeAtomic(snapshot),

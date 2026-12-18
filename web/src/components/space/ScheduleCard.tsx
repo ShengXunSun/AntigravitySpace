@@ -1,3 +1,4 @@
+import { makeBlockOccurrenceKey } from '@antigravity-space/shared';
 import {
   formatMinutesToHHmm,
   isValidLocalTime,
@@ -14,6 +15,8 @@ import { memo, useMemo, useRef, useState, type FormEvent, type ReactElement } fr
 import { parseRemindLead } from '../../utils/format';
 import {
   AlertTriangleIcon,
+  BellIcon,
+  BellOffIcon,
   CheckIcon,
   ClockIcon,
   ListBlocksIcon,
@@ -28,6 +31,8 @@ export interface ScheduleCardProps {
   readonly goals: readonly DailyGoal[];
   readonly conflicts: readonly BlockConflict[];
   readonly defaultLeadMinutes: RemindLeadMinutes;
+  readonly mutedReminderKeys?: readonly string[];
+  readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
   readonly onMutate: (mutation: SpaceMutation) => Promise<boolean>;
 }
 
@@ -92,8 +97,14 @@ export const ScheduleCard = memo(function ScheduleCard({
   goals,
   conflicts,
   defaultLeadMinutes,
+  mutedReminderKeys,
+  onSetReminderMuted,
   onMutate,
 }: ScheduleCardProps): ReactElement {
+  const mutedSet = useMemo<ReadonlySet<string>>(
+    () => new Set(mutedReminderKeys ?? []),
+    [mutedReminderKeys],
+  );
   const [mode, setMode] = useState<BlockFormMode>({ kind: 'closed' });
   const [draft, setDraft] = useState<BlockDraft>(() => createNextDraft([], defaultLeadMinutes));
   const [formError, setFormError] = useState<string | null>(null);
@@ -471,6 +482,35 @@ export const ScheduleCard = memo(function ScheduleCard({
                     )}
                   </div>
                   <div className="ds-block-edit-btns">
+                    {block.status === 'planned' && onSetReminderMuted && (() => {
+                      const occKey = makeBlockOccurrenceKey(date, block.id, block.startTime);
+                      const isMuted = mutedSet.has(occKey);
+                      return (
+                        <button
+                          type="button"
+                          className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
+                          onClick={() => onSetReminderMuted(occKey, !isMuted)}
+                          aria-label={
+                            isMuted
+                              ? `Resume reminders for ${block.title}`
+                              : `Stop reminders for ${block.title}`
+                          }
+                          title={isMuted ? 'Resume reminders' : 'Stop reminders for this block'}
+                        >
+                          {isMuted ? (
+                            <>
+                              <BellOffIcon size={12} />
+                              <span>Resume</span>
+                            </>
+                          ) : (
+                            <>
+                              <BellIcon size={12} />
+                              <span>Mute</span>
+                            </>
+                          )}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       className="ds-btn ds-btn--ghost ds-btn--xs"

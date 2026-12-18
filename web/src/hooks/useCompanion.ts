@@ -4,6 +4,7 @@ import {
   CUE_TO_MOUTH_HINT,
   CompanionConversationSummarySchema,
   CompanionHistoryPageSchema,
+  DEFAULT_REMINDER_SETTINGS,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
@@ -44,6 +45,8 @@ import {
   type MouthVowel,
   type PermissionRequest,
   type PlanQuota,
+  type ReminderSettings,
+  type ReminderSource,
   type SessionSummary,
   type StageConfig,
   type TtsBackend,
@@ -129,9 +132,28 @@ export interface LoopToast {
 
 export interface ReminderToast {
   readonly key: string;
+  readonly occurrenceKey?: string;
+  readonly source?: ReminderSource;
+  readonly eventTitle?: string;
+  readonly minutesUntilStart?: number;
+  readonly remainingLeadMinutes?: readonly number[];
   readonly title: string;
   readonly body: string;
+  readonly subtitle?: string;
   readonly firedAt: string;
+  readonly isTest?: boolean;
+  readonly mutedConfirmed?: boolean;
+}
+
+interface PendingReminderSpeech {
+  readonly key: string;
+  readonly body: string;
+  readonly spokenText: string;
+  readonly subtitle: string;
+  readonly styleCaption?: string;
+  readonly mood: AvatarMood;
+  readonly cue?: CompanionCue;
+  readonly willSpeak: boolean;
 }
 
 export type CompanionTurnPhase = 'idle' | 'thinking' | 'speaking';
@@ -412,6 +434,8 @@ export interface CompanionController {
   readonly automationRunsLoading: boolean;
   readonly loopToasts: readonly LoopToast[];
   readonly reminderToasts: readonly ReminderToast[];
+  readonly reminderSettings: ReminderSettings;
+  readonly mutedReminderKeys: readonly string[];
   readonly workspace: WorkspaceStatus;
   readonly cliPlugins: readonly CliPluginSummary[];
   readonly pluginsBusy: string | null;
@@ -522,6 +546,9 @@ export interface CompanionController {
   loadSpaceDate(date?: string): void;
   importLegacySpace(): void;
   dismissReminderToast(key: string): void;
+  saveReminderSettings(patch: Partial<ReminderSettings>): void;
+  setReminderMuted(occurrenceKey: string, muted: boolean): void;
+  sendTestReminder(): void;
 
   createLoop(input: LoopCreateInput): void;
   updateLoop(id: string, patch: AutomationUpdateInput): void;
@@ -596,6 +623,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [automationRunsLoading, setAutomationRunsLoading] = useState(false);
   const [loopToasts, setLoopToasts] = useState<LoopToast[]>([]);
   const [reminderToasts, setReminderToasts] = useState<ReminderToast[]>([]);
+  const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
+  const [mutedReminderKeys, setMutedReminderKeys] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceStatus>(EMPTY_WORKSPACE_STATUS);
   const [cliPlugins, setCliPlugins] = useState<CliPluginSummary[]>([]);
   const [pluginsBusy, setPluginsBusy] = useState<string | null>(null);
@@ -653,6 +682,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const prevTtsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
+  const pendingReminderSpeechRef = useRef<PendingReminderSpeech[]>([]);
   const loadedRunIdsRef = useRef(new Set<string>());
   const fetchAutomationRunsRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
@@ -747,55 +777,110 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     return () => window.clearInterval(timer);
   }, [gakumasCache?.prefetching, refreshGakumasCache]);
 
+  const presentReminderSpeech = useCallback(
+    (payload: PendingReminderSpeech) => {
+      const activeCard = companionStateRef.current?.card;
+      const activeIdolId = activeCard?.idolId ?? settingsRef.current.idolId;
+      const cue = sanitizeCueForIdol(activeIdolId, payload.cue ?? 'henji', payload.mood);
+      const voiceBase = getIdolVoiceBase(activeCard, activeIdolId);
+      const cfgVoice = ttsConfigRef.current.voice.trim();
+      const canSpeak = Boolean(
+        payload.willSpeak &&
+          payload.spokenText.trim().length > 0 &&
+          !settingsRef.current.voice.muted &&
+          ttsConfigRef.current.provider !== 'off' &&
+          cfgVoice.length > 0 &&
+          voiceBase !== null,
+      );
+      const resolvedVoice = canSpeak
+        ? resolveVoiceForEmotion(cfgVoice, payload.mood, cue, ttsVoicesRef.current)
+        : '';
+
+      setCompanionMood(payload.mood);
+      triggerCue(cue);
+      setCompanionBubble({
+        turnId: payload.key,
+        spokenPreview: stripIrodoriTags(payload.spokenText),
+        spokenRaw: payload.spokenText,
+        displayText: payload.subtitle.trim() || payload.body,
+        styleCaption: payload.styleCaption,
+        voice: resolvedVoice || undefined,
+        mood: payload.mood,
+      });
+
+      if (canSpeak && resolvedVoice && payload.spokenText.trim().length > 0) {
+        voiceRef.current?.enqueue({
+          text: payload.spokenText,
+          styleCaption: payload.styleCaption,
+          voice: resolvedVoice,
+          mood: payload.mood,
+        });
+      }
+    },
+    [triggerCue],
+  );
+
   const flushDeferredToasts = useCallback(() => {
     const queued = deferredToastsRef.current;
-    if (queued.length === 0) return;
-    deferredToastsRef.current = [];
-    for (const item of queued) {
-      setLoopToasts((prev) => [item, ...prev].slice(0, 4));
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: item.id,
-          role: 'loop',
-          label: item.jobName,
-          text: item.summary,
-          timestamp: item.ranAt,
-        },
-      ]);
-      if (item.announceAudio) {
-        const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
-        const activeAddress =
-          getIdolById(companionStateRef.current?.card.idolId ?? settingsRef.current.idolId)
-            ?.userAddress ?? 'プロデューサー';
-        const spokenRaw = hasJapaneseText(item.summary)
-          ? `[cheerful]${activeAddress}、${item.summary.slice(0, 120)}`
-          : `[cheerful]${activeAddress}、予定していたオートメーションが完了したよ！`;
-        const styleCaption = 'Bright, warm, and upbeat, reporting a finished task cleanly.';
-        const baseVoice = ttsConfigRef.current.voice.trim();
-        const toastVoice = baseVoice
-          ? resolveVoiceForEmotion(baseVoice, 'happy', 'glad', ttsVoicesRef.current)
-          : '';
-        setCompanionBubble({
-          turnId: item.id,
-          spokenPreview: stripIrodoriTags(spokenRaw),
-          spokenRaw,
-          displayText: line,
-          styleCaption,
-          voice: toastVoice,
-          mood: 'happy',
-        });
-        if (toastVoice) {
-          voiceRef.current?.enqueue({
-            text: spokenRaw,
+    if (queued.length > 0) {
+      deferredToastsRef.current = [];
+      for (const item of queued) {
+        setLoopToasts((prev) => [item, ...prev].slice(0, 4));
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: item.id,
+            role: 'loop',
+            label: item.jobName,
+            text: item.summary,
+            timestamp: item.ranAt,
+          },
+        ]);
+        if (item.announceAudio) {
+          const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
+          const activeAddress =
+            getIdolById(companionStateRef.current?.card.idolId ?? settingsRef.current.idolId)
+              ?.userAddress ?? 'プロデューサー';
+          const spokenRaw = hasJapaneseText(item.summary)
+            ? `[cheerful]${activeAddress}、${item.summary.slice(0, 120)}`
+            : `[cheerful]${activeAddress}、予定していたオートメーションが完了したよ！`;
+          const styleCaption = 'Bright, warm, and upbeat, reporting a finished task cleanly.';
+          const baseVoice = ttsConfigRef.current.voice.trim();
+          const toastVoice = baseVoice
+            ? resolveVoiceForEmotion(baseVoice, 'happy', 'glad', ttsVoicesRef.current)
+            : '';
+          setCompanionBubble({
+            turnId: item.id,
+            spokenPreview: stripIrodoriTags(spokenRaw),
+            spokenRaw,
+            displayText: line,
             styleCaption,
             voice: toastVoice,
             mood: 'happy',
           });
+          if (toastVoice) {
+            voiceRef.current?.enqueue({
+              text: spokenRaw,
+              styleCaption,
+              voice: toastVoice,
+              mood: 'happy',
+            });
+          }
         }
       }
     }
-  }, []);
+
+    if (
+      pendingReminderSpeechRef.current.length > 0 &&
+      companionActiveTurnRef.current === null &&
+      !(voiceRef.current?.isBusy() ?? false)
+    ) {
+      const nextReminder = pendingReminderSpeechRef.current.shift();
+      if (nextReminder) {
+        presentReminderSpeech(nextReminder);
+      }
+    }
+  }, [presentReminderSpeech]);
 
   useEffect(() => {
     const provider = ttsConfig.provider;
@@ -1256,6 +1341,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             const busy = voiceRef.current?.isBusy() ?? false;
             setCompanionPendingPermission(null);
             setCompanionTurnPhase(busy ? 'speaking' : 'idle');
+            if (!busy) {
+              setTimeout(() => flushDeferredToasts(), 80);
+            }
             break;
           }
 
@@ -1341,19 +1429,65 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             break;
           }
 
+          case 'space_reminder_state': {
+            setReminderSettings(event.settings);
+            setMutedReminderKeys(event.mutedKeys);
+            const mutedSet = new Set(event.mutedKeys);
+            setReminderToasts((prev) =>
+              prev.map((r) => {
+                if (!r.occurrenceKey) return r;
+                const isMuted = mutedSet.has(r.occurrenceKey);
+                if (Boolean(r.mutedConfirmed) === isMuted) return r;
+                return { ...r, mutedConfirmed: isMuted };
+              }),
+            );
+            break;
+          }
+
           case 'space_reminder_fired': {
             setReminderToasts((prev) => {
               if (prev.some((r) => r.key === event.key)) return prev;
               return [
                 {
                   key: event.key,
+                  occurrenceKey: event.occurrenceKey,
+                  source: event.source,
+                  eventTitle: event.eventTitle,
+                  minutesUntilStart: event.minutesUntilStart,
+                  remainingLeadMinutes: event.remainingLeadMinutes,
                   title: event.title,
                   body: event.body,
+                  subtitle: event.subtitle,
                   firedAt: event.firedAt,
+                  isTest: event.isTest,
                 },
                 ...prev,
               ].slice(0, 4);
             });
+            if (event.spokenText || event.subtitle) {
+              const speechPayload: PendingReminderSpeech = {
+                key: event.key,
+                body: event.body,
+                spokenText: event.spokenText ?? '',
+                subtitle: event.subtitle ?? event.body,
+                styleCaption: event.styleCaption,
+                mood: event.mood ?? 'neutral',
+                cue: event.cue,
+                willSpeak: Boolean(event.willSpeak),
+              };
+              const isBusyNow =
+                companionActiveTurnRef.current !== null ||
+                companionTurnPhaseRef.current !== 'idle' ||
+                (voiceRef.current?.isBusy() ?? false);
+              if (isBusyNow) {
+                pendingReminderSpeechRef.current = [
+                  ...pendingReminderSpeechRef.current,
+                  speechPayload,
+                ].slice(-4);
+              } else {
+                presentReminderSpeech(speechPayload);
+              }
+            }
             break;
           }
 
@@ -1436,7 +1570,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       resolvePendingSpace();
       wsRef.current?.close();
     };
-  }, [flushDeferredToasts, triggerCue]);
+  }, [flushDeferredToasts, presentReminderSpeech, triggerCue]);
 
   const updateSettings = useCallback((patch: Partial<CompanionSettings>) => {
     setSettings((prev) => ({
@@ -2080,6 +2214,27 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     setReminderToasts((prev) => prev.filter((r) => r.key !== key));
   }, []);
 
+  const saveReminderSettings = useCallback(
+    (patch: Partial<ReminderSettings>) => {
+      sendCommand({ kind: 'space_save_reminder_settings', patch });
+    },
+    [sendCommand],
+  );
+
+  const setReminderMuted = useCallback(
+    (occurrenceKey: string, muted: boolean) => {
+      setReminderToasts((prev) =>
+        prev.map((r) => (r.occurrenceKey === occurrenceKey ? { ...r, mutedConfirmed: muted } : r)),
+      );
+      sendCommand({ kind: 'space_set_reminder_muted', occurrenceKey, muted });
+    },
+    [sendCommand],
+  );
+
+  const sendTestReminder = useCallback(() => {
+    sendCommand({ kind: 'space_test_reminder' });
+  }, [sendCommand]);
+
   const createLoop = useCallback(
     (job: LoopCreateInput) => {
       sendCommand({ kind: 'loop_create', job });
@@ -2370,6 +2525,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     automationRunsLoading,
     loopToasts,
     reminderToasts,
+    reminderSettings,
+    mutedReminderKeys,
     workspace,
     cliPlugins,
     pluginsBusy,
@@ -2451,6 +2608,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     loadSpaceDate,
     importLegacySpace,
     dismissReminderToast,
+    saveReminderSettings,
+    setReminderMuted,
+    sendTestReminder,
     createLoop,
     updateLoop,
     toggleLoop,

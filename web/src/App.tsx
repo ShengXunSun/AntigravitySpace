@@ -332,22 +332,63 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       {(c.loopToasts.length > 0 || c.reminderToasts.length > 0) && (
         <div className="stage-toast-stack">
-          {c.reminderToasts.map((r) => (
-            <div key={r.key} className="stage-toast">
-              <div className="stage-toast-head">
-                <strong>{r.title}</strong>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-label="Dismiss reminder"
-                  onClick={() => c.dismissReminderToast(r.key)}
-                >
-                  <XIcon size={13} />
-                </button>
+          {c.reminderToasts.map((r) => {
+            const remaining = r.remainingLeadMinutes ?? [];
+            const hasMore = remaining.length > 0 && Boolean(r.occurrenceKey);
+            const nextLabel = hasMore
+              ? `Next: ${remaining.map((m) => (m === 0 ? 'at start' : `${m}m`)).join(', ')}`
+              : '';
+            return (
+              <div key={r.key} className="stage-toast stage-toast--reminder">
+                <div className="stage-toast-head">
+                  <strong>{r.title}</strong>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    aria-label="Dismiss reminder"
+                    onClick={() => c.dismissReminderToast(r.key)}
+                  >
+                    <XIcon size={13} />
+                  </button>
+                </div>
+                <p>{r.subtitle?.trim() || r.body}</p>
+                {r.mutedConfirmed ? (
+                  <div className="stage-toast-muted-row">
+                    <span>Future reminders stopped.</span>
+                    {r.occurrenceKey && (
+                      <button
+                        type="button"
+                        className="stage-toast-undo"
+                        onClick={() => c.setReminderMuted(r.occurrenceKey!, false)}
+                      >
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                ) : hasMore ? (
+                  <>
+                    <p className="stage-toast-next">{nextLabel}</p>
+                    <div className="stage-toast-actions">
+                      <button
+                        type="button"
+                        className="stage-toast-btn stage-toast-btn--keep"
+                        onClick={() => c.dismissReminderToast(r.key)}
+                      >
+                        Keep reminding
+                      </button>
+                      <button
+                        type="button"
+                        className="stage-toast-btn stage-toast-btn--stop"
+                        onClick={() => c.setReminderMuted(r.occurrenceKey!, true)}
+                      >
+                        Stop reminders
+                      </button>
+                    </div>
+                  </>
+                ) : null}
               </div>
-              <p>{r.body}</p>
-            </div>
-          ))}
+            );
+          })}
           {c.loopToasts.map((t) => (
             <div key={t.id} className="stage-toast">
               <div className="stage-toast-head">
@@ -456,6 +497,13 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           newsLoading={c.newsLoading}
           newsNotice={c.newsNotice}
           canSyncCalendar={canSyncCalendar}
+          reminderSettings={c.reminderSettings}
+          mutedReminderKeys={c.mutedReminderKeys}
+          activeShortName={characterShortName ?? characterName}
+          hasVoiceSample={hasActiveVoiceSample}
+          onSaveReminderSettings={c.saveReminderSettings}
+          onSetReminderMuted={c.setReminderMuted}
+          onSendTestReminder={c.sendTestReminder}
           onMutate={c.mutateSpace}
           onRefreshWeather={c.refreshWeather}
           onRefreshNews={c.refreshNews}
@@ -522,6 +570,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               goals={snap.plan.goals}
               conflicts={snap.conflicts}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
+              mutedReminderKeys={c.mutedReminderKeys}
+              onSetReminderMuted={c.setReminderMuted}
               onMutate={c.mutateSpace}
             />
           </div>
@@ -534,12 +584,20 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         {snap ? (
           <div className="ds-scope">
             <CalendarCard
+              date={snap.date}
               events={snap.plan.calendarEvents}
               syncedAt={snap.plan.calendarSyncedAt}
               timezone={snap.settings.timezone}
               conflicts={snap.conflicts}
               blocks={snap.plan.blocks}
               canSendMessage={canSyncCalendar}
+              reminderSettings={c.reminderSettings}
+              mutedReminderKeys={c.mutedReminderKeys}
+              activeShortName={characterShortName ?? characterName}
+              hasVoiceSample={hasActiveVoiceSample}
+              onSaveReminderSettings={c.saveReminderSettings}
+              onSetReminderMuted={c.setReminderMuted}
+              onSendTestReminder={c.sendTestReminder}
               onOpenLink={openExternalLink}
               onSyncCalendar={() => c.syncCalendar()}
             />
@@ -848,6 +906,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             c.saveCompanionConfig({ thoughtLevel })
           }
           onOpenCompanionHistory={() => setActiveTool('history')}
+          onOpenCalendarReminders={() => setActiveTool('calendar')}
           onUpdateChannelPermissions={c.updateChannelPermissions}
           onNewSession={c.startNewSession}
           onLoadSession={(sid) => {

@@ -1,28 +1,65 @@
 import {
+  formatLocalHHmm,
   formatMinutesToHHmm,
   parseTimeToMinutes,
   sortBlocks,
+  type CalendarEventItem,
   type DailyPlan,
   type TimeBlock,
 } from '@daily-space/core';
+import {
+  makeBlockOccurrenceKey,
+  makeCalendarOccurrenceKey,
+  normalizeReminderLeadMinutes,
+} from '@antigravity-space/shared';
 
 export type ReminderPhase = 'lead' | 'start';
 
-export type ReminderKey = `${string}:${string}:${ReminderPhase}`;
+export type ReminderKey = string;
 
-export interface DueReminder {
+interface DueReminderBase {
   readonly key: ReminderKey;
+  readonly occurrenceKey: string;
   readonly date: string;
   readonly phase: ReminderPhase;
-  readonly block: TimeBlock;
+  readonly leadMinutes: number;
+  readonly remainingLeadMinutes: readonly number[];
   readonly triggerHHmm: string;
+  readonly startHHmm: string;
+  readonly endHHmm: string;
   readonly minutesUntilStart: number;
+  readonly eventTitle: string;
+  readonly detail: string;
 }
+
+export interface DueBlockReminder extends DueReminderBase {
+  readonly source: 'block';
+  readonly block: TimeBlock;
+}
+
+export interface DueCalendarReminder extends DueReminderBase {
+  readonly source: 'calendar';
+  readonly event: CalendarEventItem;
+}
+
+export type DueReminder = DueBlockReminder | DueCalendarReminder;
 
 export interface EvaluateDueRemindersParams {
   readonly plan: DailyPlan;
   readonly nowHHmm: string;
   readonly sentKeys: ReadonlySet<string>;
+  readonly mutedKeys?: ReadonlySet<string>;
+  readonly graceMinutes?: number;
+}
+
+export interface EvaluateDueCalendarRemindersParams {
+  readonly date: string;
+  readonly events: readonly CalendarEventItem[];
+  readonly nowMs: number;
+  readonly timezone: string;
+  readonly leadMinutesList: readonly number[];
+  readonly sentKeys: ReadonlySet<string>;
+  readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
 }
 
@@ -37,10 +74,19 @@ export function makeReminderKey(date: string, blockId: string, phase: ReminderPh
   return `${date}:${blockId}:${phase}`;
 }
 
-export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueReminder[] {
+export function makeCalendarReminderKey(
+  date: string,
+  eventId: string,
+  leadMinutes: number,
+  startIso: string,
+): ReminderKey {
+  return `${date}:gcal:${eventId}:m${Math.max(0, Math.trunc(leadMinutes))}:${startIso}`;
+}
+
+export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlockReminder[] {
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
   const nowMin = parseTimeToMinutes(params.nowHHmm);
-  const due: DueReminder[] = [];
+  const due: DueBlockReminder[] = [];
 
   for (const block of sortBlocks(params.plan.blocks)) {
     // Only remind on planned blocks. Active blocks were already started, and done/skipped are closed.
@@ -48,18 +94,33 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueRem
       continue;
     }
 
+    const occurrenceKey = makeBlockOccurrenceKey(params.plan.date, block.id, block.startTime);
+    if (params.mutedKeys?.has(occurrenceKey)) {
+      continue;
+    }
+
     const startMin = parseTimeToMinutes(block.startTime);
     const startKey = makeReminderKey(params.plan.date, block.id, 'start');
     const startSent = params.sentKeys.has(startKey);
+    const eventTitle = block.title.trim() || 'Scheduled block';
+    const detail = block.instruction.trim();
 
     if (!startSent && nowMin >= startMin && nowMin <= startMin + graceMinutes) {
       due.push({
+        source: 'block',
         key: startKey,
+        occurrenceKey,
         date: params.plan.date,
         phase: 'start',
+        leadMinutes: 0,
+        remainingLeadMinutes: [],
         block,
         triggerHHmm: block.startTime,
+        startHHmm: block.startTime,
+        endHHmm: block.endTime,
         minutesUntilStart: 0,
+        eventTitle,
+        detail,
       });
       continue;
     }
@@ -77,12 +138,20 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueRem
       !params.sentKeys.has(leadKey)
     ) {
       due.push({
+        source: 'block',
         key: leadKey,
+        occurrenceKey,
         date: params.plan.date,
         phase: 'lead',
+        leadMinutes: block.remindLeadMinutes,
+        remainingLeadMinutes: [0],
         block,
         triggerHHmm: formatMinutesToHHmm(leadMin),
+        startHHmm: block.startTime,
+        endHHmm: block.endTime,
         minutesUntilStart: startMin - nowMin,
+        eventTitle,
+        detail,
       });
     }
   }
@@ -103,29 +172,115 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueRem
   return due;
 }
 
-export function formatReminderMessage(reminder: DueReminder): FormattedReminderMessage {
-  const { block, phase } = reminder;
-  const instruction = block.instruction.trim();
+export function evaluateDueCalendarReminders(
+  params: EvaluateDueCalendarRemindersParams,
+): DueCalendarReminder[] {
+  const checkpointsDesc = normalizeReminderLeadMinutes(params.leadMinutesList);
+  if (checkpointsDesc.length === 0 || params.events.length === 0) {
+    return [];
+  }
+  const checkpointsAsc = [...checkpointsDesc].reverse();
+  const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
+  const due: DueCalendarReminder[] = [];
 
-  switch (phase) {
-    case 'lead':
-      return {
-        title: `In ${reminder.minutesUntilStart} min: ${block.startTime} to ${block.endTime}`,
-        body: instruction.length > 0 ? `${block.title}\n${instruction}` : block.title,
-      };
-    case 'start':
-      return {
-        title: `Now (${block.startTime} to ${block.endTime}): ${block.title}`,
-        body: instruction.length > 0 ? instruction : 'Time to start this scheduled block.',
-      };
-    default: {
-      const _exhaustive: never = phase;
-      return _exhaustive;
+  for (const event of params.events) {
+    if (event.allDay) continue;
+    const startMs = Date.parse(event.startIso);
+    if (!Number.isFinite(startMs)) continue;
+
+    const occurrenceKey = makeCalendarOccurrenceKey(params.date, event.id, event.startIso);
+    if (params.mutedKeys?.has(occurrenceKey)) {
+      continue;
+    }
+
+    const startKey = makeCalendarReminderKey(params.date, event.id, 0, event.startIso);
+    const startSent = params.sentKeys.has(startKey);
+    const startDate = new Date(startMs);
+    const startHHmm = formatLocalHHmm(startDate, params.timezone);
+    const endMs = Date.parse(event.endIso);
+    const endHHmm = Number.isFinite(endMs)
+      ? formatLocalHHmm(new Date(endMs), params.timezone)
+      : startHHmm;
+    const eventTitle = event.summary.trim() || 'Calendar event';
+    const detail = event.location.trim();
+
+    for (const cp of checkpointsAsc) {
+      if (cp > 0 && (params.nowMs >= startMs || startSent)) {
+        continue;
+      }
+      const triggerMs = startMs - cp * 60_000;
+      const elapsedMin = (params.nowMs - triggerMs) / 60_000;
+      if (elapsedMin < 0 || elapsedMin > graceMinutes) {
+        continue;
+      }
+      const key = makeCalendarReminderKey(params.date, event.id, cp, event.startIso);
+      if (params.sentKeys.has(key)) {
+        break;
+      }
+      const remainingLeadMinutes = checkpointsDesc.filter((c) => c < cp);
+      const minutesUntilStart =
+        cp === 0 ? 0 : Math.max(1, Math.round((startMs - params.nowMs) / 60_000));
+      due.push({
+        source: 'calendar',
+        key,
+        occurrenceKey,
+        date: params.date,
+        phase: cp === 0 ? 'start' : 'lead',
+        leadMinutes: cp,
+        remainingLeadMinutes,
+        event,
+        triggerHHmm: formatLocalHHmm(new Date(triggerMs), params.timezone),
+        startHHmm,
+        endHHmm,
+        minutesUntilStart,
+        eventTitle,
+        detail,
+      });
+      // Emit only the most urgent due checkpoint for this event on a single tick.
+      break;
     }
   }
+
+  due.sort((left, right) => {
+    if (left.event.startIso !== right.event.startIso) {
+      return left.event.startIso < right.event.startIso ? -1 : 1;
+    }
+    if (left.phase !== right.phase) {
+      return left.phase === 'start' ? -1 : 1;
+    }
+    return left.event.id.localeCompare(right.event.id);
+  });
+
+  return due;
 }
 
-export function formatCheckInPrompt(reminder: DueReminder): string {
+export function formatReminderMessage(reminder: DueReminder): FormattedReminderMessage {
+  const timeRange =
+    reminder.endHHmm && reminder.endHHmm !== reminder.startHHmm
+      ? `${reminder.startHHmm} to ${reminder.endHHmm}`
+      : reminder.startHHmm;
+  const detail = reminder.detail.trim();
+
+  if (reminder.phase === 'lead') {
+    const mins = reminder.minutesUntilStart;
+    return {
+      title: `In ${mins} min: ${reminder.eventTitle}`,
+      body: detail.length > 0 ? `${timeRange} (${detail})` : timeRange,
+    };
+  }
+
+  return {
+    title: `Now: ${reminder.eventTitle}`,
+    body:
+      detail.length > 0
+        ? `${timeRange} (${detail})`
+        : reminder.source === 'calendar'
+          ? `${timeRange} (starting now)`
+          : `${timeRange} (time to start)`,
+  };
+}
+
+export function formatCheckInPrompt(reminder: DueBlockReminder): string {
   const { block, date } = reminder;
   const instruction = block.instruction.trim();
   if (instruction.length > 0) {

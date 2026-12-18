@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { ReminderSettings } from '@antigravity-space/shared';
 import type {
   GeocodedCity,
   SpaceMutation,
@@ -28,6 +29,13 @@ export interface GridModeViewProps {
   readonly newsLoading: boolean;
   readonly newsNotice: string | null;
   readonly canSyncCalendar: boolean;
+  readonly reminderSettings?: ReminderSettings;
+  readonly mutedReminderKeys?: readonly string[];
+  readonly activeShortName?: string;
+  readonly hasVoiceSample?: boolean;
+  readonly onSaveReminderSettings?: (patch: Partial<ReminderSettings>) => void;
+  readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
+  readonly onSendTestReminder?: () => void;
   readonly onMutate: (mutation: SpaceMutation) => Promise<boolean>;
   readonly onRefreshWeather: (force: boolean) => Promise<void>;
   readonly onRefreshNews: (force: boolean) => Promise<void>;
@@ -47,6 +55,13 @@ export function GridModeView({
   newsLoading,
   newsNotice,
   canSyncCalendar,
+  reminderSettings,
+  mutedReminderKeys,
+  activeShortName,
+  hasVoiceSample,
+  onSaveReminderSettings,
+  onSetReminderMuted,
+  onSendTestReminder,
   onMutate,
   onRefreshWeather,
   onRefreshNews,
@@ -117,18 +132,28 @@ export function GridModeView({
             goals={snapshot.plan.goals}
             conflicts={snapshot.conflicts}
             defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
+            mutedReminderKeys={mutedReminderKeys}
+            onSetReminderMuted={onSetReminderMuted}
             onMutate={onMutate}
           />
         );
       case 'calendar':
         return (
           <CalendarCard
+            date={snapshot.date}
             events={snapshot.plan.calendarEvents}
             syncedAt={snapshot.plan.calendarSyncedAt}
             timezone={snapshot.settings.timezone}
             conflicts={snapshot.conflicts}
             blocks={snapshot.plan.blocks}
             canSendMessage={canSyncCalendar}
+            reminderSettings={reminderSettings}
+            mutedReminderKeys={mutedReminderKeys}
+            activeShortName={activeShortName}
+            hasVoiceSample={hasVoiceSample}
+            onSaveReminderSettings={onSaveReminderSettings}
+            onSetReminderMuted={onSetReminderMuted}
+            onSendTestReminder={onSendTestReminder}
             onOpenLink={onOpenLink}
             onSyncCalendar={onSyncCalendar}
           />

@@ -192,6 +192,57 @@ export const AgentModelPrefsSchema = z.object({
 });
 export type AgentModelPrefs = z.infer<typeof AgentModelPrefsSchema>;
 
+export const REMINDER_LEAD_OPTIONS = [30, 15, 10, 5, 0] as const;
+export const DEFAULT_REMINDER_LEAD_MINUTES = [30, 15, 0] as const;
+
+export const ReminderSourceSchema = z.enum(['calendar', 'block']);
+export type ReminderSource = z.infer<typeof ReminderSourceSchema>;
+
+export const ReminderSpeechModeSchema = z.enum(['llm', 'template']);
+export type ReminderSpeechMode = z.infer<typeof ReminderSpeechModeSchema>;
+
+export const ReminderSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  calendarEnabled: z.boolean().default(true),
+  blocksEnabled: z.boolean().default(true),
+  leadMinutes: z.array(z.number().int().min(0).max(120)).default([...DEFAULT_REMINDER_LEAD_MINUTES]),
+  windowsPopup: z.boolean().default(true),
+  speakInCharacter: z.boolean().default(true),
+  speechMode: ReminderSpeechModeSchema.default('llm'),
+  syncIntervalMinutes: z.number().int().min(1).max(60).default(5),
+});
+export type ReminderSettings = z.infer<typeof ReminderSettingsSchema>;
+
+export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
+  enabled: true,
+  calendarEnabled: true,
+  blocksEnabled: true,
+  leadMinutes: [...DEFAULT_REMINDER_LEAD_MINUTES],
+  windowsPopup: true,
+  speakInCharacter: true,
+  speechMode: 'llm',
+  syncIntervalMinutes: 5,
+};
+
+export function normalizeReminderLeadMinutes(values: readonly number[]): number[] {
+  const unique = new Set<number>();
+  for (const v of values) {
+    if (Number.isFinite(v)) {
+      const n = Math.trunc(v);
+      if (n >= 0 && n <= 120) unique.add(n);
+    }
+  }
+  return [...unique].sort((a, b) => b - a);
+}
+
+export function makeCalendarOccurrenceKey(date: string, eventId: string, startIso: string): string {
+  return `${date}:gcal:${eventId}:${startIso}`;
+}
+
+export function makeBlockOccurrenceKey(date: string, blockId: string, startTime: string): string {
+  return `${date}:block:${blockId}:${startTime}`;
+}
+
 export const ChannelPermissionsSchema = z.object({
   geminiTurbo: z.boolean().default(false),
   companionTurbo: z.boolean().default(false),
@@ -597,6 +648,18 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('space_import_legacy'),
   }),
+  z.object({
+    kind: z.literal('space_save_reminder_settings'),
+    patch: ReminderSettingsSchema.partial(),
+  }),
+  z.object({
+    kind: z.literal('space_set_reminder_muted'),
+    occurrenceKey: z.string().trim().min(1).max(320),
+    muted: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('space_test_reminder'),
+  }),
 ]);
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;
 
@@ -832,6 +895,23 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     title: z.string(),
     body: z.string(),
     firedAt: z.string(),
+    occurrenceKey: z.string().optional(),
+    source: ReminderSourceSchema.optional(),
+    eventTitle: z.string().optional(),
+    minutesUntilStart: z.number().int().min(0).optional(),
+    remainingLeadMinutes: z.array(z.number().int().min(0)).optional(),
+    spokenText: z.string().optional(),
+    subtitle: z.string().optional(),
+    styleCaption: z.string().optional(),
+    mood: AvatarMoodSchema.optional(),
+    cue: CompanionCueSchema.optional(),
+    willSpeak: z.boolean().optional(),
+    isTest: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_reminder_state'),
+    settings: ReminderSettingsSchema,
+    mutedKeys: z.array(z.string()),
   }),
   z.object({
     kind: z.literal('space_import_result'),

@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import type {
-  CharacterProfile,
-  CompanionMemoryConfig,
-  CompanionStateSnapshot,
-  MemoryEntry,
-  UserPersona,
+import {
+  getIdolByCardId,
+  getIdolById,
+  getIdolVoiceBase,
+  type CharacterProfile,
+  type CompanionMemoryConfig,
+  type CompanionStateSnapshot,
+  type MemoryEntry,
+  type UserPersona,
 } from '@antigravity-space/shared';
 import { PlusIcon, RefreshIcon, TrashIcon } from '../space/Icons.js';
 
@@ -174,6 +177,8 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
 
   const ratioPct = Math.round(state.contextRatio * 100);
   const rotatePct = Math.round(state.config.rotateAtContextRatio * 100);
+  const linkedRoster = getIdolById(state.card.idolId) ?? getIdolByCardId(state.card.id);
+  const linkedVoice = getIdolVoiceBase(state.card);
 
   return (
     <div className="cm-root ds-scope">
@@ -216,11 +221,14 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                 value={state.card.id}
                 onChange={(e) => props.onSelectCard(e.target.value)}
               >
-                {state.cards.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                {state.cards.map((c) => {
+                  const voice = getIdolVoiceBase(c);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {voice === null ? `${c.name} (no voice sample)` : c.name}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <label className="ds-btn cm-import-btn">
@@ -237,6 +245,11 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
               />
             </label>
           </div>
+          <p className="cm-hint">
+            {linkedRoster
+              ? `Linked 3D avatar: ${linkedRoster.name} (${linkedRoster.idolId}) · Linked voice: ${linkedVoice ?? 'none (silent)'}. Switching cards updates both.`
+              : 'Custom card. Switching keeps your current 3D avatar and TTS voice.'}
+          </p>
           <p className="cm-hint">
             Imported cards keep text fields and lorebook entries only. Scripts, regex rules, and
             extensions are stripped automatically.
@@ -483,8 +496,8 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
 
           {state.memories.length === 0 ? (
             <p className="cm-hint">
-              No memory entries yet. Add pinned facts Kotone should always remember or keyword notes
-              recalled when a topic comes up.
+              No memory entries yet. Add pinned facts {state.card.name} should always remember or
+              keyword notes recalled when a topic comes up.
             </p>
           ) : (
             <div className="cm-list">

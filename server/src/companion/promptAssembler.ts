@@ -1,10 +1,12 @@
 // Inspired by Tavern-In-AGY (Apache-2.0, commit 6def2f03) L1/L2/L3 prompt layering.
-import type {
-  CharacterProfile,
-  CompanionLiveState,
-  CompanionMemoryConfig,
-  MemoryEntry,
-  UserPersona,
+import {
+  getIdolByCardId,
+  getIdolById,
+  type CharacterProfile,
+  type CompanionLiveState,
+  type CompanionMemoryConfig,
+  type MemoryEntry,
+  type UserPersona,
 } from '@antigravity-space/shared';
 import { formatCompanionOutputContract } from '../acp/prompts.js';
 
@@ -105,11 +107,16 @@ export function assembleL1SystemPrompt(params: {
   if (card.postHistoryInstructions.trim()) {
     sections.push(`[Reply Guidelines]\n${render(card.postHistoryInstructions)}`);
   }
+  const userAddress =
+    getIdolById(card.idolId)?.userAddress ??
+    getIdolByCardId(card.id)?.userAddress ??
+    'プロデューサー';
   sections.push(
     formatCompanionOutputContract(
       config.replyLanguage,
       config.subtitleLanguage,
       config.summaryLengthHint,
+      userAddress,
     ),
   );
 
@@ -183,11 +190,16 @@ export function assembleTurnPrompt(params: {
     if (card.postHistoryInstructions.trim()) {
       l3.push(`[Reminder for ${card.name}]\n${render(card.postHistoryInstructions)}`);
     }
+    const userAddress =
+      getIdolById(card.idolId)?.userAddress ??
+      getIdolByCardId(card.id)?.userAddress ??
+      'プロデューサー';
     l3.push(
       formatCompanionOutputContract(
         config.replyLanguage,
         config.subtitleLanguage,
         config.summaryLengthHint,
+        userAddress,
       ),
     );
     blocks.push(l3.join('\n\n'));

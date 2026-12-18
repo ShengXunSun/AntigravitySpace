@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { getIdolByCardId, getIdolById } from '@antigravity-space/shared';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
 import { BackgroundLayer } from './components/BackgroundLayer.js';
@@ -258,7 +259,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
   ];
 
-  const characterName = c.companionState?.card.name ?? 'Fujita Kotone';
+  const activeCard = c.companionState?.card ?? null;
+  const characterName = activeCard?.name ?? 'Fujita Kotone';
+  const activeRoster =
+    getIdolById(activeCard?.idolId) ??
+    getIdolByCardId(activeCard?.id) ??
+    getIdolById(c.settings.idolId);
+  const characterShortName = activeRoster?.shortName;
+  const hasActiveVoiceSample = Boolean(c.ttsConfig.voice.trim());
 
   return (
     <div
@@ -368,6 +376,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               showSubtitles={c.settings.stage.showSubtitles}
               muted={c.settings.voice.muted}
               ttsProvider={c.ttsConfig.provider}
+              ttsVoice={c.ttsConfig.voice}
               ttsProcess={c.ttsProcess}
               ttsError={c.ttsError}
               companionError={c.companionError}
@@ -405,6 +414,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
           <CompanionBar
             characterName={characterName}
+            shortName={characterShortName}
+            hasVoiceSample={hasActiveVoiceSample}
             phase={c.companionTurnPhase}
             ttsProvider={c.ttsConfig.provider}
             ttsHealth={c.ttsHealth}
@@ -772,7 +783,10 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           rendererFallbackReason={c.rendererFallbackReason}
           gakumasCache={c.gakumasCache}
           gakumasCacheBusy={c.gakumasCacheBusy}
+          activeCharacterName={characterName}
+          activeCharacterCard={activeCard}
           onUpdate={c.updateSettings}
+          onSelectIdol={c.selectIdol}
           onUpdateStage={c.updateStage}
           onReset={c.resetSettings}
           onUploadWallpaper={c.uploadWallpaper}

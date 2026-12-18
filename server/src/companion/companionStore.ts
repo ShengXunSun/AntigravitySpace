@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import type {
-  CharacterProfile,
-  CompanionLiveState,
-  CompanionMemoryConfig,
-  MemoryEntry,
-  UserPersona,
+import {
+  IDOL_ROSTER,
+  getIdolByCardId,
+  getIdolById,
+  type CharacterProfile,
+  type CompanionLiveState,
+  type CompanionMemoryConfig,
+  type MemoryEntry,
+  type UserPersona,
 } from '@antigravity-space/shared';
 import { ensureDirSync, readJsonSafeSync, writeJsonAtomicSync } from './atomicFs.js';
 import {
@@ -14,6 +17,7 @@ import {
   createDefaultMemoryConfig,
   createDefaultUserPersona,
 } from './defaultCard.js';
+import { createAllDefaultIdolCards } from './idolCards.js';
 
 export interface CompanionRuntimeState {
   activeCardId: string;
@@ -51,19 +55,40 @@ export class CompanionStore {
   }
 
   private loadInitial(): StoredCompanionData {
-    const defCard = createDefaultKotoneCard();
+    const defaultCards = createAllDefaultIdolCards();
+    const defCard = defaultCards[0] ?? createDefaultKotoneCard();
+    const defaultById = new Map(defaultCards.map((c) => [c.id, c]));
     const defPersona = createDefaultUserPersona();
     const defConfig = createDefaultMemoryConfig();
     const defLive = createDefaultLiveState();
     const saved = readJsonSafeSync<Partial<StoredCompanionData>>(this.filePath);
 
-    const rawCards =
-      Array.isArray(saved?.cards) && saved.cards.length > 0 ? saved.cards : [defCard];
-    const cards = rawCards.map((card) =>
-      card.id === defCard.id && card.updatedAt === defCard.updatedAt ? defCard : card,
-    );
+    let cards: CharacterProfile[];
+    if (Array.isArray(saved?.cards) && saved.cards.length > 0) {
+      const seen = new Set<string>();
+      cards = saved.cards.map((card) => {
+        seen.add(card.id);
+        const builtIn = defaultById.get(card.id);
+        if (!builtIn) return card;
+        if (card.updatedAt === builtIn.updatedAt) return builtIn;
+        return {
+          ...card,
+          idolId: card.idolId ?? builtIn.idolId,
+          voiceId: card.voiceId !== undefined ? card.voiceId : builtIn.voiceId,
+        };
+      });
+      for (const builtIn of defaultCards) {
+        if (!seen.has(builtIn.id)) {
+          cards.push(builtIn);
+        }
+      }
+    } else {
+      cards = [...defaultCards];
+    }
+
     const isUntouchedLegacyPersona =
-      saved?.persona?.name === 'Producer' && saved.persona.updatedAt === defPersona.updatedAt;
+      saved?.persona?.updatedAt === defPersona.updatedAt &&
+      (saved.persona.name === 'Producer' || saved.persona.name === 'プロデューサー');
     const persona: UserPersona =
       saved?.persona?.name && !isUntouchedLegacyPersona
         ? { ...defPersona, ...saved.persona }
@@ -118,10 +143,23 @@ export class CompanionStore {
   }
 
   public setActiveCard(cardId: string): void {
-    if (!this.data.cards.some((c) => c.id === cardId)) return;
+    const nextCard = this.data.cards.find((c) => c.id === cardId);
+    if (!nextCard) return;
     if (this.data.runtime.activeCardId === cardId) return;
     this.data.runtime.activeCardId = cardId;
     this.data.runtime.activeSlotId = 'default';
+    const roster = getIdolById(nextCard.idolId) ?? getIdolByCardId(nextCard.id);
+    if (roster) {
+      const currentOutfit = this.data.runtime.liveState.outfit.trim();
+      const isDefaultOutfit =
+        !currentOutfit || IDOL_ROSTER.some((entry) => entry.defaultOutfit === currentOutfit);
+      if (isDefaultOutfit) {
+        this.data.runtime.liveState = {
+          ...this.data.runtime.liveState,
+          outfit: roster.defaultOutfit,
+        };
+      }
+    }
     this.data.runtime.needsRotation = true;
     this.save();
   }

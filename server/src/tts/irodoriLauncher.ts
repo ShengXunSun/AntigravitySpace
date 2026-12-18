@@ -187,13 +187,20 @@ export class IrodoriLauncher {
     return true;
   }
 
+  public getAvailableVoices(): string[] {
+    const cfg = this.options.getConfig();
+    if (cfg.backend !== 'speech_cpp') return [];
+    return listSpeechCppVoices(cfg.serverDir).map((v) => v.id);
+  }
+
   public getStatus(): IrodoriProcessStatus {
     const cfg = this.options.getConfig();
     const installed = this.checkInstalled(cfg.backend, cfg.serverDir);
     const availableModels = cfg.backend === 'speech_cpp' ? listGgufModels(cfg.serverDir) : [];
+    const speechVoices = cfg.backend === 'speech_cpp' ? listSpeechCppVoices(cfg.serverDir) : [];
     const hasKotoneVoice =
       cfg.backend === 'speech_cpp'
-        ? listSpeechCppVoices(cfg.serverDir).some((v) => v.id === 'kotone')
+        ? speechVoices.some((v) => v.id === 'kotone')
         : hasIrodoriServerKotoneVoice(cfg.serverDir);
 
     let state = this.state;
@@ -210,6 +217,7 @@ export class IrodoriLauncher {
       serverDir: cfg.serverDir,
       installed,
       hasKotoneVoice,
+      ...(cfg.backend === 'speech_cpp' ? { voiceCount: speechVoices.length } : {}),
       availableModels,
       servedModelId: this.servedModelId,
       autoStart: cfg.autoStart,
@@ -332,7 +340,7 @@ export class IrodoriLauncher {
         cfg.device || 'auto',
       ];
       for (const v of voices) {
-        args.push('--add-voice', `${v.id}=${v.path}`);
+        args.push('--add-voice', `${v.id}=voices/${v.id}.voice.gguf`);
       }
       env.SPEECH_CACHE_DIR = this.options.cacheDir;
       env.NO_COLOR = '1';

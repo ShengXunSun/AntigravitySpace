@@ -265,4 +265,174 @@ describe('Dual-channel UI isolation', () => {
       optionId: 'allow_once',
     });
   });
+
+  it('links avatar, character card, and TTS voice bidirectionally and mutes unvoiced characters without calling speak', async () => {
+    const configPatches: Array<Record<string, unknown>> = [];
+    const speakCalls: string[] = [];
+    let currentVoice = 'kotone';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/tts/config' && init?.method === 'POST') {
+          const patch = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+          configPatches.push(patch);
+          if (typeof patch.voice === 'string') currentVoice = patch.voice;
+          return new Response(
+            JSON.stringify({
+              provider: 'irodori_http',
+              backend: 'speech_cpp',
+              endpointUrl: 'http://127.0.0.1:8088',
+              serverDir: '',
+              modelFile: 'Irodori-TTS-1.3B-v5-F16.gguf',
+              device: 'auto',
+              steps: 40,
+              autoStart: true,
+              model: 'Irodori-TTS-v5-Small',
+              voice: currentVoice,
+              responseFormat: 'wav',
+              streamSse: false,
+              speed: 1,
+              muted: false,
+              volume: 0.9,
+              hasApiKey: false,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url === '/api/tts/speak') {
+          speakCalls.push(String(init?.body ?? ''));
+          return new Response(null, { status: 409 });
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const setCharacterSpy = vi.fn();
+    const createSpyAdapter = (): AvatarAdapter => ({
+      mount: vi.fn(),
+      setImageSource: vi.fn(),
+      setTransform: vi.fn(),
+      setMood: vi.fn(),
+      setMouth: vi.fn(),
+      setPointerTarget: vi.fn(),
+      setClickHandler: vi.fn(),
+      setClickZoneHandler: vi.fn(),
+      setStatusHandler: vi.fn(),
+      setCatalogHandler: vi.fn(),
+      playCue: vi.fn(),
+      setLighting: vi.fn(),
+      setCharacter: setCharacterSpy,
+      setTalking: vi.fn(),
+      dispose: vi.fn(),
+    });
+
+    const mkCard = (id: string, name: string, idolId: string, voiceId: string | null) => ({
+      id,
+      name,
+      idolId,
+      voiceId,
+      description: '',
+      personality: '',
+      scenario: '',
+      firstMessage: 'おはよう！',
+      messageExample: '',
+      systemPrompt: '',
+      postHistoryInstructions: '',
+      authorsNote: '',
+      authorsNoteEnabled: false,
+      updatedAt: new Date(0).toISOString(),
+    });
+    const cards = [
+      mkCard('kotone-default', 'Fujita Kotone', 'fktn', 'kotone'),
+      mkCard('idol-hski', 'Hanami Saki', 'hski', 'saki'),
+      mkCard('idol-nasr', 'Neo Asari', 'nasr', null),
+    ];
+    const emitState = (ws: MockWebSocket, active: (typeof cards)[number]) => {
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_state',
+        state: {
+          card: active,
+          cards,
+          persona: { name: 'プロデューサー', description: '', updatedAt: new Date(0).toISOString() },
+          memories: [],
+          config: {
+            recentFullFloors: 10,
+            summaryLengthHint: 160,
+            maxResumeTokens: 48_000,
+            cooldownTurns: 12,
+            anchorRefreshInterval: 8,
+            rotateAtContextRatio: 0.65,
+            rotateEveryTurns: 40,
+            lorebookTokenBudget: 2048,
+            replyLanguage: 'ja_with_subtitle',
+            subtitleLanguage: 'en',
+          },
+          liveState: { location: 'Cozy Dorm Room', mood: 'neutral', outfit: '', summary: '' },
+          activeSlotId: 'default',
+          slots: [],
+          turns: [],
+          totalTurns: 0,
+          turnsSinceRotation: 0,
+          contextUsed: 0,
+          contextSize: 1000,
+          contextRatio: 0,
+        },
+      });
+    };
+
+    render(
+      <App
+        companionOptions={{ createVoiceOutput: () => createSpyVoice() }}
+        create3dAdapter={createSpyAdapter}
+      />,
+    );
+    const ws = MockWebSocket.instances[0]!;
+    act(() => {
+      ws.onopen?.();
+      emitState(ws, cards[0]!);
+    });
+
+    // Switch idol in Tweaks -> Avatar to Hanami Saki.
+    fireEvent.click(screen.getByRole('button', { name: 'Tweaks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avatar' }));
+    const idolSelect = screen.getByLabelText(/Idol \(/i) as HTMLSelectElement;
+    fireEvent.change(idolSelect, { target: { value: 'hski' } });
+
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'companion_select_card',
+      cardId: 'idol-hski',
+    });
+    expect(configPatches).toContainEqual({ voice: 'saki' });
+    expect(setCharacterSpy).toHaveBeenCalledWith('hski', 'Default', 'high');
+
+    act(() => {
+      emitState(ws, cards[1]!);
+    });
+
+    // Switch card in Character and Memory to unvoiced Neo Asari.
+    fireEvent.click(screen.getByTitle('Close (Esc)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Character' }));
+    const cardSelect = screen.getByLabelText('Active character card') as HTMLSelectElement;
+    fireEvent.change(cardSelect, { target: { value: 'idol-nasr' } });
+
+    expect(configPatches).toContainEqual({ voice: '' });
+    expect(setCharacterSpy).toHaveBeenCalledWith('nasr', 'Default', 'high');
+
+    act(() => {
+      emitState(ws, cards[2]!);
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_speakable_utterance',
+        turnId: 'u-nasr',
+        text: '[warm]おはよう、プロデューサーくん！',
+        mood: 'happy',
+      });
+    });
+
+    expect(enqueueSpy).toHaveBeenCalledTimes(0);
+    expect(speakCalls).toHaveLength(0);
+    expect(screen.getByTestId('speech-bubble').textContent).toContain('No voice sample');
+  });
 });

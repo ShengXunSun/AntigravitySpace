@@ -9,6 +9,8 @@ import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
 import { renameWithRetry } from '../src/companion/atomicFs.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from '../src/companion/cardImporter.js';
 import { CompanionService } from '../src/companion/companionService.js';
+import { CompanionStore } from '../src/companion/companionStore.js';
+import { createAllDefaultIdolCards } from '../src/companion/idolCards.js';
 import { scanMemoryEntries } from '../src/companion/lorebook.js';
 import { extractMemorySummary, splitTurnsByRecentFloors } from '../src/companion/memoryEngine.js';
 import { expandBasicMacros } from '../src/companion/promptAssembler.js';
@@ -319,6 +321,86 @@ describe('companion memory engine', () => {
       expect(JSON.stringify(mock.sessionNews[2])).toContain('Extra energetic!');
     } finally {
       await client.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('seeds all 16 idol cards, preserves user edits while backfilling links, and keeps story logs separate', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-roster-'));
+    try {
+      const store = new CompanionStore(dir);
+      expect(store.getCards()).toHaveLength(16);
+      expect(store.getActiveCard().id).toBe('kotone-default');
+      expect(store.getActiveCard().idolId).toBe('fktn');
+      expect(store.getActiveCard().voiceId).toBe('kotone');
+
+      const allBuiltIn = createAllDefaultIdolCards();
+      expect(allBuiltIn.find((c) => c.idolId === 'nasr')?.voiceId).toBeNull();
+      expect(allBuiltIn.find((c) => c.idolId === 'krnh')?.voiceId).toBeNull();
+      expect(allBuiltIn.find((c) => c.idolId === 'hkne')?.voiceId).toBeNull();
+
+      // Simulate a legacy user-edited Kotone card saved without idolId/voiceId and with only 1 card.
+      const legacyEdited = {
+        ...store.getActiveCard(),
+        personality: 'Custom user note for Kotone',
+        updatedAt: '2026-12-17T10:00:00.000Z',
+      };
+      delete legacyEdited.idolId;
+      delete legacyEdited.voiceId;
+      const statePath = join(dir, 'companion', 'state.json');
+      writeFileSync(
+        statePath,
+        JSON.stringify({
+          cards: [legacyEdited],
+          persona: { name: 'プロデューサー', description: 'Old Kotone-only text', updatedAt: new Date(0).toISOString() },
+          memories: [],
+          runtime: { activeCardId: 'kotone-default', activeSlotId: 'default' },
+        }),
+        'utf8',
+      );
+
+      const migrated = new CompanionStore(dir);
+      expect(migrated.getCards()).toHaveLength(16);
+      const kotone = migrated.getActiveCard();
+      expect(kotone.personality).toBe('Custom user note for Kotone');
+      expect(kotone.idolId).toBe('fktn');
+      expect(kotone.voiceId).toBe('kotone');
+      expect(migrated.getPersona().description).toContain('Hatsuboshi Academy');
+
+      // Switching cards emits the new character voice base and updates default outfit.
+      migrated.setActiveCard('idol-hski');
+      expect(migrated.getActiveCard().name).toBe('Hanami Saki');
+      expect(migrated.getRuntime().liveState.outfit).toContain('SCHL-0000');
+
+      const mock = createMockCompanionAcp();
+      const events: CompanionServerEvent[] = [];
+      const client = new AcpClient({
+        cwd: dir,
+        channel: 'companion',
+        denyUnexpectedPermissions: true,
+        suppressTurnCompleteEmit: true,
+        spawner: () => mock.proc,
+        onEvent: (ev) => {
+          if ('channel' in ev && ev.channel === 'companion') events.push(ev);
+        },
+      });
+      const service = new CompanionService({
+        dataDir: dir,
+        client,
+        onEvent: (ev) => events.push(ev),
+      });
+      try {
+        await service.sendMessage('Hi Saki');
+        const sakiUtterance = events.find((e) => e.kind === 'companion_speakable_utterance');
+        expect(sakiUtterance?.voice).toBe('saki_happy');
+        expect(service.getSnapshot().totalTurns).toBe(1);
+
+        service.selectCard('kotone-default');
+        expect(service.getSnapshot().totalTurns).toBe(0);
+      } finally {
+        await client.stop();
+      }
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -1,10 +1,11 @@
-import type {
-  CharacterProfile,
-  CompanionMemoryConfig,
-  CompanionServerEvent,
-  CompanionStateSnapshot,
-  MemoryEntry,
-  UserPersona,
+import {
+  getIdolVoiceBase,
+  type CharacterProfile,
+  type CompanionMemoryConfig,
+  type CompanionServerEvent,
+  type CompanionStateSnapshot,
+  type MemoryEntry,
+  type UserPersona,
 } from '@antigravity-space/shared';
 import type { AcpClient } from '../acp/client.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from './cardImporter.js';
@@ -37,6 +38,13 @@ export class CompanionService {
     this.onEvent = options.onEvent;
     this.getDailySummary = options.getDailySummary;
     this.onSessionRetired = options.onSessionRetired;
+    this.syncClientVoice();
+  }
+
+  private syncClientVoice(): void {
+    if (typeof this.client.setActiveVoiceBase !== 'function') return;
+    const base = getIdolVoiceBase(this.store.getActiveCard());
+    this.client.setActiveVoiceBase(base ?? null);
   }
 
   private getActiveStoryKey(): string {
@@ -83,6 +91,7 @@ export class CompanionService {
     if (!trimmed) return;
 
     const card = this.store.getActiveCard();
+    this.syncClientVoice();
     const persona = this.store.getPersona();
     const config = this.store.getConfig();
     const rt = this.store.getRuntime();
@@ -220,11 +229,13 @@ export class CompanionService {
 
   public saveCard(card: CharacterProfile): void {
     this.store.saveCard(card);
+    this.syncClientVoice();
     this.emitState();
   }
 
   public selectCard(cardId: string): void {
     this.store.setActiveCard(cardId);
+    this.syncClientVoice();
     this.emitState();
   }
 
@@ -270,6 +281,7 @@ export class CompanionService {
         ? parseCharacterCardPng(Buffer.from(params.payload, 'base64'), params.fallbackName)
         : parseCharacterCardJson(JSON.parse(params.payload), params.fallbackName);
     this.store.saveCard(parsed.card);
+    this.syncClientVoice();
     if (parsed.entries.length > 0) {
       this.store.addMemories(parsed.entries);
     }

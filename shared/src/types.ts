@@ -81,6 +81,7 @@ export const IrodoriProcessStatusSchema = z.object({
   serverDir: z.string(),
   installed: z.boolean(),
   hasKotoneVoice: z.boolean(),
+  voiceCount: z.number().int().min(0).optional(),
   availableModels: z.array(z.string()),
   servedModelId: z.string().nullable(),
   autoStart: z.boolean(),
@@ -247,6 +248,8 @@ export type CliPluginSummary = z.infer<typeof CliPluginSummarySchema>;
 export const CharacterProfileSchema = z.object({
   id: z.string().trim().min(1).max(100),
   name: z.string().trim().min(1).max(100),
+  idolId: z.string().trim().max(32).optional(),
+  voiceId: z.string().trim().max(120).nullable().optional(),
   description: z.string().max(24_000),
   personality: z.string().max(12_000),
   scenario: z.string().max(12_000),

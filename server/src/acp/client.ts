@@ -13,7 +13,7 @@ import {
   CompanionReplyStreamParser,
   MOOD_TO_DEFAULT_CUES,
   pickCueFromPool,
-  resolveKotoneVoiceForEmotion,
+  resolveVoiceForEmotion,
   stripIrodoriTags,
   type AuthMethod,
   type AvatarMood,
@@ -218,6 +218,7 @@ export class AcpClient {
   private readonly channel: ChatChannel;
   private readonly speechEnabled: boolean;
   private systemPromptAppend: string;
+  private activeVoiceBase: string | null = 'kotone';
   private autoApproveAll: boolean;
   private proc: AcpProcessLike | null = null;
   private nextId = 1;
@@ -295,6 +296,10 @@ export class AcpClient {
 
   public setSystemPromptAppend(text: string): void {
     this.systemPromptAppend = text;
+  }
+
+  public setActiveVoiceBase(voiceBase: string | null): void {
+    this.activeVoiceBase = voiceBase && voiceBase.trim() ? voiceBase.trim() : null;
   }
 
   public setAutoApproveAll(enabled: boolean): void {
@@ -1022,7 +1027,7 @@ export class AcpClient {
         }
         if (this.speechEnabled) {
           const styleCaption = (this.activeTurnStyleCaption ?? STYLE_CAPTION_BY_MOOD[finalized.mood]).slice(0, 180);
-          const voice = resolveKotoneVoiceForEmotion(finalized.mood, this.activeTurnCue);
+          const voice = resolveVoiceForEmotion(this.activeVoiceBase, finalized.mood, this.activeTurnCue);
           for (const utterance of finalized.speakableUtterances) {
             this.emitCompanion({
               channel: 'companion',
@@ -1409,7 +1414,7 @@ export class AcpClient {
             const styleCaption = (
               this.activeTurnStyleCaption ?? STYLE_CAPTION_BY_MOOD[this.activeTurnMood]
             ).slice(0, 180);
-            const voice = resolveKotoneVoiceForEmotion(this.activeTurnMood, this.activeTurnCue);
+            const voice = resolveVoiceForEmotion(this.activeVoiceBase, this.activeTurnMood, this.activeTurnCue);
             for (const utterance of split.speakableUtterances) {
               this.emitCompanion({
                 channel: 'companion',

@@ -12,6 +12,7 @@ export interface SpeechBubbleProps {
   readonly showSubtitles: boolean;
   readonly muted: boolean;
   readonly ttsProvider?: TtsProvider;
+  readonly ttsVoice?: string;
   readonly ttsProcess?: IrodoriProcessStatus | null;
   readonly ttsError: string | null;
   readonly companionError: string | null;
@@ -26,6 +27,7 @@ export function SpeechBubble({
   showSubtitles,
   muted,
   ttsProvider,
+  ttsVoice,
   ttsProcess,
   ttsError,
   companionError,
@@ -38,8 +40,12 @@ export function SpeechBubble({
   const hasDistinctSubtitle =
     showSubtitles && subtitle.length > 0 && spoken.length > 0 && subtitle !== spoken;
   const primaryLine = spoken || subtitle;
+  const noVoiceAssigned =
+    ttsProvider === 'irodori_http' && ttsVoice !== undefined && !ttsVoice.trim();
   const canReplay =
-    hasJapaneseText(bubble.spokenRaw || spoken || subtitle) && phase !== 'thinking';
+    !noVoiceAssigned &&
+    hasJapaneseText(bubble.spokenRaw || spoken || subtitle) &&
+    phase !== 'thinking';
 
   if (!primaryLine && phase !== 'thinking' && !companionError) {
     return null;
@@ -68,6 +74,17 @@ export function SpeechBubble({
         )}
         {ttsProvider !== 'off' && !muted && ttsProcess?.state === 'starting' && (
           <p className="speech-bubble-tts-note">Voice starting...</p>
+        )}
+        {noVoiceAssigned && !muted && ttsProcess?.state !== 'starting' && !ttsError && (
+          <p className="speech-bubble-tts-note">
+            {onOpenVoiceSettings ? (
+              <button type="button" className="speech-bubble-tts-link" onClick={onOpenVoiceSettings}>
+                No voice sample for this character (open Voice settings)
+              </button>
+            ) : (
+              'No voice sample for this character'
+            )}
+          </p>
         )}
         {ttsProvider !== 'off' && !muted && ttsProcess?.state !== 'starting' && ttsError && (
           <p className="speech-bubble-tts-note" title={ttsError}>

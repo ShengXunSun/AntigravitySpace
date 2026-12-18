@@ -8,9 +8,14 @@ import {
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
+  getIdolByCardId,
+  getIdolById,
+  getIdolVoiceBase,
   hasJapaneseText,
   pickCueFromPool,
   reduceTurnState,
+  resolveVoiceForEmotion,
+  resolveVoiceVariant,
   stripIrodoriTags,
   type AutomationRun,
   type AutomationUpdateInput,
@@ -462,6 +467,7 @@ export interface CompanionController {
   replayCompanionBubble(): void;
   saveCard(card: CharacterProfile): void;
   selectCard(cardId: string): void;
+  selectIdol(idolId: string): void;
   savePersona(persona: UserPersona): void;
   upsertMemory(entry: MemoryEntry): void;
   deleteMemory(id: string): void;
@@ -610,8 +616,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const companionTurnPhaseRef = useRef(companionTurnPhase);
   const companionActiveTurnRef = useRef<string | null>(null);
   const companionBubbleRef = useRef(companionBubble);
+  const companionStateRef = useRef<CompanionStateSnapshot | null>(null);
+  const hasSyncedInitialCardRef = useRef(false);
   const lastBubbleScopeRef = useRef<string>('');
   const spaceSnapshotRef = useRef<SpaceSnapshot | null>(null);
+  const ttsConfigRef = useRef<IrodoriTtsConfig>(ttsConfig);
+  const ttsVoicesRef = useRef<readonly string[]>(ttsVoices);
+  const voiceMutationSeqRef = useRef(0);
   const ttsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const prevTtsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
@@ -633,7 +644,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   companionPendingPermissionRef.current = companionPendingPermission;
   companionTurnPhaseRef.current = companionTurnPhase;
   companionBubbleRef.current = companionBubble;
+  companionStateRef.current = companionState;
   spaceSnapshotRef.current = spaceSnapshot;
+  ttsConfigRef.current = ttsConfig;
+  ttsVoicesRef.current = ttsVoices;
   ttsProcessStateRef.current = ttsProcess?.state ?? null;
 
   const triggerCue = useCallback((cue: CompanionCue) => {
@@ -725,25 +739,34 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       ]);
       if (item.announceAudio) {
         const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
+        const activeAddress =
+          getIdolById(companionStateRef.current?.card.idolId ?? settingsRef.current.idolId)
+            ?.userAddress ?? 'プロデューサー';
         const spokenRaw = hasJapaneseText(item.summary)
-          ? `[cheerful]プロデューサー、${item.summary.slice(0, 120)}`
-          : '[cheerful]プロデューサー、予定していたオートメーションが完了したよ！';
+          ? `[cheerful]${activeAddress}、${item.summary.slice(0, 120)}`
+          : `[cheerful]${activeAddress}、予定していたオートメーションが完了したよ！`;
         const styleCaption = 'Bright, warm, and upbeat, reporting a finished task cleanly.';
+        const baseVoice = ttsConfigRef.current.voice.trim();
+        const toastVoice = baseVoice
+          ? resolveVoiceForEmotion(baseVoice, 'happy', 'glad', ttsVoicesRef.current)
+          : '';
         setCompanionBubble({
           turnId: item.id,
           spokenPreview: stripIrodoriTags(spokenRaw),
           spokenRaw,
           displayText: line,
           styleCaption,
-          voice: 'kotone_happy',
+          voice: toastVoice,
           mood: 'happy',
         });
-        voiceRef.current?.enqueue({
-          text: spokenRaw,
-          styleCaption,
-          voice: 'kotone_happy',
-          mood: 'happy',
-        });
+        if (toastVoice) {
+          voiceRef.current?.enqueue({
+            text: spokenRaw,
+            styleCaption,
+            voice: toastVoice,
+            mood: 'happy',
+          });
+        }
       }
     }
   }, []);
@@ -906,11 +929,16 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     const loadTts = async () => {
       if (typeof fetch !== 'function') return;
       try {
+        const loadSeq = voiceMutationSeqRef.current;
         const cfgRes = await fetch('/api/tts/config');
         if (!cancelled && cfgRes.ok) {
           const parsed = IrodoriTtsConfigSchema.safeParse(await cfgRes.json());
           if (parsed.success) {
-            setTtsConfig(parsed.data);
+            setTtsConfig((prev) =>
+              loadSeq === voiceMutationSeqRef.current
+                ? parsed.data
+                : { ...parsed.data, voice: prev.voice },
+            );
             setSettings((prev) => ({
               ...prev,
               voice: {
@@ -1169,12 +1197,14 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 mood: event.mood,
               };
             });
-            voiceRef.current?.enqueue({
-              text: event.text,
-              styleCaption: event.styleCaption,
-              voice: event.voice,
-              mood: event.mood,
-            });
+            if (ttsConfigRef.current.voice.trim()) {
+              voiceRef.current?.enqueue({
+                text: event.text,
+                styleCaption: event.styleCaption,
+                voice: event.voice,
+                mood: event.mood,
+              });
+            }
             break;
           }
 
@@ -1208,7 +1238,20 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             break;
 
           case 'companion_state': {
+            companionStateRef.current = event.state;
             setCompanionState(event.state);
+            if (!hasSyncedInitialCardRef.current) {
+              hasSyncedInitialCardRef.current = true;
+              const linkedIdol =
+                event.state.card.idolId || getIdolByCardId(event.state.card.id)?.idolId;
+              if (linkedIdol && settingsRef.current.idolId !== linkedIdol) {
+                setSettings((prev) =>
+                  prev.idolId === linkedIdol
+                    ? prev
+                    : { ...prev, idolId: linkedIdol, costume: 'Default' },
+                );
+              }
+            }
             const scope = `${event.state.card.id}:${event.state.activeSlotId}`;
             const turnCountChangedOnRollback =
               lastBubbleScopeRef.current === scope &&
@@ -1394,6 +1437,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const clearErrorBanner = useCallback(() => setErrorBanner(null), []);
 
   const updateTtsConfig = useCallback(async (patch: TtsConfigPatch): Promise<boolean> => {
+    const reqSeq =
+      patch.voice !== undefined ? ++voiceMutationSeqRef.current : voiceMutationSeqRef.current;
     setTtsBusy(true);
     try {
       const res = await fetch('/api/tts/config', {
@@ -1408,7 +1453,11 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       }
       const parsed = IrodoriTtsConfigSchema.safeParse(data);
       if (parsed.success) {
-        setTtsConfig(parsed.data);
+        setTtsConfig((prev) =>
+          reqSeq === voiceMutationSeqRef.current
+            ? parsed.data
+            : { ...parsed.data, voice: prev.voice },
+        );
         setSettings((prev) => ({
           ...prev,
           voice: {
@@ -1583,6 +1632,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         ? bubble.displayText.trim()
         : '';
     if (!text) return;
+    if (!ttsConfigRef.current.voice.trim()) return;
     voiceRef.current?.interrupt();
     voiceRef.current?.enqueue({
       text,
@@ -1599,11 +1649,58 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     [sendCommand],
   );
 
+  const syncVoiceForCard = useCallback(
+    (card: CharacterProfile | undefined, fallbackIdolId?: string) => {
+      const targetVoice = getIdolVoiceBase(card, fallbackIdolId);
+      if (targetVoice === undefined) return;
+      const next = targetVoice ?? '';
+      if (ttsConfigRef.current.voice === next) return;
+      voiceMutationSeqRef.current += 1;
+      const optimistic = { ...ttsConfigRef.current, voice: next };
+      ttsConfigRef.current = optimistic;
+      setTtsConfig(optimistic);
+      void updateTtsConfig({ voice: next });
+    },
+    [updateTtsConfig],
+  );
+
   const selectCard = useCallback(
     (cardId: string) => {
+      hasSyncedInitialCardRef.current = true;
+      voiceRef.current?.interrupt();
+      lastQuipIdxRef.current = { head: -1, body: -1 };
+      setTtsError(null);
       sendCommand({ kind: 'companion_select_card', cardId });
+      const card = companionStateRef.current?.cards.find((c) => c.id === cardId);
+      const linkedIdol = card?.idolId || getIdolByCardId(cardId)?.idolId;
+      if (linkedIdol && settingsRef.current.idolId !== linkedIdol) {
+        updateSettings({ idolId: linkedIdol, costume: 'Default' });
+      }
+      syncVoiceForCard(card, linkedIdol);
     },
-    [sendCommand],
+    [sendCommand, syncVoiceForCard, updateSettings],
+  );
+
+  const selectIdol = useCallback(
+    (idolId: string) => {
+      const normalized = idolId.trim();
+      if (!normalized) return;
+      hasSyncedInitialCardRef.current = true;
+      voiceRef.current?.interrupt();
+      lastQuipIdxRef.current = { head: -1, body: -1 };
+      setTtsError(null);
+      updateSettings({ idolId: normalized, costume: 'Default' });
+      const roster = getIdolById(normalized);
+      const card = companionStateRef.current?.cards.find(
+        (c) => c.idolId === normalized || (roster && c.id === roster.cardId),
+      );
+      const targetCardId = card?.id ?? roster?.cardId;
+      if (targetCardId && companionStateRef.current?.card.id !== targetCardId) {
+        sendCommand({ kind: 'companion_select_card', cardId: targetCardId });
+      }
+      syncVoiceForCard(card, normalized);
+    },
+    [sendCommand, syncVoiceForCard, updateSettings],
   );
 
   const savePersona = useCallback(
@@ -1880,11 +1977,17 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       if (companionTurnPhaseRef.current === 'thinking') {
         return;
       }
-      const next = pickNextZoneQuip(zone, lastQuipIdxRef.current[zone]);
+      const activeIdolId =
+        companionStateRef.current?.card.idolId ?? settingsRef.current.idolId ?? 'fktn';
+      const next = pickNextZoneQuip(zone, lastQuipIdxRef.current[zone], activeIdolId);
       lastQuipIdxRef.current[zone] = next.index;
       const cue = pickCueFromPool(CLICK_ZONE_CUES[zone], lastCueRef.current);
       const mood: AvatarMood =
         zone === 'head' ? 'happy' : cue === 'odoroku' ? 'surprised' : 'happy';
+      const baseVoice = ttsConfigRef.current.voice.trim();
+      const quipVoice = baseVoice
+        ? resolveVoiceVariant(baseVoice, next.emotion, ttsVoicesRef.current)
+        : '';
       voiceRef.current?.interrupt();
       setCompanionMood(mood);
       triggerCue(cue);
@@ -1894,15 +1997,17 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         spokenRaw: next.spoken,
         displayText: next.subtitle,
         styleCaption: next.styleCaption,
-        voice: next.voice,
+        voice: quipVoice,
         mood,
       });
-      voiceRef.current?.enqueue({
-        text: next.spoken,
-        styleCaption: next.styleCaption,
-        voice: next.voice,
-        mood,
-      });
+      if (quipVoice) {
+        voiceRef.current?.enqueue({
+          text: next.spoken,
+          styleCaption: next.styleCaption,
+          voice: quipVoice,
+          mood,
+        });
+      }
     },
     [triggerCue],
   );
@@ -2131,6 +2236,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     replayCompanionBubble,
     saveCard,
     selectCard,
+    selectIdol,
     savePersona,
     upsertMemory,
     deleteMemory,

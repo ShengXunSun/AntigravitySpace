@@ -138,7 +138,7 @@ const TOOL_DEFINITIONS = [
         },
         announceAudio: {
           type: 'boolean',
-          description: 'Whether Kotone announces completion in Japanese via TTS (default false).',
+          description: 'Whether the active companion character announces completion in Japanese via TTS (default false).',
         },
       },
       required: ['name', 'cron', 'timezone', 'prompt'],

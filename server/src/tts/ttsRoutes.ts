@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { TtsBackendSchema, TtsProviderSchema } from '@antigravity-space/shared';
+import {
+  TtsBackendSchema,
+  TtsProviderSchema,
+  resolveConfiguredVoiceForRequest,
+} from '@antigravity-space/shared';
 import {
   MAX_TTS_AUDIO_BYTES,
   callIrodoriSpeech,
@@ -189,16 +193,27 @@ export function createTtsRoutesHandler(options: TtsRoutesOptions) {
       }
 
       const cfg = options.store.getPublicConfig();
+      if (!cfg.voice.trim()) {
+        writeJson(
+          res,
+          409,
+          { error: 'No voice sample is assigned to the active character.' },
+          cors,
+        );
+        return true;
+      }
       const abortController = new AbortController();
       res.on('close', () => {
         if (!res.writableEnded) abortController.abort();
       });
 
       try {
-        const resolvedVoice =
-          cfg.voice === 'kotone' && body.voice && body.voice.startsWith('kotone_')
-            ? body.voice
-            : cfg.voice;
+        const availableVoices = options.launcher?.getAvailableVoices() ?? [];
+        const resolvedVoice = resolveConfiguredVoiceForRequest(
+          cfg.voice,
+          body.voice,
+          availableVoices,
+        );
         const servedModel = options.launcher?.getServedModelId();
         const effectiveModel =
           cfg.backend === 'speech_cpp' && servedModel ? servedModel : cfg.model;

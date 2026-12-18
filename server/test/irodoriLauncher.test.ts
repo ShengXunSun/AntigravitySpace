@@ -103,6 +103,8 @@ describe('IrodoriLauncher', () => {
 
       expect(launcher.getStatus().installed).toBe(true);
       expect(launcher.getStatus().hasKotoneVoice).toBe(true);
+      expect(launcher.getStatus().voiceCount).toBe(2);
+      expect(launcher.getAvailableVoices()).toEqual(['kotone', 'kotone_happy']);
       expect(launcher.getStatus().availableModels).toEqual(['Irodori-TTS-1.3B-v5-F16.gguf']);
 
       const ready = await launcher.start();
@@ -110,7 +112,7 @@ describe('IrodoriLauncher', () => {
       expect(ready.pid).toBe(9001);
       expect(capturedArgs).toContain('serve');
       expect(capturedArgs).toContain('Vulkan0');
-      expect(capturedArgs.some((a) => a.startsWith('kotone='))).toBe(true);
+      expect(capturedArgs).toContain('kotone=voices/kotone.voice.gguf');
       expect(ready.logs.length).toBeLessThanOrEqual(60);
       expect(ready.logs.join('\n')).not.toContain('secret-token-should-not-log');
 

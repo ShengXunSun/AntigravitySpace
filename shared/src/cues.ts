@@ -116,22 +116,3 @@ export function pickCueFromPool(
   const idx = Math.floor(Math.max(0, Math.min(0.999999, random())) * source.length);
   return source[idx] ?? pool[0]!;
 }
-
-const EXCITED_CUES = new Set<CompanionCue>(['koufun', 'yaruki', 'doya', 'kime', 'piece']);
-const HAPPY_CUES = new Set<CompanionCue>(['glad', 'clap', 'bye', 'kobiru', 'tereru']);
-const GENTLE_CUES = new Set<CompanionCue>(['think', 'ask', 'anshin']);
-const SOFT_CUES = new Set<CompanionCue>(['sad', 'cry', 'ojigi', 'kuyashigaru', 'akubi']);
-
-export function resolveKotoneVoiceForEmotion(
-  mood: AvatarMood,
-  cue: CompanionCue | null,
-): string {
-  if (cue && EXCITED_CUES.has(cue)) return 'kotone_excited';
-  if (cue && SOFT_CUES.has(cue)) return 'kotone_soft';
-  if (cue && GENTLE_CUES.has(cue)) return 'kotone_gentle';
-  if (cue && HAPPY_CUES.has(cue)) return 'kotone_happy';
-  if (mood === 'happy') return 'kotone_happy';
-  if (mood === 'thinking') return 'kotone_gentle';
-  if (mood === 'apologetic') return 'kotone_soft';
-  return 'kotone';
-}

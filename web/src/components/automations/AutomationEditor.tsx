@@ -661,7 +661,7 @@ export function AutomationEditor({
             <div className="auto-switch-copy">
               <span className="auto-switch-title">Announce completion in Japanese via TTS</span>
               <span className="auto-switch-sub">
-                Reads a short Japanese notice with Kotone when a run finishes.
+                Reads a short Japanese notice with the active character when a run finishes.
               </span>
             </div>
             <button

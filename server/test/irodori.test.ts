@@ -210,4 +210,64 @@ describe('Irodori-TTS loopback adapter and routes', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('routes emotion suffixes for any base voice, falls back to loaded presets, honors pinned voices, and rejects empty voice with 409', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-tts-route-'));
+    const sentVoices: string[] = [];
+    const wav = makeTinyWav();
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { voice?: string };
+        sentVoices.push(body.voice ?? '');
+        res.writeHead(200, { 'Content-Type': 'audio/wav' });
+        res.end(wav);
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()));
+    const upPort = (upstream.address() as { port: number }).port;
+
+    const store = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+    store.update({ backend: 'speech_cpp', endpointUrl: `http://127.0.0.1:${upPort}`, voice: 'saki' });
+    const fakeLauncher = {
+      getAvailableVoices: () => ['saki', 'saki_happy', 'saki_soft', 'hiro', 'hiro_happy'],
+      getServedModelId: () => 'Irodori-TTS-v5-Small',
+      shouldPassCustomSteps: () => true,
+    } as never;
+    const handler = createTtsRoutesHandler({ store, launcher: fakeLauncher });
+    const bridge = createServer((req, res) => {
+      void handler(req, res, (req.url ?? '/').split('?')[0] ?? '/', {});
+    });
+    await new Promise<void>((r) => bridge.listen(0, '127.0.0.1', () => r()));
+    const brPort = (bridge.address() as { port: number }).port;
+
+    const speak = (voice?: string) =>
+      fetch(`http://127.0.0.1:${brPort}/api/tts/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: 'おはよう！', ...(voice ? { voice } : {}) }),
+      });
+
+    try {
+      expect((await speak('saki_happy')).status).toBe(200);
+      expect((await speak('saki_excited')).status).toBe(200); // falls back to saki_happy
+      expect((await speak('kotone_excited')).status).toBe(200); // stale voice ignored -> saki
+
+      store.update({ voice: 'saki_soft' });
+      expect((await speak('saki_happy')).status).toBe(200); // pinned -> saki_soft
+
+      store.update({ voice: '' });
+      const reopened = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+      expect(reopened.getPublicConfig().voice).toBe('');
+      const unvoiced = await speak('kotone_happy');
+      expect(unvoiced.status).toBe(409);
+
+      expect(sentVoices).toEqual(['saki_happy', 'saki_happy', 'saki', 'saki_soft']);
+    } finally {
+      await new Promise<void>((r) => bridge.close(() => r()));
+      await new Promise<void>((r) => upstream.close(() => r()));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -2,8 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   COMPANION_CUE_IDS,
   CUE_LABELS,
+  IDOL_ROSTER,
+  getIdolByCardId,
+  getIdolById,
+  getIdolByVoiceId,
+  getIdolVoiceBase,
+  getVoicesForBase,
+  resolveVoiceForEmotion,
   type AvatarMood,
   type ChannelPermissions,
+  type CharacterProfile,
   type CompanionCue,
   type IrodoriProcessStatus,
   type IrodoriTtsConfig,
@@ -42,8 +50,11 @@ export interface TweakPanelProps {
   readonly rendererFallbackReason: string | null;
   readonly gakumasCache: GakumasCacheStats | null;
   readonly gakumasCacheBusy: boolean;
+  readonly activeCharacterName?: string;
+  readonly activeCharacterCard?: CharacterProfile | null;
   readonly embedded?: boolean;
   onUpdate(patch: Partial<CompanionSettings>): void;
+  onSelectIdol?(idolId: string): void;
   onUpdateStage(patch: Partial<StageConfig>): void;
   onReset(): void;
   onUploadWallpaper(file: File): Promise<void>;
@@ -126,6 +137,35 @@ export function TweakPanel(props: TweakPanelProps) {
 
   const selectedIdol =
     props.gakumasCatalog.find((item) => item.id === settings.idolId) ?? null;
+  const activeRoster =
+    getIdolById(props.activeCharacterCard?.idolId) ??
+    getIdolByCardId(props.activeCharacterCard?.id) ??
+    getIdolById(settings.idolId);
+  const activeShortName =
+    activeRoster?.shortName ??
+    props.activeCharacterName?.trim().split(/\s+/).pop() ??
+    'Kotone';
+  const activeVoiceBase = getIdolVoiceBase(props.activeCharacterCard, settings.idolId);
+  const effectiveVoice = (voiceDraft || ttsConfig.voice).trim();
+  const activeVoicePresets = getVoicesForBase(
+    effectiveVoice || (activeVoiceBase ?? ''),
+    props.ttsVoices,
+  );
+  const totalVoiceCount = props.ttsVoices.length || ttsProcess?.voiceCount || 0;
+  const isUnvoicedCharacter = activeVoiceBase === null && !effectiveVoice;
+  const voiceBadgeOk =
+    !isUnvoicedCharacter &&
+    (activeVoicePresets.length > 0 ||
+      Boolean(props.ttsVoices.length === 0 && ttsProcess?.hasKotoneVoice && effectiveVoice === 'kotone'));
+  const voiceBadgeLabel = isUnvoicedCharacter
+    ? `No voice sample for ${activeShortName}`
+    : activeVoicePresets.length > 0
+      ? `${activeShortName} voice ready (${activeVoicePresets.length} presets)`
+      : props.ttsVoices.length === 0 && ttsProcess?.hasKotoneVoice && effectiveVoice === 'kotone'
+        ? `${activeShortName} voice pack detected`
+        : effectiveVoice
+          ? `Voice "${effectiveVoice}" not loaded`
+          : 'No voice selected';
   const formatMb = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
   const saveIrodoriConnection = async () => {
@@ -347,19 +387,44 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="select-input"
                   value={settings.idolId}
                   onChange={(e) =>
-                    props.onUpdate({ idolId: e.target.value, costume: 'Default' })
+                    props.onSelectIdol
+                      ? props.onSelectIdol(e.target.value)
+                      : props.onUpdate({ idolId: e.target.value, costume: 'Default' })
                   }
                 >
-                  {props.gakumasCatalog.length > 0 ? (
-                    props.gakumasCatalog.map((idol) => (
-                      <option key={idol.id} value={idol.id}>
-                        {idol.name} ({idol.id}) - {idol.costumes.length} outfits
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.idolId}>{settings.idolId} (loading catalog...)</option>
-                  )}
+                  {props.gakumasCatalog.length > 0
+                    ? props.gakumasCatalog.map((idol) => {
+                        const roster = getIdolById(idol.id);
+                        const labelName = roster ? roster.name : idol.name;
+                        const voiceTag =
+                          roster?.voiceId === null
+                            ? 'no voice sample'
+                            : roster?.voiceId
+                              ? 'voice ready'
+                              : 'custom';
+                        return (
+                          <option key={idol.id} value={idol.id}>
+                            {labelName} ({idol.id}) - {idol.costumes.length} outfits · {voiceTag}
+                          </option>
+                        );
+                      })
+                    : IDOL_ROSTER.map((roster) => (
+                        <option key={roster.idolId} value={roster.idolId}>
+                          {roster.name} ({roster.idolId}) ·{' '}
+                          {roster.voiceId ? 'voice ready' : 'no voice sample'}
+                        </option>
+                      ))}
                 </select>
+                <p className="hint-text">
+                  Switching idol also switches the character card, chat history, and TTS voice.
+                </p>
+                {activeVoiceBase === null && (
+                  <p className="hint-text">
+                    No local voice sample is bundled for {activeShortName}. Speech stays paused
+                    until you add a <code>.voice.gguf</code> preset or pick a voice in the Voice
+                    tab.
+                  </p>
+                )}
 
                 {selectedIdol && !selectedIdol.hasDedicatedVisemes && (
                   <p className="hint-text">
@@ -432,7 +497,7 @@ export function TweakPanel(props: TweakPanelProps) {
                         </strong>
                       </div>
                       <div className="gakumas-cache-row">
-                        <span>Kotone starter pack</span>
+                        <span>Starter pack ({activeShortName})</span>
                         <span>
                           {props.gakumasCache.starterCachedFiles}/
                           {props.gakumasCache.starterTotalFiles} (
@@ -660,7 +725,7 @@ export function TweakPanel(props: TweakPanelProps) {
               ))}
             </div>
             <p className="hint-text">
-              Voice applies only to Kotone. Gemini Assistant always stays silent.
+              Voice applies only to the active character. Gemini Assistant always stays silent.
             </p>
 
             {props.ttsError && <div className="tts-error-box">{props.ttsError}</div>}
@@ -671,7 +736,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   <span className={`tts-health-pill ${procPillClass}`}>{procLabel}</span>
                   <span className="hint-text tts-health-detail">
                     {ttsProcess?.servedModelId
-                      ? `${ttsProcess.servedModelId}${ttsProcess.hasKotoneVoice ? ' · Kotone voices ready' : ''}`
+                      ? `${ttsProcess.servedModelId}${totalVoiceCount > 0 ? ` · ${totalVoiceCount} voice presets loaded` : ''}`
                       : ttsProcess?.lastError ?? ttsHealth?.detail ?? 'Not checked yet.'}
                   </span>
                   <button
@@ -689,8 +754,8 @@ export function TweakPanel(props: TweakPanelProps) {
 
                 {ttsProcess && (
                   <div className="row-actions">
-                    <span className={`tts-voice-badge ${ttsProcess.hasKotoneVoice ? 'is-ok' : ''}`}>
-                      {ttsProcess.hasKotoneVoice ? 'Kotone voice pack detected' : 'Kotone voice missing'}
+                    <span className={`tts-voice-badge ${voiceBadgeOk ? 'is-ok' : ''}`}>
+                      {voiceBadgeLabel}
                     </span>
                     <button
                       type="button"
@@ -848,28 +913,36 @@ export function TweakPanel(props: TweakPanelProps) {
 
                 <div className="two-col">
                   <div>
-                    <label className="field-label">Voice ID</label>
+                    <label className="field-label" htmlFor="tts-voice-id-input">
+                      Voice ID
+                    </label>
                     {props.ttsVoices.length > 0 ? (
                       <select
+                        id="tts-voice-id-input"
                         className="select-input"
                         value={voiceDraft}
                         onChange={(e) => setVoiceDraft(e.target.value)}
                       >
-                        {props.ttsVoices.map((v) => (
-                          <option key={v} value={v}>
-                            {v}
-                          </option>
-                        ))}
+                        <option value="">No voice (silent for this character)</option>
+                        {props.ttsVoices.map((v) => {
+                          const isBase = getIdolByVoiceId(v)?.voiceId === v;
+                          return (
+                            <option key={v} value={v}>
+                              {isBase ? `${v} (auto emotion)` : v}
+                            </option>
+                          );
+                        })}
                         {!props.ttsVoices.includes(voiceDraft) && voiceDraft && (
                           <option value={voiceDraft}>{voiceDraft}</option>
                         )}
                       </select>
                     ) : (
                       <input
+                        id="tts-voice-id-input"
                         type="text"
                         className="text-input"
                         value={voiceDraft}
-                        placeholder="kotone"
+                        placeholder={isUnvoicedCharacter ? 'No voice assigned' : 'kotone'}
                         onChange={(e) => setVoiceDraft(e.target.value)}
                       />
                     )}
@@ -961,16 +1034,28 @@ export function TweakPanel(props: TweakPanelProps) {
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={() =>
-                      props.onTestVoice(
-                        '[cheerful, animated]おはよう、プロデューサー！今日もいっしょにがんばろうね！',
-                        'Good morning, プロデューサー! Let us do our best together today!',
-                        {
-                          styleCaption: '明るく元気で、楽しそうに弾む朝のあいさつの話し方。',
-                          voice: 'kotone_happy',
-                        },
-                      )
-                    }
+                    disabled={props.ttsBusy || !voiceDraft.trim()}
+                    onClick={() => {
+                      void (async () => {
+                        const targetVoice = voiceDraft.trim();
+                        if (!targetVoice) return;
+                        if (targetVoice !== ttsConfig.voice) {
+                          const saved = await props.onUpdateTtsConfig({ voice: targetVoice });
+                          if (!saved) return;
+                        }
+                        const address = activeRoster?.userAddress ?? 'プロデューサー';
+                        const greeting = (props.activeCharacterCard?.firstMessage ?? '')
+                          .replace(/\{\{\s*user\s*\}\}/gi, address)
+                          .trim();
+                        const sample = greeting
+                          ? `[cheerful]${greeting}`
+                          : `[cheerful, animated]おはよう、${address}！今日もよろしくね！`;
+                        props.onTestVoice(sample, `${activeShortName} voice test`, {
+                          styleCaption: '明るく自然なあいさつの話し方。',
+                          voice: resolveVoiceForEmotion(targetVoice, 'happy', 'glad', props.ttsVoices),
+                        });
+                      })();
+                    }}
                   >
                     Test Japanese voice
                   </button>
@@ -1053,8 +1138,8 @@ export function TweakPanel(props: TweakPanelProps) {
                 <div>
                   <strong>Character chat turbo local permissions</strong>
                   <span className="toggle-sub">
-                    Auto-approve all local tools, files, commands, and Workspace requests for Kotone
-                    and other characters
+                    Auto-approve all local tools, files, commands, and Workspace requests for the
+                    active character chat
                   </span>
                 </div>
                 <input

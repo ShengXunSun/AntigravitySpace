@@ -167,6 +167,7 @@ export class TtsConfigStore {
           : defaults.steps,
       autoStart: typeof saved.autoStart === 'boolean' ? saved.autoStart : defaults.autoStart,
       model,
+      voice: typeof saved.voice === 'string' ? saved.voice.trim().slice(0, 120) : defaults.voice,
       speed:
         typeof saved.speed === 'number' && Number.isFinite(saved.speed)
           ? Math.max(0.25, Math.min(4.0, saved.speed))

@@ -5,6 +5,8 @@ import { ClockIcon } from '../space/Icons.js';
 
 export interface CompanionBarProps {
   readonly characterName: string;
+  readonly shortName?: string;
+  readonly hasVoiceSample?: boolean;
   readonly phase: CompanionTurnPhase;
   readonly ttsProvider: TtsProvider;
   readonly ttsHealth: TtsHealth | null;
@@ -24,9 +26,13 @@ function getVoiceDotState(
   health: TtsHealth | null,
   proc: IrodoriProcessStatus | null | undefined,
   muted: boolean,
+  hasVoiceSample?: boolean,
 ): { readonly cls: string; readonly label: string } {
   if (muted || provider === 'off') {
     return { cls: 'voice-dot--muted', label: muted ? 'Voice muted' : 'Voice off' };
+  }
+  if (hasVoiceSample === false) {
+    return { cls: 'voice-dot--muted', label: 'No voice sample for this character' };
   }
   if (health?.ok || proc?.state === 'ready') {
     return { cls: 'voice-dot--ok', label: 'Voice: Irodori-TTS ready' };
@@ -39,6 +45,8 @@ function getVoiceDotState(
 
 export function CompanionBar({
   characterName,
+  shortName: shortNameProp,
+  hasVoiceSample,
   phase,
   ttsProvider,
   ttsHealth,
@@ -54,8 +62,8 @@ export function CompanionBar({
 }: CompanionBarProps) {
   const [draft, setDraft] = useState('');
   const busy = phase === 'thinking' || phase === 'speaking';
-  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted);
-  const shortName = characterName.trim().split(/\s+/).pop() || 'Kotone';
+  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted, hasVoiceSample);
+  const shortName = shortNameProp?.trim() || characterName.trim().split(/\s+/).pop() || 'Kotone';
 
   const submit = () => {
     const clean = draft.trim();

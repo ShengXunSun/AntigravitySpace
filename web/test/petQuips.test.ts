@@ -16,13 +16,19 @@ import {
 
 const ASCII_LETTER_PATTERN = /[A-Za-z]/;
 const LEADING_TAG_PATTERN = /^\[[^\]]+\]/;
+const PRODUCER_ADDRESS_PATTERN = /プロデューサー(?:さま|さん|くん)?/g;
+const NON_PRODUCER_TITLES = ['センパイ', 'Pっち'] as const;
 
 function assertExactUserAddress(text: string, userAddress: string, label: string): void {
   expect(text, label).toContain(userAddress);
-  const stripped = text.split(userAddress).join('');
-  expect(stripped, `${label} must not contain mismatched プロデューサー address`).not.toContain(
-    'プロデューサー',
-  );
+  for (const [match] of text.matchAll(PRODUCER_ADDRESS_PATTERN)) {
+    expect(match, `${label} must not contain mismatched プロデューサー address`).toBe(userAddress);
+  }
+  for (const title of NON_PRODUCER_TITLES) {
+    if (title !== userAddress) {
+      expect(text, `${label} must not contain mismatched address ${title}`).not.toContain(title);
+    }
+  }
 }
 
 describe('pickNextPetQuip', () => {
@@ -64,8 +70,11 @@ describe('IDOL_ZONE_QUIPS and pickNextZoneQuip', () => {
           expect(isVoiceEmotionSuffix(item.emotion), `${label} emotion`).toBe(true);
           expect(item.spoken, `${label} leading tag`).toMatch(LEADING_TAG_PATTERN);
           expect(hasJapaneseText(item.spoken), `${label} Japanese text`).toBe(true);
+          const spokenWithoutTagsAndAddress = stripIrodoriTags(item.spoken)
+            .split(idol.userAddress)
+            .join('');
           expect(
-            ASCII_LETTER_PATTERN.test(stripIrodoriTags(item.spoken)),
+            ASCII_LETTER_PATTERN.test(spokenWithoutTagsAndAddress),
             `${label} no English outside tags`,
           ).toBe(false);
           assertExactUserAddress(item.spoken, idol.userAddress, `${label} spoken`);

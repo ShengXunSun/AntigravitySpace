@@ -1,4 +1,5 @@
 import {
+  getIdolByCardId,
   getIdolVoiceBase,
   type CharacterProfile,
   type CompanionMemoryConfig,
@@ -42,9 +43,15 @@ export class CompanionService {
   }
 
   private syncClientVoice(): void {
-    if (typeof this.client.setActiveVoiceBase !== 'function') return;
-    const base = getIdolVoiceBase(this.store.getActiveCard());
-    this.client.setActiveVoiceBase(base ?? null);
+    const card = this.store.getActiveCard();
+    if (typeof this.client.setActiveIdolId === 'function') {
+      const idolId = card.idolId || getIdolByCardId(card.id)?.idolId || null;
+      this.client.setActiveIdolId(idolId);
+    }
+    if (typeof this.client.setActiveVoiceBase === 'function') {
+      const base = getIdolVoiceBase(card);
+      this.client.setActiveVoiceBase(base ?? null);
+    }
   }
 
   private getActiveStoryKey(): string {

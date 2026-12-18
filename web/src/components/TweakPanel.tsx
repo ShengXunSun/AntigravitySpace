@@ -3,6 +3,7 @@ import {
   COMPANION_CUE_IDS,
   CUE_LABELS,
   IDOL_ROSTER,
+  getAllowedCuesForIdol,
   getIdolByCardId,
   getIdolById,
   getIdolByVoiceId,
@@ -91,6 +92,7 @@ const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised
 
 export function TweakPanel(props: TweakPanelProps) {
   const [tab, setTab] = useState<TweakTab>('voice');
+  const [showAllCues, setShowAllCues] = useState(false);
   const { settings, ttsConfig, ttsHealth, ttsProcess } = props;
 
   const [endpointDraft, setEndpointDraft] = useState(ttsConfig.endpointUrl);
@@ -141,6 +143,8 @@ export function TweakPanel(props: TweakPanelProps) {
     getIdolById(props.activeCharacterCard?.idolId) ??
     getIdolByCardId(props.activeCharacterCard?.id) ??
     getIdolById(settings.idolId);
+  const allowedCues = getAllowedCuesForIdol(activeRoster?.idolId ?? settings.idolId);
+  const visibleCues = showAllCues ? COMPANION_CUE_IDS : allowedCues;
   const activeShortName =
     activeRoster?.shortName ??
     props.activeCharacterName?.trim().split(/\s+/).pop() ??
@@ -471,9 +475,21 @@ export function TweakPanel(props: TweakPanelProps) {
                   </button>
                 </div>
 
-                <label className="field-label">Preview motion cue</label>
+                <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label className="field-label" style={{ margin: 0 }}>
+                    Preview motion cue ({allowedCues.length} in-character)
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: '12px', padding: '2px 8px' }}
+                    onClick={() => setShowAllCues((v) => !v)}
+                  >
+                    {showAllCues ? 'In-character only' : `Show all (${COMPANION_CUE_IDS.length})`}
+                  </button>
+                </div>
                 <div className="cue-preview-grid">
-                  {COMPANION_CUE_IDS.map((cue) => (
+                  {visibleCues.map((cue) => (
                     <button
                       key={cue}
                       type="button"

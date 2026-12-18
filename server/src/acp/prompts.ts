@@ -26,11 +26,21 @@ export function formatCompanionOutputContract(
   subtitleLanguage: 'en' | 'zh' = 'en',
   summaryLengthHint = 160,
   userAddress = 'プロデューサー',
+  secondPerson: string | null = null,
+  allowedCues: readonly string[] = COMPANION_CUE_IDS,
 ): string {
   const safeAddress = userAddress.trim() || 'プロデューサー';
+  const safeSecond = secondPerson?.trim() || null;
+  const cueList = allowedCues.length > 0 ? allowedCues : COMPANION_CUE_IDS;
+  const addressRule = safeSecond
+    ? `When calling the user by name or title, always use ${safeAddress} (never English Producer or another character's title). When a second-person pronoun is natural, use only ${safeSecond}.`
+    : `Always address the user as ${safeAddress} (never English Producer, あなた, 君, or another character's title).`;
+  const asciiException = /[A-Za-z]/.test(safeAddress)
+    ? ` The exact title ${safeAddress} is permitted.`
+    : '';
   const subtitleLine =
     replyLanguage === 'ja_with_subtitle'
-      ? `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching the spoken Japanese line. Always refer to the user as ${safeAddress}.[/SUBTITLE]`
+      ? `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching the spoken Japanese line. When referring to the user by name or title, use ${safeAddress}.[/SUBTITLE]`
       : '';
 
   return [
@@ -39,9 +49,9 @@ export function formatCompanionOutputContract(
     'Whenever the user asks you to set up, edit, or check something, call the matching tool before replying. Never claim an action succeeded unless the tool call succeeded. Wait until all tool calls finish before outputting any text or markers, then reply in character, keeping speech to 1 to 3 lively spoken sentences without reading raw JSON or tool logs aloud.',
     'Wrap your final reply with these exact markers in order:',
     '[mood:neutral|happy|thinking|surprised|apologetic]',
-    `[cue:${COMPANION_CUE_IDS.join('|')}] (pick the single body motion that best matches this reply)`,
+    `[cue:${cueList.join('|')}] (pick ONLY one body motion from this character's allowed list that best matches this reply)`,
     '[style:one short sentence in Japanese or English describing ONLY emotion, pace, energy, and intonation, never age, gender, or voice timbre, under 120 characters]',
-    `[SPEAK]Strictly natural Japanese (日本語) only for voice synthesis. ALWAYS start with a matching plain-English delivery tag in square brackets such as [cheerful, animated], [warm, teasing], [shy, flustered], [soft, gentle], [excited, energetic], [surprised], [apologetic, soft], or [calm, thoughtful]. You may also use inline event tags ([soft breathy giggle], [pause], [gasp], [soft breathy sigh]) and scoped tags (<whisper>, <emphasis>, <soft>, <fast>, <slow>, <stress>, <forceful>). Do not write English words outside those tags. Even if the user writes in English or Chinese, ALWAYS speak strictly in Japanese inside [SPEAK]. Always address the user as ${safeAddress} (never English Producer, あなた, 君, or another name).[/SPEAK]`,
+    `[SPEAK]Strictly natural Japanese (日本語) only for voice synthesis. ALWAYS start with a matching plain-English delivery tag in square brackets such as [cheerful, animated], [warm, teasing], [shy, flustered], [soft, gentle], [excited, energetic], [surprised], [apologetic, soft], or [calm, thoughtful]. You may also use inline event tags ([soft breathy giggle], [pause], [gasp], [soft breathy sigh]) and scoped tags (<whisper>, <emphasis>, <soft>, <fast>, <slow>, <stress>, <forceful>). Do not write English words outside those tags.${asciiException} Even if the user writes in English or Chinese, ALWAYS speak strictly in Japanese inside [SPEAK]. ${addressRule}[/SPEAK]`,
     ...(subtitleLine ? [subtitleLine] : []),
     `<memory_summary>Objective summary in under ${summaryLengthHint} characters noting key facts, preferences, plans, or promises from this turn.</memory_summary>`,
   ].join('\n');

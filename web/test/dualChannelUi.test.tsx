@@ -435,4 +435,108 @@ describe('Dual-channel UI isolation', () => {
     expect(speakCalls).toHaveLength(0);
     expect(screen.getByTestId('speech-bubble').textContent).toContain('No voice sample');
   });
+
+  it('filters Tweaks motion preview to in-character cues with a Show all toggle and sanitizes incoming blocked cues', () => {
+    const playCueSpy = vi.fn();
+    const createSpyAdapter = (): AvatarAdapter => ({
+      mount: vi.fn(),
+      setImageSource: vi.fn(),
+      setTransform: vi.fn(),
+      setMood: vi.fn(),
+      setMouth: vi.fn(),
+      setPointerTarget: vi.fn(),
+      setClickHandler: vi.fn(),
+      setClickZoneHandler: vi.fn(),
+      setStatusHandler: vi.fn(),
+      setCatalogHandler: vi.fn(),
+      playCue: playCueSpy,
+      setLighting: vi.fn(),
+      setCharacter: vi.fn(),
+      setTalking: vi.fn(),
+      dispose: vi.fn(),
+    });
+    const atbmCard = {
+      id: 'idol-atbm',
+      name: 'Amaya Tsubame',
+      idolId: 'atbm',
+      voiceId: 'tsubame',
+      description: '',
+      personality: '',
+      scenario: '',
+      firstMessage: '来たか、プロデューサー。',
+      messageExample: '',
+      systemPrompt: '',
+      postHistoryInstructions: '',
+      authorsNote: '',
+      authorsNoteEnabled: false,
+      updatedAt: new Date(0).toISOString(),
+    };
+    render(
+      <App
+        companionOptions={{ createVoiceOutput: () => createSpyVoice() }}
+        create3dAdapter={createSpyAdapter}
+      />,
+    );
+    const ws = MockWebSocket.instances[0]!;
+    act(() => {
+      ws.onopen?.();
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_state',
+        state: {
+          card: atbmCard,
+          cards: [atbmCard],
+          persona: { name: 'プロデューサー', description: '', updatedAt: new Date(0).toISOString() },
+          memories: [],
+          config: {
+            recentFullFloors: 10,
+            summaryLengthHint: 160,
+            maxResumeTokens: 48_000,
+            cooldownTurns: 12,
+            anchorRefreshInterval: 8,
+            rotateAtContextRatio: 0.65,
+            rotateEveryTurns: 40,
+            lorebookTokenBudget: 2048,
+            replyLanguage: 'ja_with_subtitle',
+            subtitleLanguage: 'en',
+          },
+          liveState: { location: 'Cozy Dorm Room', mood: 'neutral', outfit: '', summary: '' },
+          activeSlotId: 'default',
+          slots: [],
+          turns: [],
+          totalTurns: 0,
+          turnsSinceRotation: 0,
+          contextUsed: 0,
+          contextSize: 1000,
+          contextRatio: 0,
+        },
+      });
+    });
+
+    // Open Tweaks -> Avatar tab: Tsubame must see Proud laugh, NOT Peace sign or Playful.
+    fireEvent.click(screen.getByRole('button', { name: 'Tweaks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avatar' }));
+    expect(screen.queryByRole('button', { name: 'Peace sign' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Playful' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Proud laugh' })).not.toBeNull();
+
+    // Show all toggle reveals blocked motions for manual preview.
+    fireEvent.click(screen.getByRole('button', { name: /Show all \(35\)/i }));
+    expect(screen.queryByRole('button', { name: 'Peace sign' })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'In-character only' }));
+    expect(screen.queryByRole('button', { name: 'Peace sign' })).toBeNull();
+
+    // Incoming blocked cue from WS is sanitized to an in-character substitute.
+    act(() => {
+      ws.emit({
+        channel: 'companion',
+        kind: 'companion_motion_cue',
+        turnId: 't-atbm',
+        cue: 'piece',
+        source: 'model',
+      });
+    });
+    expect(playCueSpy).toHaveBeenCalledTimes(1);
+    expect(playCueSpy.mock.calls[0]?.[0]).not.toBe('piece');
+  });
 });

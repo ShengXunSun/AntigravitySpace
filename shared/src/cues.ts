@@ -30,6 +30,13 @@ export const COMPANION_CUE_IDS = [
   'bye',
   'akubi',
   'sit',
+  'takawarai',
+  'niramu',
+  'yarukinashi',
+  'tanoshimu',
+  'kakutou',
+  'tameiki',
+  'komaru',
 ] as const;
 
 export const CompanionCueSchema = z.enum(COMPANION_CUE_IDS);
@@ -67,14 +74,62 @@ export const CUE_LABELS: Readonly<Record<CompanionCue, string>> = {
   bye: 'Wave bye',
   akubi: 'Yawn',
   sit: 'Sit',
+  takawarai: 'Proud laugh',
+  niramu: 'Glare',
+  yarukinashi: 'Low energy',
+  tanoshimu: 'Enjoy',
+  kakutou: 'Fighting stance',
+  tameiki: 'Sigh',
+  komaru: 'Troubled',
+};
+
+export const CORE_COMPANION_CUES: readonly CompanionCue[] = [
+  'idle',
+  'yes',
+  'no',
+  'think',
+  'ask',
+  'henji',
+  'anshin',
+  'glad',
+  'odoroku',
+  'sad',
+  'bye',
+];
+
+export const CUE_FALLBACK_CHAIN: Readonly<Partial<Record<CompanionCue, readonly CompanionCue[]>>> = {
+  piece: ['glad', 'doya', 'clap', 'bye', 'kohon', 'yes'],
+  kobiru: ['tereru', 'glad', 'henji', 'yes'],
+  kime: ['doya', 'yaruki', 'glad', 'yubisasi', 'yes'],
+  koufun: ['yaruki', 'glad', 'doya', 'odoroku', 'yes'],
+  akubi: ['tameiki', 'anshin', 'idle', 'think'],
+  cry: ['sad', 'komaru', 'ojigi', 'anshin'],
+  angry: ['niramu', 'kohon', 'akireru', 'no', 'kuyashigaru'],
+  doya: ['takawarai', 'glad', 'yaruki', 'kohon', 'yes'],
+  yubisasi: ['ask', 'henji', 'yes'],
+  tereru: ['komaru', 'kohon', 'odoroku', 'no', 'anshin'],
+  ojigi: ['yes', 'henji', 'sad'],
+  clap: ['glad', 'yes', 'henji'],
+  kohon: ['think', 'akireru', 'henji', 'yes'],
+  akireru: ['tameiki', 'komaru', 'think', 'no'],
+  kuyashigaru: ['angry', 'sad', 'komaru', 'no'],
+  yaruki: ['glad', 'yes', 'henji'],
+  sit: ['idle', 'anshin', 'henji'],
+  takawarai: ['doya', 'glad', 'yes'],
+  niramu: ['angry', 'akireru', 'no'],
+  yarukinashi: ['akubi', 'tameiki', 'akireru', 'sad'],
+  tanoshimu: ['glad', 'anshin', 'yes'],
+  kakutou: ['yaruki', 'doya', 'yes'],
+  tameiki: ['akireru', 'komaru', 'sad', 'think'],
+  komaru: ['sad', 'think', 'ojigi', 'no'],
 };
 
 export const MOOD_TO_DEFAULT_CUES: Readonly<Record<AvatarMood, readonly CompanionCue[]>> = {
   neutral: ['henji', 'yes', 'anshin', 'idle'],
-  happy: ['glad', 'yaruki', 'piece', 'koufun', 'doya'],
-  thinking: ['think', 'ask'],
+  happy: ['glad', 'tanoshimu', 'yaruki', 'takawarai', 'piece', 'koufun', 'doya'],
+  thinking: ['think', 'ask', 'komaru', 'tameiki'],
   surprised: ['odoroku'],
-  apologetic: ['ojigi', 'tereru', 'sad'],
+  apologetic: ['ojigi', 'komaru', 'tereru', 'sad', 'kohon'],
 };
 
 export type AvatarClickZone = 'head' | 'body';
@@ -102,6 +157,13 @@ export const CUE_TO_MOUTH_HINT: Readonly<Partial<Record<CompanionCue, string>>> 
   odoroku: 'maruguchi2',
   ask: 'maruguchi1',
   kobiru: 'neko',
+  takawarai: 'egao2',
+  tanoshimu: 'egao1',
+  niramu: 'ikari1',
+  kakutou: 'ikari1',
+  yarukinashi: 'yowaki1',
+  tameiki: 'yowaki1',
+  komaru: 'yowaki1',
 };
 
 export function pickCueFromPool(

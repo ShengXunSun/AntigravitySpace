@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import type { CompanionServerEvent, MemoryEntry } from '@antigravity-space/shared';
+import {
+  CompanionReplyStreamParser,
+  getAllowedCuesForIdol,
+  getIdolById,
+  type CompanionServerEvent,
+  type MemoryEntry,
+} from '@antigravity-space/shared';
 import { AcpClient, type AcpProcessLike } from '../src/acp/client.js';
 import { renameWithRetry } from '../src/companion/atomicFs.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from '../src/companion/cardImporter.js';
@@ -401,6 +407,105 @@ describe('companion memory engine', () => {
         await client.stop();
       }
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps every default card example cue inside its idol allowedCues and remaps blocked model cues', async () => {
+    for (const card of createAllDefaultIdolCards()) {
+      const entry = getIdolById(card.idolId);
+      expect(entry).toBeDefined();
+      const allowed = new Set(getAllowedCuesForIdol(card.idolId));
+      const turns = card.messageExample.split(/\{\{user\}\}:/).slice(1);
+      expect(turns.length).toBeGreaterThanOrEqual(2);
+      for (const turn of turns) {
+        const parser = new CompanionReplyStreamParser();
+        const delta = parser.push(turn);
+        const fin = parser.flush();
+        const cue = delta.cues[0] ?? fin.cue;
+        expect(cue, `missing cue for ${card.id}`).toBeTruthy();
+        expect(allowed.has(cue!), `${card.id} example cue "${cue}" is not in allowedCues`).toBe(true);
+      }
+      expect(card.firstMessage).toContain(entry!.userAddress);
+    }
+
+    // Verify AcpClient sanitizes a blocked [cue:piece] when Tsubame (atbm) is active.
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-cue-guard-'));
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const emitter = new EventEmitter();
+    let seenPrompt = '';
+    let buf = '';
+    stdin.on('data', (chunk: Buffer) => {
+      buf += chunk.toString();
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+        if (msg.method === 'initialize') {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }) + '\n');
+        } else if (msg.method === 'session/new') {
+          seenPrompt = JSON.stringify(msg.params ?? {});
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'cs-atbm' } }) + '\n');
+        } else if (msg.method === 'session/prompt' && msg.id !== undefined) {
+          stdout.write(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: msg.params?.sessionId,
+                update: {
+                  sessionUpdate: 'agent_message_chunk',
+                  content: {
+                    type: 'text',
+                    text: '[mood:happy]\n[cue:piece]\n[SPEAK][cool, proud]当然の結果だ、プロデューサー。[/SPEAK]\n[SUBTITLE]Expected result, プロデューサー.[/SUBTITLE]',
+                  },
+                },
+              },
+            }) + '\n',
+          );
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\n');
+        } else if (msg.id !== undefined) {
+          stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\n');
+        }
+      }
+    });
+    const proc: AcpProcessLike = {
+      stdin,
+      stdout,
+      stderr,
+      kill: () => {
+        emitter.emit('exit', 0);
+        return true;
+      },
+      on: ((ev: 'exit' | 'error', fn: (...args: unknown[]) => void) => emitter.on(ev, fn)) as AcpProcessLike['on'],
+    };
+    const events: CompanionServerEvent[] = [];
+    const client = new AcpClient({
+      cwd: dir,
+      channel: 'companion',
+      denyUnexpectedPermissions: true,
+      suppressTurnCompleteEmit: true,
+      spawner: () => proc,
+      onEvent: (ev) => {
+        if ('channel' in ev && ev.channel === 'companion') events.push(ev);
+      },
+    });
+    const service = new CompanionService({ dataDir: dir, client, onEvent: (ev) => events.push(ev) });
+    try {
+      service.selectCard('idol-atbm');
+      await service.sendMessage('Nice job!');
+      expect(seenPrompt).toContain('takawarai');
+      expect(seenPrompt).not.toContain('|piece|');
+      expect(seenPrompt).toContain('貴様');
+      const cueEv = events.find((e) => e.kind === 'companion_motion_cue');
+      expect(cueEv).toBeDefined();
+      expect(cueEv?.cue).not.toBe('piece');
+      expect(new Set(getAllowedCuesForIdol('atbm')).has(cueEv!.cue)).toBe(true);
+    } finally {
+      await client.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   });

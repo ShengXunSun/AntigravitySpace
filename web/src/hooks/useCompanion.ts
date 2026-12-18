@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AutomationRunSchema,
-  CLICK_ZONE_CUES,
   CUE_TO_MOUTH_HINT,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
+  getClickZoneCuesForIdol,
   getIdolByCardId,
   getIdolById,
   getIdolVoiceBase,
@@ -16,6 +16,7 @@ import {
   reduceTurnState,
   resolveVoiceForEmotion,
   resolveVoiceVariant,
+  sanitizeCueForIdol,
   stripIrodoriTags,
   type AutomationRun,
   type AutomationUpdateInput,
@@ -1144,9 +1145,12 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             setCompanionMood(event.mood);
             break;
 
-          case 'companion_motion_cue':
-            triggerCue(event.cue);
+          case 'companion_motion_cue': {
+            const activeIdolId =
+              companionStateRef.current?.card.idolId ?? settingsRef.current.idolId;
+            triggerCue(sanitizeCueForIdol(activeIdolId, event.cue));
             break;
+          }
 
           case 'companion_permission_request':
             setCompanionPendingPermission(event.request);
@@ -1669,6 +1673,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       hasSyncedInitialCardRef.current = true;
       voiceRef.current?.interrupt();
       lastQuipIdxRef.current = { head: -1, body: -1 };
+      lastCueRef.current = null;
       setTtsError(null);
       sendCommand({ kind: 'companion_select_card', cardId });
       const card = companionStateRef.current?.cards.find((c) => c.id === cardId);
@@ -1688,6 +1693,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       hasSyncedInitialCardRef.current = true;
       voiceRef.current?.interrupt();
       lastQuipIdxRef.current = { head: -1, body: -1 };
+      lastCueRef.current = null;
       setTtsError(null);
       updateSettings({ idolId: normalized, costume: 'Default' });
       const roster = getIdolById(normalized);
@@ -1981,7 +1987,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         companionStateRef.current?.card.idolId ?? settingsRef.current.idolId ?? 'fktn';
       const next = pickNextZoneQuip(zone, lastQuipIdxRef.current[zone], activeIdolId);
       lastQuipIdxRef.current[zone] = next.index;
-      const cue = pickCueFromPool(CLICK_ZONE_CUES[zone], lastCueRef.current);
+      const cue = pickCueFromPool(
+        getClickZoneCuesForIdol(activeIdolId, zone),
+        lastCueRef.current,
+      );
       const mood: AvatarMood =
         zone === 'head' ? 'happy' : cue === 'odoroku' ? 'surprised' : 'happy';
       const baseVoice = ttsConfigRef.current.voice.trim();

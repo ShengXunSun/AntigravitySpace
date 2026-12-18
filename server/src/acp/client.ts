@@ -11,9 +11,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   CompanionReplyStreamParser,
-  MOOD_TO_DEFAULT_CUES,
+  getMoodCuesForIdol,
   pickCueFromPool,
   resolveVoiceForEmotion,
+  sanitizeCueForIdol,
   stripIrodoriTags,
   type AuthMethod,
   type AvatarMood,
@@ -218,6 +219,7 @@ export class AcpClient {
   private readonly channel: ChatChannel;
   private readonly speechEnabled: boolean;
   private systemPromptAppend: string;
+  private activeIdolId: string | null = 'fktn';
   private activeVoiceBase: string | null = 'kotone';
   private autoApproveAll: boolean;
   private proc: AcpProcessLike | null = null;
@@ -300,6 +302,10 @@ export class AcpClient {
 
   public setActiveVoiceBase(voiceBase: string | null): void {
     this.activeVoiceBase = voiceBase && voiceBase.trim() ? voiceBase.trim() : null;
+  }
+
+  public setActiveIdolId(idolId: string | null): void {
+    this.activeIdolId = idolId && idolId.trim() ? idolId.trim() : null;
   }
 
   public setAutoApproveAll(enabled: boolean): void {
@@ -1009,9 +1015,12 @@ export class AcpClient {
         const finalized = this.companionParser.flush();
         this.activeTurnMood = finalized.mood;
         if (!this.activeTurnCue) {
-          const fallbackCue =
-            finalized.cue ??
-            pickCueFromPool(MOOD_TO_DEFAULT_CUES[finalized.mood], this.lastEmittedCue);
+          const fallbackCue = finalized.cue
+            ? sanitizeCueForIdol(this.activeIdolId, finalized.cue, finalized.mood)
+            : pickCueFromPool(
+                getMoodCuesForIdol(this.activeIdolId, finalized.mood),
+                this.lastEmittedCue,
+              );
           this.activeTurnCue = fallbackCue;
           this.lastEmittedCue = fallbackCue;
           this.emitCompanion({
@@ -1385,7 +1394,8 @@ export class AcpClient {
               mood,
             });
           }
-          for (const cue of split.cues) {
+          for (const rawCue of split.cues) {
+            const cue = sanitizeCueForIdol(this.activeIdolId, rawCue, this.activeTurnMood);
             this.activeTurnCue = cue;
             this.lastEmittedCue = cue;
             this.emitCompanion({

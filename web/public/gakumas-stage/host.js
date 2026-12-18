@@ -354,6 +354,9 @@ async function loadCharacter(idolId, costume = 'Default', quality = 'high') {
 
   loadSeq += 1;
   const seq = loadSeq;
+  if (currentIdolId && currentIdolId !== nextIdol) {
+    lastCue = 'idle';
+  }
   clearIdleTimers();
   cachedBones = null;
 

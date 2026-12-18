@@ -3,17 +3,24 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  COMPANION_CUE_IDS,
+  CUE_LABELS,
   CharacterProfileSchema,
   IDOL_ROSTER,
+  getAllowedCuesForIdol,
+  getClickZoneCuesForIdol,
   getEmotionSuffixForTurn,
   getIdolByCardId,
   getIdolById,
   getIdolByVoiceId,
   getIdolVoiceBase,
+  getMoodCuesForIdol,
   getVoicesForBase,
   resolveConfiguredVoiceForRequest,
   resolveVoiceForEmotion,
   resolveVoiceVariant,
+  sanitizeCueForIdol,
+  type AvatarMood,
 } from '../src/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -48,6 +55,78 @@ describe('IDOL_ROSTER', () => {
     for (const id of ['nasr', 'krnh', 'hkne']) {
       expect(getIdolById(id)?.voiceId).toBeNull();
     }
+  });
+
+  it('uses verified canon Producer addresses and second-person pronouns', () => {
+    expect(getIdolById('fktn')?.userAddress).toBe('プロデューサー');
+    expect(getIdolById('ssmk')?.userAddress).toBe('Pっち');
+    expect(getIdolById('kcna')?.userAddress).toBe('先生');
+    expect(getIdolById('kllj')?.userAddress).toBe('センパイ');
+    expect(getIdolById('hume')?.userAddress).toBe('プロデューサーさん');
+    expect(getIdolById('hrnm')?.userAddress).toBe('プロデューサーくん');
+    expect(getIdolById('nasr')?.userAddress).toBe('プロデューサーくん');
+    expect(getIdolById('hkne')?.userAddress).toBe('プロデューサーさん');
+    expect(getIdolById('atbm')?.secondPerson).toBe('貴様');
+    expect(getIdolById('amao')?.secondPerson).toBe('キミ');
+    expect(getIdolById('hrnm')?.secondPerson).toBe('きみ');
+    expect(getIdolById('hski')?.secondPerson).toBe('あなた');
+    expect(getIdolById('jsna')?.secondPerson).toBe('あなた');
+    expect(getIdolById('hmsz')?.secondPerson).toBe('あなた');
+  });
+});
+
+describe('per-character motion rules', () => {
+  it('defines labels for all 35 cues and keeps every idol click and mood pool inside allowedCues', () => {
+    expect(COMPANION_CUE_IDS).toHaveLength(35);
+    const valid = new Set(COMPANION_CUE_IDS);
+    for (const cue of COMPANION_CUE_IDS) {
+      expect(CUE_LABELS[cue]).toBeTruthy();
+    }
+    const moods: AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised', 'apologetic'];
+    for (const entry of IDOL_ROSTER) {
+      const allowed = new Set(entry.allowedCues);
+      expect(allowed.size).toBe(entry.allowedCues.length);
+      expect(allowed.has('sit')).toBe(false);
+      for (const cue of entry.allowedCues) expect(valid.has(cue)).toBe(true);
+      expect(entry.headCues.length).toBeGreaterThanOrEqual(3);
+      expect(entry.bodyCues.length).toBeGreaterThanOrEqual(4);
+      for (const cue of [...entry.headCues, ...entry.bodyCues]) {
+        expect(allowed.has(cue)).toBe(true);
+      }
+      for (const mood of moods) {
+        const pool = getMoodCuesForIdol(entry.idolId, mood);
+        expect(pool.length).toBeGreaterThan(0);
+        for (const cue of pool) expect(allowed.has(cue)).toBe(true);
+      }
+    }
+  });
+
+  it('gates kime and signature dedicated cues strictly to their owners', () => {
+    const ownersOf = (cue: (typeof COMPANION_CUE_IDS)[number]) =>
+      IDOL_ROSTER.filter((e) => e.allowedCues.includes(cue)).map((e) => e.idolId);
+    expect(ownersOf('kime')).toEqual(['fktn', 'ssmk']);
+    expect(ownersOf('takawarai')).toEqual(['kcna', 'hski', 'atbm']);
+    expect(ownersOf('niramu')).toEqual(['ttmr']);
+    expect(ownersOf('yarukinashi')).toEqual(['ssmk']);
+    expect(ownersOf('tanoshimu')).toEqual(['shro', 'ssmk']);
+    expect(ownersOf('kakutou')).toEqual(['amao']);
+    expect(ownersOf('tameiki')).toEqual(['fktn', 'ssmk', 'jsna']);
+  });
+
+  it('blocks piece and kobiru for Tsubame and remaps them to allowed in-character cues', () => {
+    const tsubameAllowed = new Set(getAllowedCuesForIdol('atbm'));
+    expect(tsubameAllowed.has('piece')).toBe(false);
+    expect(tsubameAllowed.has('kobiru')).toBe(false);
+    expect(tsubameAllowed.has('kime')).toBe(false);
+    expect(tsubameAllowed.has('takawarai')).toBe(true);
+    expect(tsubameAllowed.has(sanitizeCueForIdol('atbm', 'piece', 'happy'))).toBe(true);
+    expect(tsubameAllowed.has(sanitizeCueForIdol('atbm', 'kobiru', 'happy'))).toBe(true);
+    expect(tsubameAllowed.has(sanitizeCueForIdol('atbm', 'sit', 'neutral'))).toBe(true);
+    expect(getClickZoneCuesForIdol('atbm', 'body')).not.toContain('piece');
+    expect(getClickZoneCuesForIdol('atbm', 'body')).not.toContain('kobiru');
+    expect(getClickZoneCuesForIdol('fktn', 'body')).toContain('piece');
+    // Unknown/custom card keeps requested cue.
+    expect(sanitizeCueForIdol('custom-idol', 'piece', 'happy')).toBe('piece');
   });
 });
 

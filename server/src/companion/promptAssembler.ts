@@ -1,5 +1,6 @@
 // Inspired by Tavern-In-AGY (Apache-2.0, commit 6def2f03) L1/L2/L3 prompt layering.
 import {
+  getAllowedCuesForIdol,
   getIdolByCardId,
   getIdolById,
   type CharacterProfile,
@@ -107,16 +108,18 @@ export function assembleL1SystemPrompt(params: {
   if (card.postHistoryInstructions.trim()) {
     sections.push(`[Reply Guidelines]\n${render(card.postHistoryInstructions)}`);
   }
-  const userAddress =
-    getIdolById(card.idolId)?.userAddress ??
-    getIdolByCardId(card.id)?.userAddress ??
-    'プロデューサー';
+  const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+  const userAddress = roster?.userAddress ?? 'プロデューサー';
+  const secondPerson = roster?.secondPerson ?? null;
+  const allowedCues = getAllowedCuesForIdol(roster?.idolId ?? card.idolId);
   sections.push(
     formatCompanionOutputContract(
       config.replyLanguage,
       config.subtitleLanguage,
       config.summaryLengthHint,
       userAddress,
+      secondPerson,
+      allowedCues,
     ),
   );
 
@@ -190,16 +193,18 @@ export function assembleTurnPrompt(params: {
     if (card.postHistoryInstructions.trim()) {
       l3.push(`[Reminder for ${card.name}]\n${render(card.postHistoryInstructions)}`);
     }
-    const userAddress =
-      getIdolById(card.idolId)?.userAddress ??
-      getIdolByCardId(card.id)?.userAddress ??
-      'プロデューサー';
+    const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+    const userAddress = roster?.userAddress ?? 'プロデューサー';
+    const secondPerson = roster?.secondPerson ?? null;
+    const allowedCues = getAllowedCuesForIdol(roster?.idolId ?? card.idolId);
     l3.push(
       formatCompanionOutputContract(
         config.replyLanguage,
         config.subtitleLanguage,
         config.summaryLengthHint,
         userAddress,
+        secondPerson,
+        allowedCues,
       ),
     );
     blocks.push(l3.join('\n\n'));

@@ -139,7 +139,13 @@ export function AutomationList({
                         : 'New'}
                   </span>
                 </div>
-                <div className="auto-list-item-sub">{describeCron(job.cron)}</div>
+                <div className="auto-list-item-sub">
+                  <span className="auto-runner-tag">
+                    {job.runner === 'character' ? 'Character' : 'Gemini'}
+                  </span>
+                  {' · '}
+                  {describeCron(job.cron)}
+                </div>
               </button>
             );
           })

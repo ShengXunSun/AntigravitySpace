@@ -15,7 +15,10 @@ import {
   getIdolByCardId,
   getIdolById,
   getIdolVoiceBase,
+  makeAutomationOccurrenceKey,
   makeCalendarOccurrenceKey,
+  splitSpokenChunks,
+  type AutomationJob,
   type CliPluginSummary,
   type PlanQuota,
   type ReminderDismissReason,
@@ -30,6 +33,7 @@ import { PermissionsStore } from '../acp/permissionsStore.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import { CompanionService } from '../companion/companionService.js';
 import {
+  buildAutomationNoticeSpeech,
   buildTemplateReminderSpeech,
   generateReminderSpeech,
   getSpeechCacheKey,
@@ -62,7 +66,11 @@ import {
   SPACE_WORKSPACE_MCP_SERVER_NAME,
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
-import { LoopRunner, previewCronRuns } from '../scheduler/loopRunner.js';
+import {
+  LoopRunner,
+  previewCronRuns,
+  type AutomationRunFinishedEvent,
+} from '../scheduler/loopRunner.js';
 import {
   formatReminderMessage,
   type DueCalendarReminder,
@@ -199,14 +207,35 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   let acp: AcpClient | null = null;
   let companion: CompanionService | null = null;
+  let dispatchAutomationNotification: ((outcome: AutomationRunFinishedEvent) => void) | null = null;
+  let onAutomationRemoved: ((job: AutomationJob) => void) | null = null;
+  let onAutomationSessionCreated: ((sessionId: string) => void) | undefined;
+  let onAutomationSessionClosed: ((sessionId: string) => void) | undefined;
 
   const loops = new LoopRunner({
     dataDir: options.dataDir,
     executePrompt: (promptText, promptOpts) => {
+      if (promptOpts?.runner === 'character') {
+        if (!companion) return Promise.reject(new Error('Companion service not initialized'));
+        return companion.runAutomationPrompt({
+          jobId: promptOpts.jobId ?? 'automation',
+          jobName: promptOpts.jobName ?? 'Automation',
+          prompt: promptText,
+          model: promptOpts.model,
+          onSessionCreated: onAutomationSessionCreated,
+          onSessionClosed: onAutomationSessionClosed,
+        });
+      }
       if (!acp) return Promise.reject(new Error('ACP client not initialized'));
       return acp.runSerializedBackgroundPrompt(promptText, promptOpts);
     },
     onEvent: broadcast,
+    onRunFinished: (outcome) => {
+      dispatchAutomationNotification?.(outcome);
+    },
+    onRemoved: (job) => {
+      onAutomationRemoved?.(job);
+    },
   });
 
   const titleStore = new SessionTitleStore(options.dataDir);
@@ -853,6 +882,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       .catch(() => undefined);
   };
 
+  onAutomationSessionCreated = trackBackgroundSession;
+  onAutomationSessionClosed = cleanupReminderSession;
+
   const pickSpeechClient = (mode: 'prefetch' | 'live'): AcpClient | null => {
     if (options.acpSpawner) return null;
     if (companionClient.isRunning() && !companionClient.isBusy()) return companionClient;
@@ -937,6 +969,127 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     const { promise } = resolveOrStartSpeech(reminder, settings, compSnap, 'prefetch');
     if (promise) {
       void promise.catch(() => undefined);
+    }
+  };
+
+  dispatchAutomationNotification = (outcome) => {
+    if (closed) return;
+    const settings = reminderSettingsStore.get();
+    if (!settings.enabled || !settings.automationsEnabled) return;
+    const occurrenceKey = makeAutomationOccurrenceKey(outcome.jobId);
+    if (reminderRunner.getMutedKeys().includes(occurrenceKey)) return;
+
+    const key = `${occurrenceKey}:${outcome.ranAt}`;
+    const isErr = outcome.status === 'error';
+    const title = isErr
+      ? `Automation failed: ${outcome.jobName}`
+      : `Automation: ${outcome.jobName}`;
+    const compact = outcome.summary.replace(/\s+/g, ' ').trim();
+    const body =
+      compact.length > 220
+        ? `${compact.slice(0, 219).trimEnd()}…`
+        : compact || (isErr ? 'Automation failed.' : 'Completed with no output.');
+
+    const compSnap = companionService.getSnapshot();
+    const card = compSnap.card;
+    const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+    const characterName = roster?.shortName ?? card.name;
+    const ttsCfg = ttsStore.getPublicConfig();
+    const voiceBase = getIdolVoiceBase(card);
+    const wantsVoice = Boolean(settings.speakInCharacter && outcome.announceAudio);
+
+    let speech: {
+      readonly spokenText: string;
+      readonly spokenChunks: readonly string[];
+      readonly subtitle: string;
+      readonly styleCaption?: string;
+      readonly mood: ReminderSpeechResult['mood'];
+      readonly cue: ReminderSpeechResult['cue'];
+    } | null = null;
+
+    if (wantsVoice) {
+      if (outcome.runner === 'character' && outcome.status === 'ok') {
+        const spokenText = outcome.spokenText?.trim() ?? '';
+        const subtitle = outcome.subtitle?.trim() || body;
+        speech = {
+          spokenText,
+          spokenChunks: spokenText ? splitSpokenChunks(spokenText) : [],
+          subtitle,
+          styleCaption: outcome.styleCaption,
+          mood: outcome.mood ?? 'happy',
+          cue: outcome.cue ?? 'henji',
+        };
+      } else {
+        const notice = buildAutomationNoticeSpeech({
+          jobName: outcome.jobName,
+          status: outcome.status,
+          card,
+          subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+        });
+        speech = {
+          spokenText: notice.spokenText,
+          spokenChunks: splitSpokenChunks(notice.spokenText),
+          subtitle: notice.subtitle,
+          styleCaption: notice.styleCaption,
+          mood: notice.mood,
+          cue: notice.cue,
+        };
+      }
+    }
+
+    const willSpeak = Boolean(
+      wantsVoice &&
+        speech &&
+        speech.spokenText.length > 0 &&
+        ttsCfg.provider !== 'off' &&
+        ttsCfg.voice.trim().length > 0 &&
+        voiceBase !== null,
+    );
+
+    broadcast({
+      kind: 'space_reminder_fired',
+      key,
+      occurrenceKey,
+      source: 'automation',
+      eventTitle: outcome.jobName,
+      remainingLeadMinutes: [],
+      title,
+      body,
+      firedAt: new Date().toISOString(),
+      ...(speech
+        ? {
+            spokenText: speech.spokenText,
+            ...(speech.spokenChunks.length > 0 ? { spokenChunks: [...speech.spokenChunks] } : {}),
+            subtitle: speech.subtitle,
+            ...(speech.styleCaption ? { styleCaption: speech.styleCaption } : {}),
+            mood: speech.mood,
+            cue: speech.cue,
+          }
+        : {}),
+      willSpeak,
+      speechPending: false,
+    });
+
+    if (settings.windowsPopup) {
+      options.onReminderNotify?.({
+        key,
+        occurrenceKey,
+        title,
+        body,
+        subtitle: speech?.subtitle ?? '',
+        characterName,
+        remainingLeadMinutes: [],
+        willSpeak,
+        isTest: false,
+      });
+    }
+  };
+
+  onAutomationRemoved = (job) => {
+    companionService.deleteAutomationSlot(job.id);
+    const occurrenceKey = makeAutomationOccurrenceKey(job.id);
+    if (reminderRunner.getMutedKeys().includes(occurrenceKey)) {
+      void reminderRunner.setMuted(occurrenceKey, false).catch(() => undefined);
     }
   };
 

@@ -1,8 +1,11 @@
 import {
   REMINDER_LEAD_OPTIONS,
+  describeCron,
+  makeAutomationOccurrenceKey,
   makeBlockOccurrenceKey,
   makeCalendarOccurrenceKey,
   normalizeReminderLeadMinutes,
+  type AutomationJob,
   type ReminderSettings,
 } from '@antigravity-space/shared';
 import {
@@ -12,6 +15,7 @@ import {
   type TimeBlock,
 } from '@daily-space/core/browser';
 import { memo, useMemo, type ReactElement } from 'react';
+import { formatDateTime } from '../automations/formatters.js';
 import { BellIcon, BellOffIcon } from './Icons';
 
 export interface RemindersCardProps {
@@ -19,6 +23,7 @@ export interface RemindersCardProps {
   readonly timezone: string;
   readonly blocks: readonly TimeBlock[];
   readonly events: readonly CalendarEventItem[];
+  readonly automations?: readonly AutomationJob[];
   readonly settings: ReminderSettings;
   readonly mutedKeys: readonly string[];
   readonly activeShortName?: string;
@@ -52,6 +57,7 @@ export const RemindersCard = memo(function RemindersCard({
   timezone,
   blocks,
   events,
+  automations = [],
   settings,
   mutedKeys,
   activeShortName,
@@ -97,6 +103,19 @@ export const RemindersCard = memo(function RemindersCard({
     return items;
   }, [blocks, date, events, settings.blocksEnabled, settings.calendarEnabled, timezone]);
 
+  const enabledAutomations = useMemo<readonly AutomationJob[]>(() => {
+    return automations
+      .filter((job) => job.enabled)
+      .sort((a, b) => {
+        const aMs = a.nextRunAt ? Date.parse(a.nextRunAt) : Number.POSITIVE_INFINITY;
+        const bMs = b.nextRunAt ? Date.parse(b.nextRunAt) : Number.POSITIVE_INFINITY;
+        const safeA = Number.isFinite(aMs) ? aMs : Number.POSITIVE_INFINITY;
+        const safeB = Number.isFinite(bMs) ? bMs : Number.POSITIVE_INFINITY;
+        if (safeA !== safeB) return safeA - safeB;
+        return a.name.localeCompare(b.name);
+      });
+  }, [automations]);
+
   const toggleLeadMinute = (minutes: number): void => {
     const exists = settings.leadMinutes.includes(minutes);
     const next = exists
@@ -106,7 +125,7 @@ export const RemindersCard = memo(function RemindersCard({
   };
 
   return (
-    <section className="ds-card ds-card--reminders" aria-label="Reminders">
+    <section className="ds-card ds-card--reminders" aria-label="Notifications">
       <div className="ds-card-head">
         <div className="ds-card-title-group">
           {settings.enabled ? (
@@ -114,7 +133,7 @@ export const RemindersCard = memo(function RemindersCard({
           ) : (
             <BellOffIcon size={16} className="ds-card-icon" />
           )}
-          <h2 className="ds-card-title">Reminders</h2>
+          <h2 className="ds-card-title">Notifications</h2>
           <span className="ds-pill ds-pill--subtle ds-tabular">{summary}</span>
         </div>
         <button
@@ -123,7 +142,7 @@ export const RemindersCard = memo(function RemindersCard({
           onClick={onSendTest}
         >
           <BellIcon size={13} />
-          <span>Send test reminder</span>
+          <span>Send test notification</span>
         </button>
       </div>
 
@@ -134,7 +153,7 @@ export const RemindersCard = memo(function RemindersCard({
             checked={settings.enabled}
             onChange={(e) => onSaveSettings({ enabled: e.target.checked })}
           />
-          <span>Enable upcoming reminders</span>
+          <span>Enable notifications</span>
         </label>
 
         <div className="ds-rem-group" aria-disabled={!settings.enabled}>
@@ -158,11 +177,23 @@ export const RemindersCard = memo(function RemindersCard({
               />
               <span>Schedule blocks</span>
             </label>
+            <label className="ds-rem-check">
+              <input
+                type="checkbox"
+                checked={settings.automationsEnabled}
+                disabled={!settings.enabled}
+                onChange={(e) => onSaveSettings({ automationsEnabled: e.target.checked })}
+              />
+              <span>Automations</span>
+            </label>
           </div>
+          <p className="ds-rem-note">
+            Muting or unchecking silences notifications only; enabled automations keep running in Automations.
+          </p>
         </div>
 
         <div className="ds-rem-group" aria-disabled={!settings.enabled}>
-          <span className="ds-rem-label">Remind before events and blocks</span>
+          <span className="ds-rem-label">Remind before Calendar and Schedule items</span>
           <div className="ds-rem-pills" role="group" aria-label="Reminder timings">
             {REMINDER_LEAD_OPTIONS.map((mins) => {
               const active = settings.leadMinutes.includes(mins);
@@ -246,7 +277,7 @@ export const RemindersCard = memo(function RemindersCard({
           <span className="ds-pill ds-pill--subtle ds-tabular">{upcomingItems.length}</span>
         </div>
         {upcomingItems.length > 0 ? (
-          <ul className="ds-rem-up-list" aria-label="Queued reminder items">
+          <ul className="ds-rem-up-list" aria-label="Queued notification items">
             {upcomingItems.map((item) => {
               const isMuted = mutedSet.has(item.occurrenceKey);
               const inactive = !settings.enabled || !item.sourceEnabled;
@@ -289,6 +320,66 @@ export const RemindersCard = memo(function RemindersCard({
         ) : (
           <p className="ds-rem-note">
             No planned Schedule blocks or timed Calendar events for {date}.
+          </p>
+        )}
+      </div>
+
+      <div className="ds-rem-upcoming ds-rem-auto-section">
+        <div className="ds-rem-upcoming-head">
+          <span className="ds-rem-label">Automations</span>
+          <span className="ds-pill ds-pill--subtle ds-tabular">{enabledAutomations.length}</span>
+        </div>
+        {enabledAutomations.length > 0 ? (
+          <ul className="ds-rem-up-list" aria-label="Enabled automation notifications">
+            {enabledAutomations.map((job) => {
+              const occKey = makeAutomationOccurrenceKey(job.id);
+              const isMuted = mutedSet.has(occKey);
+              const inactive = !settings.enabled || !settings.automationsEnabled;
+              const nextLabel = job.nextRunAt
+                ? formatDateTime(job.nextRunAt, job.timezone || timezone)
+                : describeCron(job.cron);
+              return (
+                <li
+                  key={job.id}
+                  className={inactive ? 'ds-rem-up-item is-dim' : 'ds-rem-up-item'}
+                >
+                  <span className="ds-rem-src ds-rem-src--automation">Automation</span>
+                  <span className="ds-rem-src ds-rem-src--runner">
+                    {job.runner === 'character' ? 'Character' : 'Gemini'}
+                  </span>
+                  <div className="ds-rem-up-meta">
+                    <span className="ds-rem-up-title">{job.name}</span>
+                    <span className="ds-rem-up-sub ds-tabular">{nextLabel}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
+                    onClick={() => onSetMuted(occKey, !isMuted)}
+                    aria-label={
+                      isMuted
+                        ? `Resume notifications for ${job.name}`
+                        : `Mute notifications for ${job.name}`
+                    }
+                  >
+                    {isMuted ? (
+                      <>
+                        <BellOffIcon size={12} />
+                        <span>Muted · Resume</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellIcon size={12} />
+                        <span>Mute</span>
+                      </>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="ds-rem-note">
+            No enabled automations. Enable an automation in Automations to manage its alerts here.
           </p>
         )}
       </div>

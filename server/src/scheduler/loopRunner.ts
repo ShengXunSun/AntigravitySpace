@@ -5,7 +5,10 @@ import {
   type AutomationCreateInput,
   type AutomationJob,
   type AutomationRun,
+  type AutomationRunner,
   type AutomationUpdateInput,
+  type AvatarMood,
+  type CompanionCue,
   type ServerEvent,
 } from '@antigravity-space/shared';
 import { logEvent } from '../logger.js';
@@ -16,12 +19,36 @@ export interface BackgroundPromptOptions {
   readonly sessionId?: string | null;
   readonly reuseSession?: boolean;
   readonly model?: string;
+  readonly runner?: AutomationRunner;
+  readonly jobId?: string;
+  readonly jobName?: string;
 }
 
 export interface BackgroundPromptResult {
   readonly output: string;
   readonly sessionId?: string | null;
   readonly model?: string;
+  readonly spokenText?: string;
+  readonly subtitle?: string;
+  readonly styleCaption?: string;
+  readonly mood?: AvatarMood;
+  readonly cue?: CompanionCue;
+}
+
+export interface AutomationRunFinishedEvent {
+  readonly jobId: string;
+  readonly jobName: string;
+  readonly runner: AutomationRunner;
+  readonly trigger: 'scheduled' | 'manual';
+  readonly status: 'ok' | 'error';
+  readonly summary: string;
+  readonly announceAudio: boolean;
+  readonly ranAt: string;
+  readonly spokenText?: string;
+  readonly subtitle?: string;
+  readonly styleCaption?: string;
+  readonly mood?: AvatarMood;
+  readonly cue?: CompanionCue;
 }
 
 export interface LoopRunnerOptions {
@@ -31,6 +58,8 @@ export interface LoopRunnerOptions {
     opts?: BackgroundPromptOptions,
   ) => Promise<string | BackgroundPromptResult>;
   readonly onEvent: (event: ServerEvent) => void;
+  readonly onRunFinished?: (outcome: AutomationRunFinishedEvent) => void;
+  readonly onRemoved?: (job: AutomationJob) => void;
 }
 
 export function previewCronRuns(
@@ -53,6 +82,8 @@ export class LoopRunner {
   private readonly runStore: AutomationRunStore;
   private readonly executePrompt: LoopRunnerOptions['executePrompt'];
   private readonly onEvent: (event: ServerEvent) => void;
+  private readonly onRunFinished?: (outcome: AutomationRunFinishedEvent) => void;
+  private readonly onRemoved?: (job: AutomationJob) => void;
   private jobs: AutomationJob[] = [];
   private readonly timers = new Map<string, Cron>();
 
@@ -61,6 +92,8 @@ export class LoopRunner {
     this.runStore = new AutomationRunStore(options.dataDir);
     this.executePrompt = options.executePrompt;
     this.onEvent = options.onEvent;
+    this.onRunFinished = options.onRunFinished;
+    this.onRemoved = options.onRemoved;
   }
 
   public async init(): Promise<void> {
@@ -103,6 +136,7 @@ export class LoopRunner {
       id: randomUUID(),
       name: input.name,
       description: input.description,
+      runner: input.runner,
       cron: input.cron,
       timezone: input.timezone,
       prompt: input.prompt,
@@ -139,18 +173,20 @@ export class LoopRunner {
       probe.stop();
     }
 
+    const nextRunner = patch.runner !== undefined ? patch.runner : target.runner;
     const nextReuse =
       patch.reuseConversation !== undefined ? patch.reuseConversation : target.reuseConversation;
     const updatedJob: AutomationJob = {
       ...target,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+      runner: nextRunner,
       cron: nextCron,
       timezone: nextTz,
       ...(patch.prompt !== undefined ? { prompt: patch.prompt.trim() } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       reuseConversation: nextReuse,
-      conversationId: nextReuse ? target.conversationId : null,
+      conversationId: nextRunner === 'gemini' && nextReuse ? target.conversationId : null,
       ...(patch.model !== undefined ? { model: patch.model.trim() } : {}),
       ...(patch.announceAudio !== undefined ? { announceAudio: patch.announceAudio } : {}),
       updatedAt: new Date().toISOString(),
@@ -179,6 +215,7 @@ export class LoopRunner {
     this.jobs = this.jobs.filter((job) => job.id !== target.id);
     await this.store.save(this.jobs);
     await this.runStore.removeForJob(target.id);
+    this.onRemoved?.(target);
     this.emitList();
     return target;
   }
@@ -265,18 +302,22 @@ export class LoopRunner {
     const t0 = performance.now();
     try {
       const raw = await this.executePrompt(current.prompt, {
-        sessionId: current.reuseConversation ? current.conversationId : null,
-        reuseSession: current.reuseConversation,
+        sessionId: current.runner === 'gemini' && current.reuseConversation ? current.conversationId : null,
+        reuseSession: current.runner === 'gemini' ? current.reuseConversation : false,
         model: current.model || undefined,
+        runner: current.runner,
+        jobId: current.id,
+        jobName: current.name,
       });
       const normalized: BackgroundPromptResult =
         typeof raw === 'string' ? { output: raw } : raw;
       const output = normalized.output.length > 0 ? normalized.output : 'Completed with no output.';
       const durationMs = Math.max(0, Math.round(performance.now() - t0));
       const finishedAt = new Date().toISOString();
-      const nextConversationId = current.reuseConversation
-        ? (normalized.sessionId ?? current.conversationId)
-        : null;
+      const nextConversationId =
+        current.runner === 'gemini' && current.reuseConversation
+          ? (normalized.sessionId ?? current.conversationId)
+          : null;
 
       await this.runStore.append({
         id: runId,
@@ -306,9 +347,27 @@ export class LoopRunner {
         kind: 'loop_fired',
         jobId: current.id,
         jobName: current.name,
+        runner: current.runner,
+        status: 'ok',
+        trigger,
         summary: output,
         announceAudio: current.announceAudio,
         ranAt: startedAt,
+      });
+      this.onRunFinished?.({
+        jobId: current.id,
+        jobName: current.name,
+        runner: current.runner,
+        trigger,
+        status: 'ok',
+        summary: output,
+        announceAudio: current.announceAudio,
+        ranAt: startedAt,
+        spokenText: normalized.spokenText,
+        subtitle: normalized.subtitle,
+        styleCaption: normalized.styleCaption,
+        mood: normalized.mood,
+        cue: normalized.cue,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -338,6 +397,27 @@ export class LoopRunner {
       });
       await this.store.save(this.jobs);
       this.emitList();
+      this.onEvent({
+        kind: 'loop_fired',
+        jobId: current.id,
+        jobName: current.name,
+        runner: current.runner,
+        status: 'error',
+        trigger,
+        summary: message,
+        announceAudio: current.announceAudio,
+        ranAt: startedAt,
+      });
+      this.onRunFinished?.({
+        jobId: current.id,
+        jobName: current.name,
+        runner: current.runner,
+        trigger,
+        status: 'error',
+        summary: message,
+        announceAudio: current.announceAudio,
+        ranAt: startedAt,
+      });
     }
   }
 

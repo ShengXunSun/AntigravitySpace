@@ -310,6 +310,276 @@ export function resolveIdolForCard(
   return getIdolById(card.idolId) ?? getIdolByCardId(card.id);
 }
 
+interface AutomationTemplateContext {
+  readonly addr: string;
+  readonly jpLabel: string;
+}
+
+interface IdolAutomationTemplate {
+  readonly ok: (ctx: AutomationTemplateContext) => string;
+  readonly error: (ctx: AutomationTemplateContext) => string;
+  readonly okMood: AvatarMood;
+  readonly errorMood: AvatarMood;
+  readonly okCue: CompanionCue;
+  readonly errorCue: CompanionCue;
+  readonly styleCaption: string;
+  readonly errorStyleCaption?: string;
+}
+
+function formatSpokenAutomationLabel(jobName: string): string {
+  const title = jobName.trim();
+  const hasJa = hasJapaneseText(title);
+  const hasAsciiWord = /[A-Za-z]{2,}/.test(title);
+  if (title && hasJa && !hasAsciiWord) {
+    return `「${title}」`;
+  }
+  return 'オートメーション';
+}
+
+function formatAutomationSubtitle(
+  addr: string,
+  jobName: string,
+  status: 'ok' | 'error',
+  subtitleLanguage: 'en' | 'zh',
+): string {
+  const title = jobName.trim() || 'your automation';
+  if (subtitleLanguage === 'zh') {
+    return status === 'error'
+      ? `${addr}，自動化「${title}」執行失敗了，有空記得確認一下。`
+      : `${addr}，自動化「${title}」剛剛更新完成了，記得去看看喔。`;
+  }
+  return status === 'error'
+    ? `${addr}, your automation "${title}" ran into an error. Please check it out.`
+    : `${addr}, your automation "${title}" just got updated. Check it out when you can.`;
+}
+
+const IDOL_AUTOMATION_TEMPLATES: Readonly<Record<string, IdolAutomationTemplate>> = {
+  fktn: {
+    ok: ({ addr, jpLabel }) =>
+      `[cheerful, animated] ねぇねぇ${addr}！${jpLabel}が更新されたよー！あとでちゃんとチェックしてみてね！`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] あわわ、${addr}！${jpLabel}でちょっとエラーが出ちゃったみたい……早めに確認してあげてね。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'glad',
+    errorCue: 'komaru',
+    styleCaption: '明るく元気で、親しみやすく弾む声色で報告する話し方。',
+    errorStyleCaption: '少し慌てつつ優しく気遣う声色で伝える話し方。',
+  },
+  amao: {
+    ok: ({ addr, jpLabel }) =>
+      `[warm, gentle] ${addr}、ご報告です。${jpLabel}が完了して更新されましたよ。お時間のあるときに確認してみてくださいね。`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、すみません。${jpLabel}の途中で問題が起きたようです。一度ご確認いただけますか？`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'henji',
+    errorCue: 'ojigi',
+    styleCaption: '温かく爽やかで、丁寧かつ頼もしい口調で知らせる話し方。',
+  },
+  ttmr: {
+    ok: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ……ねえ、${addr}。${jpLabel}が更新されたみたいよ。見逃しても知らないから、ちゃんと確認しておいてよね。`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ……ちょっと、${addr}。${jpLabel}が失敗してるわよ。私が気づいてあげたんだから、早く見なさいよね。`,
+    okMood: 'neutral',
+    errorMood: 'surprised',
+    okCue: 'kohon',
+    errorCue: 'komaru',
+    styleCaption: '少しそっけなくクールだが、内心気にかけている落ち着いた話し方。',
+  },
+  kcna: {
+    ok: ({ addr, jpLabel }) =>
+      `[cheerful, animated] ${addr}！${jpLabel}が無事に更新されましたわ！よろしければぜひご覧になってくださいませ！`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ま、大変ですわ${addr}！${jpLabel}がうまく進まなかったようですの……どうか確認してあげてくださいまし。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'glad',
+    errorCue: 'komaru',
+    styleCaption: '上品で明るく、嬉しそうに元気よく伝えるお嬢様風の話し方。',
+  },
+  shro: {
+    ok: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}……${jpLabel}、終わったみたい。新しくなってるから……あとで、見てみてね。`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}……あのね、${jpLabel}、途中で止まっちゃった……エラーだって。確認、してあげて。`,
+    okMood: 'neutral',
+    errorMood: 'apologetic',
+    okCue: 'ask',
+    errorCue: 'komaru',
+    styleCaption: 'とても柔らかくゆっくりとした、淡々としつつ優しい話し方。',
+  },
+  hski: {
+    ok: ({ addr, jpLabel }) =>
+      `[cheerful, animated] ${addr}！${jpLabel}が更新されたわよ！結果がまとまってるから、今すぐチェックしなさい！`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、トラブル発生よ！${jpLabel}がエラーで止まってるわ。原因をさっさと確認するのよ！`,
+    okMood: 'happy',
+    errorMood: 'surprised',
+    okCue: 'yubisasi',
+    errorCue: 'kohon',
+    styleCaption: 'ハキハキとテンポよく、自信に満ちた快活な話し方。',
+  },
+  hume: {
+    ok: ({ addr, jpLabel }) =>
+      `[excited, energetic] ${addr}！${jpLabel}が終わりましたよー！新しい結果が届いてるので、ぜひ見てみてくださいっ！`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] うわっ、${addr}！${jpLabel}が失敗しちゃったみたいです！あたしも心配なので、確認してもらえますか？`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'koufun',
+    errorCue: 'komaru',
+    styleCaption: 'エネルギッシュで弾けるように明るく、礼儀正しい話し方。',
+  },
+  hrnm: {
+    ok: ({ addr, jpLabel }) =>
+      `[soft, gentle] ふふ、${addr}。${jpLabel}がちょうど更新されましたよ。一息ついたら、ゆっくり覗いてみてくださいね。`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] あら、${addr}。${jpLabel}がうまくいかなかったみたいですよ。慌てなくて大丈夫ですから、確認してみてくださいね。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'glad',
+    errorCue: 'komaru',
+    styleCaption: '包み込むように柔らかく穏やかで、少し微笑むような話し方。',
+  },
+  ssmk: {
+    ok: ({ addr, jpLabel }) =>
+      `[warm, teasing] おーい${addr}！${jpLabel}が更新されたよーん！結果できてるから、あとでチェックしときなー！`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ありゃ、${addr}！${jpLabel}がエラー出してるっぽいよ？時間あるとき早めに見てあげてね。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'piece',
+    errorCue: 'komaru',
+    styleCaption: 'フレンドリーで軽快、少しからかうような明るい話し方。',
+  },
+  kllj: {
+    ok: ({ addr, jpLabel }) =>
+      `[soft, gentle] あ、${addr}。${jpLabel}が更新されていましたよ。よろしければ、あとで結果をご覧になってくださいね。`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}、申し訳ありません。${jpLabel}でエラーが発生してしまったみたいです……ご確認をお願いします。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'ojigi',
+    errorCue: 'komaru',
+    styleCaption: '優しく控えめで、誠実かつ丁寧に伝える話し方。',
+  },
+  jsna: {
+    ok: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、${jpLabel}の更新が完了したわ。内容を確認して、次の判断に活かしなさい。`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、${jpLabel}がエラーで終了しているわ。放置せず、早めにログを確かめなさい。`,
+    okMood: 'happy',
+    errorMood: 'neutral',
+    okCue: 'doya',
+    errorCue: 'kohon',
+    styleCaption: '堂々と落ち着きがあり、凛として洗練された話し方。',
+  },
+  hmsz: {
+    ok: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}……${jpLabel}が、無事に更新されましたよ。お手すきのときに、どうかご覧になってくださいね。`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}……恐れ入りますが、${jpLabel}で不具合があったようです。落ち着いてご確認なさってくださいね。`,
+    okMood: 'neutral',
+    errorMood: 'apologetic',
+    okCue: 'anshin',
+    errorCue: 'ojigi',
+    styleCaption: 'ゆったりと優雅で、眠気を誘うほど穏やかな丁寧語の話し方。',
+  },
+  atbm: {
+    ok: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] 報告だ、${addr}。${jpLabel}の更新が完了した。結果を必ず確認しておくように。`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、${jpLabel}の実行が失敗したぞ。原因を確かめ、速やかに対処せよ。`,
+    okMood: 'neutral',
+    errorMood: 'neutral',
+    okCue: 'kohon',
+    errorCue: 'yubisasi',
+    styleCaption: '凛としてきびきびと力強く、厳格ながら誠実な話し方。',
+  },
+  nasr: {
+    ok: ({ addr, jpLabel }) =>
+      `[cheerful, animated] はーい${addr}！${jpLabel}が更新されましたよ！手が空いたらチェックしてみてね！`,
+    error: ({ addr, jpLabel }) =>
+      `[soft, gentle] ${addr}、${jpLabel}でエラーが出ちゃったみたいです。あとで一緒に確認してみようね。`,
+    okMood: 'happy',
+    errorMood: 'apologetic',
+    okCue: 'clap',
+    errorCue: 'komaru',
+    styleCaption: '明るく親しみやすく、見守るような弾んだ話し方。',
+  },
+  krnh: {
+    ok: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ……${addr}。${jpLabel}が更新されたわ。あとで確認しておいたら？`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ……${addr}。${jpLabel}が失敗してるわよ。早めに確認しなさい。`,
+    okMood: 'neutral',
+    errorMood: 'neutral',
+    okCue: 'kohon',
+    errorCue: 'tameiki',
+    styleCaption: '低くクールで端的、少し辛口で落ち着いた話し方。',
+  },
+  hkne: {
+    ok: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、お知らせ申し上げます。${jpLabel}の更新が完了いたしました。どうぞご確認くださいませ。`,
+    error: ({ addr, jpLabel }) =>
+      `[calm, thoughtful] ${addr}、恐れ入ります。${jpLabel}の実行中にエラーが発生いたしました。ご確認をお願い申し上げます。`,
+    okMood: 'neutral',
+    errorMood: 'apologetic',
+    okCue: 'ojigi',
+    errorCue: 'ojigi',
+    styleCaption: '端正でよどみなく、丁寧で落ち着いた敬語の話し方。',
+  },
+};
+
+export interface BuildAutomationNoticeSpeechParams {
+  readonly jobName: string;
+  readonly status: 'ok' | 'error';
+  readonly card: Pick<CharacterProfile, 'id' | 'name' | 'idolId'>;
+  readonly subtitleLanguage?: 'en' | 'zh';
+}
+
+export function buildAutomationNoticeSpeech(
+  params: BuildAutomationNoticeSpeechParams,
+): ReminderSpeechResult {
+  const entry = resolveIdolForCard(params.card);
+  const idolId = entry?.idolId ?? null;
+  const addr = entry?.userAddress ?? 'プロデューサー';
+  const subtitleLanguage = params.subtitleLanguage ?? 'en';
+  const ctx: AutomationTemplateContext = {
+    addr,
+    jpLabel: formatSpokenAutomationLabel(params.jobName),
+  };
+  const subtitle = formatAutomationSubtitle(addr, params.jobName, params.status, subtitleLanguage);
+  const tpl = idolId ? IDOL_AUTOMATION_TEMPLATES[idolId] : undefined;
+  if (tpl) {
+    const isErr = params.status === 'error';
+    const mood = isErr ? tpl.errorMood : tpl.okMood;
+    const rawCue = isErr ? tpl.errorCue : tpl.okCue;
+    return {
+      spokenText: isErr ? tpl.error(ctx) : tpl.ok(ctx),
+      subtitle,
+      styleCaption: isErr && tpl.errorStyleCaption ? tpl.errorStyleCaption : tpl.styleCaption,
+      mood,
+      cue: sanitizeCueForIdol(idolId, rawCue, mood),
+      via: 'template',
+    };
+  }
+  const isErr = params.status === 'error';
+  const mood: AvatarMood = isErr ? 'apologetic' : 'happy';
+  return {
+    spokenText: isErr
+      ? `[soft, gentle] ${addr}、${ctx.jpLabel}でエラーが発生しました。確認してくださいね。`
+      : `[cheerful, animated] ${addr}、${ctx.jpLabel}が更新されましたよ。あとで確認してみてくださいね。`,
+    subtitle,
+    styleCaption: STYLE_CAPTION_BY_MOOD[mood] || STYLE_CAPTION_BY_MOOD.neutral,
+    mood,
+    cue: sanitizeCueForIdol(idolId, isErr ? 'komaru' : 'glad', mood),
+    via: 'template',
+  };
+}
+
 export function buildTemplateReminderSpeech(
   reminder: DueReminder,
   card: Pick<CharacterProfile, 'id' | 'name' | 'idolId'>,

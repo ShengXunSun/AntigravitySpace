@@ -93,9 +93,10 @@ describe('automations cadence, description, and sidecar export', () => {
       prompt: 'Summarize unread mail.',
     });
     expect(parsed.enabled).toBe(false);
+    expect(parsed.runner).toBe('gemini');
     expect(parsed.reuseConversation).toBe(false);
     expect(parsed.announceAudio).toBe(false);
     expect(parsed.model).toBe('');
-    expect(AUTOMATION_TEMPLATES).toHaveLength(4);
+    expect(AUTOMATION_TEMPLATES).toHaveLength(5);
   });
 });

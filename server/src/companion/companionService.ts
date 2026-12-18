@@ -1,10 +1,17 @@
+import { join } from 'node:path';
 import {
+  CompanionReplyStreamParser,
   DEFAULT_AGENT_MODEL,
   getIdolByCardId,
   getIdolById,
   getIdolVoiceBase,
+  hasJapaneseText,
+  sanitizeCueForIdol,
+  stripIrodoriTags,
+  type AvatarMood,
   type CharacterProfile,
   type CompanionConversationSummary,
+  type CompanionCue,
   type CompanionHistoryPage,
   type CompanionMemoryConfig,
   type CompanionServerEvent,
@@ -13,6 +20,8 @@ import {
   type UserPersona,
 } from '@antigravity-space/shared';
 import type { AcpClient } from '../acp/client.js';
+import { STYLE_CAPTION_BY_MOOD } from '../acp/prompts.js';
+import { safeFileKey } from './atomicFs.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from './cardImporter.js';
 import { CompanionStore } from './companionStore.js';
 import { scanMemoryEntries } from './lorebook.js';
@@ -28,9 +37,29 @@ export interface CompanionServiceOptions {
   readonly onSessionRetired?: (sessionId: string) => void;
 }
 
+export interface CompanionAutomationPromptParams {
+  readonly jobId: string;
+  readonly jobName: string;
+  readonly prompt: string;
+  readonly model?: string;
+  readonly onSessionCreated?: (sessionId: string) => void;
+  readonly onSessionClosed?: (sessionId: string) => void;
+}
+
+export interface CompanionAutomationPromptResult {
+  readonly output: string;
+  readonly model: string;
+  readonly spokenText: string;
+  readonly subtitle: string;
+  readonly styleCaption: string;
+  readonly mood: AvatarMood;
+  readonly cue: CompanionCue;
+}
+
 export class CompanionService {
   private readonly store: CompanionStore;
   private readonly log: CompanionStoryLog;
+  private readonly automationLog: CompanionStoryLog;
   private readonly client: AcpClient;
   private readonly onEvent: (event: CompanionServerEvent) => void;
   private readonly getDailySummary?: () => string;
@@ -39,6 +68,7 @@ export class CompanionService {
   public constructor(options: CompanionServiceOptions) {
     this.store = new CompanionStore(options.dataDir);
     this.log = new CompanionStoryLog(this.store.dir);
+    this.automationLog = new CompanionStoryLog(join(options.dataDir, 'companion-automations'));
     this.client = options.client;
     this.onEvent = options.onEvent;
     this.getDailySummary = options.getDailySummary;
@@ -332,6 +362,139 @@ export class CompanionService {
       totalTurns,
     });
     this.emitState();
+  }
+
+  public deleteAutomationSlot(jobId: string): void {
+    const trimmed = jobId.trim();
+    if (!trimmed) return;
+    this.automationLog.deleteSlot(safeFileKey(trimmed, 'default'));
+  }
+
+  public async runAutomationPrompt(
+    params: CompanionAutomationPromptParams,
+  ): Promise<CompanionAutomationPromptResult> {
+    const trimmed = params.prompt.trim();
+    if (!trimmed) {
+      throw new Error('Automation prompt is empty');
+    }
+
+    const card = this.store.getActiveCard();
+    this.syncClientVoice();
+    const persona = this.store.getPersona();
+    const config = this.store.getConfig();
+    const rt = this.store.getRuntime();
+    const storyKey = safeFileKey(params.jobId, 'default');
+    const turns = this.automationLog.readTurns(storyKey);
+    const nextTurnNum = turns.length + 1;
+
+    const recentTexts = [
+      ...turns.slice(-6).flatMap((t) => [t.userMessage, t.displayText || t.spokenText]),
+      trimmed,
+    ];
+    const scan = scanMemoryEntries(this.store.getMemories(), {
+      recentMessages: recentTexts,
+      currentTurn: nextTurnNum,
+      cooldownTurns: config.cooldownTurns,
+      injectedTurns: {},
+      tokenBudget: config.lorebookTokenBudget,
+      ignoreCooldown: true,
+    });
+
+    const now = new Date();
+    const l1 = assembleL1SystemPrompt({
+      card,
+      persona,
+      pinnedMemories: scan.pinned,
+      config,
+      now,
+    });
+    const resumeBlock =
+      turns.length > 0
+        ? this.automationLog.formatForResume(turns, card.name, persona.name || 'プロデューサー', {
+            recentFullFloors: config.recentFullFloors,
+            maxResumeTokens: config.maxResumeTokens,
+            summaryLengthHint: config.summaryLengthHint,
+          })
+        : '';
+    const lastTurn = turns[turns.length - 1];
+    const slotLiveState = {
+      location: rt.liveState.location || 'Cozy Dorm Room',
+      mood: lastTurn?.mood ?? 'neutral',
+      outfit: rt.liveState.outfit || '',
+      summary: lastTurn?.memorySummary ?? '',
+    };
+    const promptPayload = assembleTurnPrompt({
+      card,
+      persona,
+      userMessage: trimmed,
+      triggeredMemories: scan.triggered,
+      resumeBlock,
+      isFreshEmptySession: turns.length === 0,
+      includeL3Anchor: true,
+      liveState: slotLiveState,
+      dailySummary: this.getDailySummary?.(),
+      config,
+      now,
+    });
+
+    const clientModelCfg =
+      typeof this.client.getModelConfig === 'function' ? this.client.getModelConfig() : undefined;
+    const model = params.model?.trim() || clientModelCfg?.model || config.model || undefined;
+    const thoughtLevel = clientModelCfg?.thoughtLevel || config.thoughtLevel || undefined;
+
+    const res = await this.client.runSerializedBackgroundPrompt(promptPayload, {
+      reuseSession: false,
+      model,
+      thoughtLevel,
+      disableMcp: false,
+      systemPromptAppend: l1,
+      preserveTags: true,
+      onSessionCreated: params.onSessionCreated,
+      onSessionClosed: params.onSessionClosed,
+    });
+
+    const rawText = res.output;
+    const parser = new CompanionReplyStreamParser();
+    parser.push(rawText);
+    const parsed = parser.flush();
+    const extracted = extractMemorySummary(rawText);
+    const idolId = card.idolId || getIdolByCardId(card.id)?.idolId || null;
+    const spokenText =
+      parsed.spokenText.trim() ||
+      (hasJapaneseText(parsed.displayText) ? parsed.displayText.trim() : '');
+    const subtitle = parsed.displayText.trim() || stripIrodoriTags(spokenText) || rawText.trim();
+    const mood = parsed.mood;
+    const cue = sanitizeCueForIdol(idolId, parsed.cue ?? 'henji', mood);
+    const styleCaption =
+      parsed.styleCaption?.trim() || STYLE_CAPTION_BY_MOOD[mood] || STYLE_CAPTION_BY_MOOD.neutral;
+    const summary =
+      extracted.summary ||
+      parsed.memorySummary ||
+      buildFallbackSummary(trimmed, subtitle || spokenText, config.summaryLengthHint);
+    const activeModel = res.model || model || DEFAULT_AGENT_MODEL;
+
+    if (subtitle || spokenText) {
+      this.automationLog.appendTurn(storyKey, {
+        turnId: `auto-turn-${Date.now()}`,
+        userName: persona.name || 'プロデューサー',
+        userMessage: trimmed,
+        spokenText,
+        displayText: subtitle,
+        mood,
+        memorySummary: summary,
+        model: activeModel,
+      });
+    }
+
+    return {
+      output: subtitle || stripIrodoriTags(spokenText) || 'Completed with no output.',
+      model: activeModel,
+      spokenText,
+      subtitle,
+      styleCaption,
+      mood,
+      cue,
+    };
   }
 
   public saveCard(card: CharacterProfile): void {

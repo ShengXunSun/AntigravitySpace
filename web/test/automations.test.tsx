@@ -10,6 +10,7 @@ function makeJob(overrides: Partial<AutomationJob> = {}): AutomationJob {
     id: 'job-1',
     name: 'Morning Calendar Brief',
     description: 'Summarize events and goals.',
+    runner: 'gemini',
     cron: '0 8 * * 1-5',
     timezone: 'Asia/Tokyo',
     prompt: 'Review calendar events for today.',

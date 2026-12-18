@@ -411,3 +411,84 @@ export class CompanionReplyStreamParser {
     return best;
   }
 }
+
+const LEADING_DELIVERY_TAGS = /^(?:\[[^\[\]\r\n]{1,64}\]\s*)+/;
+const SENTENCE_SEGMENT_PATTERN = /[^。！？!?\r\n]+[。！？!?]+[」』）"'\)]*|[^。！？!?\r\n]+/g;
+
+function splitOversizedSegment(segment: string, limit: number): string[] {
+  const parts: string[] = [];
+  let rest = segment.trim();
+  while (rest.length > limit) {
+    const slice = rest.slice(0, limit);
+    let cut = Math.max(
+      slice.lastIndexOf('、'),
+      slice.lastIndexOf('，'),
+      slice.lastIndexOf(','),
+      slice.lastIndexOf(' '),
+    );
+    if (cut < Math.floor(limit * 0.35)) {
+      cut = limit;
+    } else {
+      cut += 1;
+    }
+    const head = rest.slice(0, cut).trim();
+    if (head.length > 0) parts.push(head);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest.length > 0) parts.push(rest);
+  return parts;
+}
+
+export function splitSpokenChunks(text: string, maxChars = 260): string[] {
+  const trimmed = text.trim();
+  if (!trimmed || stripIrodoriTags(trimmed).length === 0) return [];
+  const limit = Math.max(40, Math.min(3_500, Math.trunc(maxChars)));
+  if (trimmed.length <= limit) return [trimmed];
+
+  const tagMatch = LEADING_DELIVERY_TAGS.exec(trimmed);
+  const leadingTag = tagMatch ? tagMatch[0].trim() : '';
+  const body = tagMatch ? trimmed.slice(tagMatch[0].length).trim() : trimmed;
+  if (!body || stripIrodoriTags(body).length === 0) return [];
+
+  const bodyLimit = Math.max(20, limit - (leadingTag ? leadingTag.length + 1 : 0));
+  const rawSegments = body.match(SENTENCE_SEGMENT_PATTERN) ?? [body];
+  const segments: string[] = [];
+  for (const raw of rawSegments) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    if (clean.length <= bodyLimit) {
+      segments.push(clean);
+    } else {
+      segments.push(...splitOversizedSegment(clean, bodyLimit));
+    }
+  }
+
+  const packed: string[] = [];
+  let current = '';
+  for (const seg of segments) {
+    if (!current) {
+      current = seg;
+      continue;
+    }
+    const joinSep = /[。！？!?、，」』）"'\)]$/.test(current) ? '' : ' ';
+    const joined = `${current}${joinSep}${seg}`;
+    if (joined.length <= bodyLimit) {
+      current = joined;
+    } else {
+      packed.push(current);
+      current = seg;
+    }
+  }
+  if (current) packed.push(current);
+
+  const chunks: string[] = [];
+  for (const item of packed) {
+    if (stripIrodoriTags(item).length === 0) continue;
+    if (leadingTag && !item.startsWith('[')) {
+      chunks.push(`${leadingTag} ${item}`);
+    } else {
+      chunks.push(item);
+    }
+  }
+  return chunks;
+}

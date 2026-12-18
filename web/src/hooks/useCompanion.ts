@@ -4,12 +4,14 @@ import {
   CUE_TO_MOUTH_HINT,
   CompanionConversationSummarySchema,
   CompanionHistoryPageSchema,
+  DEFAULT_BUBBLE_AUTO_HIDE_MS,
   DEFAULT_REMINDER_SETTINGS,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
+  clampBubbleAutoHideMs,
   getClickZoneCuesForIdol,
   getIdolByCardId,
   getIdolById,
@@ -123,11 +125,12 @@ export interface GakumasCacheStats {
   readonly prefetchError: string | null;
 }
 
-export interface LoopToast {
+interface DeferredLoopMessage {
   readonly id: string;
   readonly jobName: string;
   readonly summary: string;
   readonly ranAt: string;
+  readonly status: 'ok' | 'error';
 }
 
 export interface ReminderToast {
@@ -150,6 +153,7 @@ interface PendingReminderSpeech {
   readonly key: string;
   readonly body: string;
   readonly spokenText: string;
+  readonly spokenChunks?: readonly string[];
   readonly subtitle: string;
   readonly styleCaption?: string;
   readonly mood: AvatarMood;
@@ -249,10 +253,11 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
     showClockSeconds: true,
     showSubtitles: true,
     showPetHint: true,
+    bubbleAutoHideMs: DEFAULT_BUBBLE_AUTO_HIDE_MS,
   },
 };
 
-export const COMPANION_BUBBLE_AUTO_HIDE_MS = 5_000;
+export const COMPANION_BUBBLE_AUTO_HIDE_MS = DEFAULT_BUBBLE_AUTO_HIDE_MS;
 
 export const EMPTY_BUBBLE: CompanionBubbleState = {
   turnId: '',
@@ -306,7 +311,11 @@ function loadStoredSettings(): CompanionSettings {
         ...(parsed.avatarTransform ?? {}),
       },
       voice: { ...DEFAULT_SETTINGS.voice, ...(parsed.voice ?? {}) },
-      stage: { ...DEFAULT_SETTINGS.stage, ...(parsed.stage ?? {}) },
+      stage: {
+        ...DEFAULT_SETTINGS.stage,
+        ...(parsed.stage ?? {}),
+        bubbleAutoHideMs: clampBubbleAutoHideMs(parsed.stage?.bubbleAutoHideMs),
+      },
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -435,7 +444,6 @@ export interface CompanionController {
   readonly loops: readonly LoopJob[];
   readonly automationRunsById: Readonly<Record<string, readonly AutomationRun[]>>;
   readonly automationRunsLoading: boolean;
-  readonly loopToasts: readonly LoopToast[];
   readonly reminderToasts: readonly ReminderToast[];
   readonly reminderSettings: ReminderSettings;
   readonly mutedReminderKeys: readonly string[];
@@ -561,7 +569,6 @@ export interface CompanionController {
   runLoopNow(id: string): void;
   deleteLoop(id: string): void;
   fetchAutomationRuns(id: string): Promise<void>;
-  dismissToast(id: string): void;
   previewMood(mood: AvatarMood): void;
   triggerCue(cue: CompanionCue): void;
   pokePet(): void;
@@ -626,7 +633,6 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [loops, setLoops] = useState<LoopJob[]>([]);
   const [automationRunsById, setAutomationRunsById] = useState<Record<string, readonly AutomationRun[]>>({});
   const [automationRunsLoading, setAutomationRunsLoading] = useState(false);
-  const [loopToasts, setLoopToasts] = useState<LoopToast[]>([]);
   const [reminderToasts, setReminderToasts] = useState<ReminderToast[]>([]);
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
   const [mutedReminderKeys, setMutedReminderKeys] = useState<string[]>([]);
@@ -688,7 +694,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const ttsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const prevTtsProcessStateRef = useRef<IrodoriProcessStatus['state'] | null>(null);
   const autoRefreshedSpaceRef = useRef(false);
-  const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
+  const deferredLoopMessagesRef = useRef<DeferredLoopMessage[]>([]);
   const pendingReminderSpeechRef = useRef<PendingReminderSpeech[]>([]);
   const reminderToastsRef = useRef<ReminderToast[]>(reminderToasts);
   const dismissedReminderIdsRef = useRef<Set<string>>(new Set());
@@ -818,65 +824,42 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         mood: payload.mood,
       });
 
-      if (canSpeak && resolvedVoice && payload.spokenText.trim().length > 0) {
-        voiceRef.current?.enqueue({
-          text: payload.spokenText,
-          styleCaption: payload.styleCaption,
-          voice: resolvedVoice,
-          mood: payload.mood,
-        });
+      if (canSpeak && resolvedVoice) {
+        const rawChunks =
+          payload.spokenChunks && payload.spokenChunks.length > 0
+            ? payload.spokenChunks
+            : payload.spokenText.trim().length > 0
+              ? [payload.spokenText]
+              : [];
+        for (const chunk of rawChunks) {
+          if (!chunk.trim()) continue;
+          voiceRef.current?.enqueue({
+            text: chunk,
+            styleCaption: payload.styleCaption,
+            voice: resolvedVoice,
+            mood: payload.mood,
+          });
+        }
       }
     },
     [triggerCue],
   );
 
   const flushDeferredToasts = useCallback(() => {
-    const queued = deferredToastsRef.current;
+    const queued = deferredLoopMessagesRef.current;
     if (queued.length > 0) {
-      deferredToastsRef.current = [];
+      deferredLoopMessagesRef.current = [];
       for (const item of queued) {
-        setLoopToasts((prev) => [item, ...prev].slice(0, 4));
         setMessages((prev) => [
           ...prev,
           {
             id: item.id,
             role: 'loop',
-            label: item.jobName,
+            label: item.status === 'error' ? `${item.jobName} (failed)` : item.jobName,
             text: item.summary,
             timestamp: item.ranAt,
           },
         ]);
-        if (item.announceAudio) {
-          const line = `${item.jobName}: ${item.summary.slice(0, 140)}`;
-          const activeAddress =
-            getIdolById(companionStateRef.current?.card.idolId ?? settingsRef.current.idolId)
-              ?.userAddress ?? 'プロデューサー';
-          const spokenRaw = hasJapaneseText(item.summary)
-            ? `[cheerful]${activeAddress}、${item.summary.slice(0, 120)}`
-            : `[cheerful]${activeAddress}、予定していたオートメーションが完了したよ！`;
-          const styleCaption = 'Bright, warm, and upbeat, reporting a finished task cleanly.';
-          const baseVoice = ttsConfigRef.current.voice.trim();
-          const toastVoice = baseVoice
-            ? resolveVoiceForEmotion(baseVoice, 'happy', 'glad', ttsVoicesRef.current)
-            : '';
-          setCompanionBubble({
-            turnId: item.id,
-            spokenPreview: stripIrodoriTags(spokenRaw),
-            spokenRaw,
-            displayText: line,
-            styleCaption,
-            voice: toastVoice,
-            mood: 'happy',
-          });
-          if (toastVoice) {
-            voiceRef.current?.enqueue({
-              text: spokenRaw,
-              styleCaption,
-              voice: toastVoice,
-              mood: 'happy',
-            });
-          }
-        }
       }
     }
 
@@ -928,6 +911,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     };
   }, [ttsConfig.provider, flushDeferredToasts]);
 
+  const bubbleAutoHideMs = clampBubbleAutoHideMs(settings.stage.bubbleAutoHideMs);
   const hasCompanionBubbleText = Boolean(
     stripIrodoriTags(stripMemorySummaryForUi(companionBubble.spokenPreview)) ||
       stripMemorySummaryForUi(companionBubble.displayText),
@@ -959,9 +943,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         return;
       }
       setHiddenBubble(targetBubble);
-    }, COMPANION_BUBBLE_AUTO_HIDE_MS);
+    }, bubbleAutoHideMs);
     return () => window.clearTimeout(timer);
   }, [
+    bubbleAutoHideMs,
     companionBubble,
     companionBubblePaused,
     companionError,
@@ -1607,6 +1592,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 key: event.key,
                 body: event.body,
                 spokenText: event.spokenText ?? '',
+                ...(event.spokenChunks ? { spokenChunks: event.spokenChunks } : {}),
                 subtitle: event.subtitle ?? event.body,
                 styleCaption: event.styleCaption,
                 mood: event.mood ?? 'neutral',
@@ -1668,17 +1654,18 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             if (loadedRunIdsRef.current.has(event.jobId)) {
               void fetchAutomationRunsRef.current(event.jobId);
             }
-            const toast: LoopToast & { announceAudio: boolean } = {
+            if (event.runner === 'character') {
+              break;
+            }
+            const entry: DeferredLoopMessage = {
               id: `${event.jobId}-${event.ranAt}`,
               jobName: event.jobName,
               summary: event.summary,
               ranAt: event.ranAt,
-              announceAudio: event.announceAudio,
+              status: event.status ?? 'ok',
             };
-            if (turnStateRef.current.phase !== 'idle') {
-              deferredToastsRef.current.push(toast);
-            } else {
-              deferredToastsRef.current.push(toast);
+            deferredLoopMessagesRef.current.push(entry);
+            if (turnStateRef.current.phase === 'idle') {
               flushDeferredToasts();
             }
             break;
@@ -1727,7 +1714,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     setSettings((prev) => ({
       ...prev,
       ...(patch.showSubtitles !== undefined ? { showSubtitles: patch.showSubtitles } : {}),
-      stage: { ...prev.stage, ...patch },
+      stage: {
+        ...prev.stage,
+        ...patch,
+        ...(patch.bubbleAutoHideMs !== undefined
+          ? { bubbleAutoHideMs: clampBubbleAutoHideMs(patch.bubbleAutoHideMs) }
+          : {}),
+      },
     }));
   }, []);
 
@@ -2463,10 +2456,6 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   }, []);
   fetchAutomationRunsRef.current = fetchAutomationRuns;
 
-  const dismissToast = useCallback((id: string) => {
-    setLoopToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
   const previewMood = useCallback((mood: AvatarMood) => {
     setCompanionMood(mood);
   }, []);
@@ -2686,7 +2675,6 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     loops,
     automationRunsById,
     automationRunsLoading,
-    loopToasts,
     reminderToasts,
     reminderSettings,
     mutedReminderKeys,
@@ -2782,7 +2770,6 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     runLoopNow,
     deleteLoop,
     fetchAutomationRuns,
-    dismissToast,
     previewMood,
     triggerCue,
     pokePet,

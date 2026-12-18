@@ -5,6 +5,9 @@ import {
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
   IDOL_ROSTER,
+  MAX_BUBBLE_AUTO_HIDE_MS,
+  MIN_BUBBLE_AUTO_HIDE_MS,
+  clampBubbleAutoHideMs,
   getAllowedCuesForIdol,
   getIdolByCardId,
   getIdolById,
@@ -99,6 +102,12 @@ type TweakTab = 'stage' | 'avatar' | 'voice' | 'agent';
 
 const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised', 'apologetic'];
 
+function formatBubbleDelayPreview(ms: number): string {
+  if (ms <= 0) return 'Immediate';
+  const secs = ms / 1000;
+  return Number.isInteger(secs) ? `${secs.toFixed(1)}s` : `${Number(secs.toFixed(3))}s`;
+}
+
 export function TweakPanel(props: TweakPanelProps) {
   const [tab, setTab] = useState<TweakTab>('voice');
   const [showAllCues, setShowAllCues] = useState(false);
@@ -110,6 +119,9 @@ export function TweakPanel(props: TweakPanelProps) {
   const [deviceDraft, setDeviceDraft] = useState(ttsConfig.device);
   const [modelDraft, setModelDraft] = useState(ttsConfig.model);
   const [voiceDraft, setVoiceDraft] = useState(ttsConfig.voice);
+  const [bubbleDelayDraft, setBubbleDelayDraft] = useState(() =>
+    String(clampBubbleAutoHideMs(settings.stage.bubbleAutoHideMs)),
+  );
   const [apiKeyDraft, setApiKeyDraft] = useState('');
 
   useEffect(() => {
@@ -135,6 +147,10 @@ export function TweakPanel(props: TweakPanelProps) {
   useEffect(() => {
     setVoiceDraft(ttsConfig.voice);
   }, [ttsConfig.voice]);
+
+  useEffect(() => {
+    setBubbleDelayDraft(String(clampBubbleAutoHideMs(settings.stage.bubbleAutoHideMs)));
+  }, [settings.stage.bubbleAutoHideMs]);
 
   useEffect(() => {
     if (tab === 'avatar') {
@@ -348,6 +364,43 @@ export function TweakPanel(props: TweakPanelProps) {
                 checked={settings.stage.showSubtitles}
                 onChange={(e) => props.onUpdateStage({ showSubtitles: e.target.checked })}
               />
+            </label>
+
+            <label className="number-row">
+              <span>
+                Speech bubble hide delay ({formatBubbleDelayPreview(settings.stage.bubbleAutoHideMs)})
+              </span>
+              <span className="number-input-wrap">
+                <input
+                  type="number"
+                  className="number-input"
+                  aria-label="Speech bubble hide delay (ms)"
+                  min={MIN_BUBBLE_AUTO_HIDE_MS}
+                  max={MAX_BUBBLE_AUTO_HIDE_MS}
+                  step={100}
+                  value={bubbleDelayDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setBubbleDelayDraft(raw);
+                    if (raw.trim() === '') return;
+                    const parsed = Number(raw);
+                    if (Number.isFinite(parsed) && parsed >= MIN_BUBBLE_AUTO_HIDE_MS) {
+                      props.onUpdateStage({ bubbleAutoHideMs: clampBubbleAutoHideMs(parsed) });
+                    }
+                  }}
+                  onBlur={() => {
+                    const trimmed = bubbleDelayDraft.trim();
+                    if (trimmed === '') {
+                      setBubbleDelayDraft(String(clampBubbleAutoHideMs(settings.stage.bubbleAutoHideMs)));
+                      return;
+                    }
+                    const clamped = clampBubbleAutoHideMs(Number(trimmed));
+                    props.onUpdateStage({ bubbleAutoHideMs: clamped });
+                    setBubbleDelayDraft(String(clamped));
+                  }}
+                />
+                <span className="number-input-unit">ms</span>
+              </span>
             </label>
 
             <label className="toggle-row">
@@ -1262,7 +1315,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="btn-secondary"
                   onClick={props.onOpenReminders}
                 >
-                  Reminders
+                  Notifications
                 </button>
               )}
               {props.canLogout && (

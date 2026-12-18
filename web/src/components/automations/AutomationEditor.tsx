@@ -7,6 +7,7 @@ import {
   describeCron,
   type AutomationCadence,
   type AutomationJob,
+  type AutomationRunner,
   type AutomationTemplate,
   type CadenceKind,
   type ModelOption,
@@ -23,6 +24,7 @@ import {
 export interface AutomationFormValues {
   readonly name: string;
   readonly description: string;
+  readonly runner: AutomationRunner;
   readonly prompt: string;
   readonly cron: string;
   readonly timezone: string;
@@ -87,6 +89,7 @@ function buildInitial(
     return {
       name: job.name,
       description: job.description,
+      runner: job.runner,
       prompt: job.prompt,
       cron: job.cron,
       timezone: job.timezone,
@@ -99,23 +102,25 @@ function buildInitial(
     return {
       name: template.name,
       description: template.description,
+      runner: template.runner ?? 'gemini',
       prompt: template.prompt,
       cron: template.cron,
       timezone: fallbackTz,
       reuseConversation: template.reuseConversation,
       model: '',
-      announceAudio: false,
+      announceAudio: true,
     };
   }
   return {
     name: '',
     description: '',
+    runner: 'gemini',
     prompt: '',
     cron: '0 9 * * 1-5',
     timezone: fallbackTz,
     reuseConversation: false,
     model: '',
-    announceAudio: false,
+    announceAudio: true,
   };
 }
 
@@ -136,6 +141,7 @@ export function AutomationEditor({
 
   const [name, setName] = useState(seed.name);
   const [description, setDescription] = useState(seed.description);
+  const [runner, setRunner] = useState<AutomationRunner>(seed.runner);
   const [prompt, setPrompt] = useState(seed.prompt);
   const [cadence, setCadence] = useState<AutomationCadence>(() => cronToCadence(seed.cron));
   const [timezone, setTimezone] = useState(seed.timezone);
@@ -165,6 +171,7 @@ export function AutomationEditor({
   useEffect(() => {
     setName(seed.name);
     setDescription(seed.description);
+    setRunner(seed.runner);
     setPrompt(seed.prompt);
     setCadence(cronToCadence(seed.cron));
     setTimezone(seed.timezone);
@@ -181,6 +188,7 @@ export function AutomationEditor({
     initialTemplate?.id,
     seed.name,
     seed.description,
+    seed.runner,
     seed.prompt,
     seed.cron,
     seed.timezone,
@@ -248,9 +256,11 @@ export function AutomationEditor({
     setSelectedTemplateId(tpl.id);
     setName(tpl.name);
     setDescription(tpl.description);
+    setRunner(tpl.runner ?? 'gemini');
     setPrompt(tpl.prompt);
     setCadence(cronToCadence(tpl.cron));
     setReuseConversation(tpl.reuseConversation);
+    setAnnounceAudio(true);
   };
 
   const setKind = (kind: CadenceKind) => {
@@ -288,10 +298,11 @@ export function AutomationEditor({
   const currentValues: AutomationFormValues = {
     name: name.trim(),
     description: description.trim(),
+    runner,
     prompt: prompt.trim(),
     cron: cron.trim(),
     timezone: timezone.trim(),
-    reuseConversation,
+    reuseConversation: runner === 'gemini' ? reuseConversation : false,
     model: model.trim(),
     announceAudio,
   };
@@ -301,9 +312,10 @@ export function AutomationEditor({
     (job !== undefined &&
       (currentValues.name !== job.name ||
         currentValues.description !== job.description ||
+        currentValues.runner !== job.runner ||
         currentValues.cron !== job.cron ||
         currentValues.timezone !== job.timezone ||
-        currentValues.reuseConversation !== job.reuseConversation ||
+        (runner === 'gemini' && currentValues.reuseConversation !== job.reuseConversation) ||
         currentValues.model !== job.model ||
         currentValues.announceAudio !== job.announceAudio));
 
@@ -327,6 +339,7 @@ export function AutomationEditor({
     if (!job) return;
     setName(job.name);
     setDescription(job.description);
+    setRunner(job.runner);
     setCadence(cronToCadence(job.cron));
     setTimezone(job.timezone);
     setCustomTzMode(false);
@@ -404,6 +417,34 @@ export function AutomationEditor({
         )}
 
         <section className="auto-section">
+          <div className="auto-field">
+            <span className="auto-field-label">Run as</span>
+            <div className="auto-scope-grid" role="group" aria-label="Automation runner">
+              <button
+                type="button"
+                className={`auto-scope-card ${runner === 'gemini' ? 'is-active' : ''}`}
+                aria-pressed={runner === 'gemini'}
+                onClick={() => setRunner('gemini')}
+              >
+                <span className="auto-scope-title">Gemini</span>
+                <span className="auto-scope-sub">
+                  Runs tasks in Gemini; character speaks only a short check-it-out notice.
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`auto-scope-card ${runner === 'character' ? 'is-active' : ''}`}
+                aria-pressed={runner === 'character'}
+                onClick={() => setRunner('character')}
+              >
+                <span className="auto-scope-title">Character</span>
+                <span className="auto-scope-sub">
+                  Runs as the active character in an isolated slot; speaks the full reply.
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div className="auto-field-grid">
             <label className="auto-field">
               <span className="auto-field-label">Name</span>
@@ -412,7 +453,7 @@ export function AutomationEditor({
                 className="ds-input"
                 value={name}
                 maxLength={80}
-                placeholder="Morning Calendar Brief"
+                placeholder={runner === 'character' ? 'Two-Hour Check-In' : 'Morning Calendar Brief'}
                 onChange={(e) => setName(e.target.value)}
                 required
               />
@@ -438,7 +479,11 @@ export function AutomationEditor({
                 rows={3}
                 maxLength={4000}
                 value={prompt}
-                placeholder="Describe what Gemini should inspect and summarize on each run..."
+                placeholder={
+                  runner === 'character'
+                    ? 'Describe what the active character should say or do on each run...'
+                    : 'Describe what Gemini should inspect and summarize on each run...'
+                }
                 onChange={(e) => setPrompt(e.target.value)}
                 required
               />
@@ -617,29 +662,37 @@ export function AutomationEditor({
 
         <section className="auto-section">
           <div className="auto-section-label">Execution</div>
-          <div className="auto-field">
-            <span className="auto-field-label">Conversation scope</span>
-            <div className="auto-scope-grid" role="group" aria-label="Conversation scope">
-              <button
-                type="button"
-                className={`auto-scope-card ${!reuseConversation ? 'is-active' : ''}`}
-                aria-pressed={!reuseConversation}
-                onClick={() => setReuseConversation(false)}
-              >
-                <span className="auto-scope-title">New conversation each run</span>
-                <span className="auto-scope-sub">Starts with a clean context every time.</span>
-              </button>
-              <button
-                type="button"
-                className={`auto-scope-card ${reuseConversation ? 'is-active' : ''}`}
-                aria-pressed={reuseConversation}
-                onClick={() => setReuseConversation(true)}
-              >
-                <span className="auto-scope-title">Same conversation each run</span>
-                <span className="auto-scope-sub">Carries prior run context forward.</span>
-              </button>
+          {runner === 'gemini' ? (
+            <div className="auto-field">
+              <span className="auto-field-label">Conversation scope</span>
+              <div className="auto-scope-grid" role="group" aria-label="Conversation scope">
+                <button
+                  type="button"
+                  className={`auto-scope-card ${!reuseConversation ? 'is-active' : ''}`}
+                  aria-pressed={!reuseConversation}
+                  onClick={() => setReuseConversation(false)}
+                >
+                  <span className="auto-scope-title">New conversation each run</span>
+                  <span className="auto-scope-sub">Starts with a clean context every time.</span>
+                </button>
+                <button
+                  type="button"
+                  className={`auto-scope-card ${reuseConversation ? 'is-active' : ''}`}
+                  aria-pressed={reuseConversation}
+                  onClick={() => setReuseConversation(true)}
+                >
+                  <span className="auto-scope-title">Same conversation each run</span>
+                  <span className="auto-scope-sub">Carries prior run context forward.</span>
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <p className="auto-slot-note">
+              Uses its own independent character slot (reads the active character card, persona,
+              pinned memories, today&apos;s summary, and only prior runs of this automation). Uses
+              the same MCP tools and Turbo permission setting as Character chat.
+            </p>
+          )}
 
           <label className="auto-field">
             <span className="auto-field-label">Model</span>
@@ -648,7 +701,11 @@ export function AutomationEditor({
               value={model}
               onChange={(e) => setModel(e.target.value)}
             >
-              <option value="">Default (active assistant model)</option>
+              <option value="">
+                {runner === 'character'
+                  ? 'Default (active character model)'
+                  : 'Default (active Gemini model)'}
+              </option>
               {modelOptions.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.name}
@@ -659,16 +716,26 @@ export function AutomationEditor({
 
           <div className="auto-switch-row">
             <div className="auto-switch-copy">
-              <span className="auto-switch-title">Announce completion in Japanese via TTS</span>
+              <span className="auto-switch-title">
+                {runner === 'character'
+                  ? 'Speak full reply in Japanese via TTS'
+                  : 'Speak short character notice via TTS'}
+              </span>
               <span className="auto-switch-sub">
-                Reads a short Japanese notice with the active character when a run finishes.
+                {runner === 'character'
+                  ? 'Reads the entire character dialogue output aloud when each run finishes.'
+                  : 'Plays a brief in-character reminder to check the result instead of reading the full output.'}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={announceAudio}
-              aria-label="Announce completion in Japanese via TTS"
+              aria-label={
+                runner === 'character'
+                  ? 'Speak full reply in Japanese via TTS'
+                  : 'Speak short character notice via TTS'
+              }
               className={`auto-switch ${announceAudio ? 'is-on' : ''}`}
               onClick={() => setAnnounceAudio((prev) => !prev)}
             >
@@ -677,7 +744,7 @@ export function AutomationEditor({
           </div>
         </section>
 
-        {mode === 'settings' && (
+        {mode === 'settings' && runner === 'gemini' && (
           <section className="auto-section">
             <div className="auto-section-label">Export</div>
             <div className="auto-export-row">

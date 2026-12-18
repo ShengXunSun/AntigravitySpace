@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CompanionReplyStreamParser,
   sanitizeForSpeech,
+  splitSpokenChunks,
   stripIrodoriTags,
 } from '../src/speechFilter.js';
 
@@ -131,5 +132,28 @@ describe('Japanese, Irodori tags, and CompanionReplyStreamParser', () => {
     expect(utterances).toEqual(['[shy, flustered]も、もうっ、プロデューサー！']);
     expect(final.memorySummary).toContain('[style:ignored inside memory]');
     expect(sanitizeForSpeech('[style:bright and fast]おはよう！')).toBe('おはよう！');
+  });
+
+  it('splits long Japanese dialogue on sentence boundaries while preserving delivery tags and text', () => {
+    expect(splitSpokenChunks('[cheerful] 短い挨拶だよ！', 260)).toEqual(['[cheerful] 短い挨拶だよ！']);
+    expect(splitSpokenChunks('[cheerful]   ', 260)).toEqual([]);
+
+    const s1 = 'おはよう、プロデューサー！今日はとってもいい天気だね。';
+    const s2 = '午前中のレッスンも、午後からのミーティングも、一緒にがんばろうね！';
+    const s3 = '無理しすぎないで、ちゃんと休憩も取ってよ？';
+    const full = `[cheerful, animated] ${s1}${s2}${s3}`;
+    const chunks = splitSpokenChunks(full, 65);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    for (const chunk of chunks) {
+      expect(chunk.startsWith('[cheerful, animated] ')).toBe(true);
+      expect(chunk.length).toBeLessThanOrEqual(65);
+    }
+    const rejoined = chunks.map((c) => stripIrodoriTags(c)).join('');
+    expect(rejoined).toBe(`${s1}${s2}${s3}`);
+
+    const noPunct = `[soft] ${'あ'.repeat(180)}`;
+    const hardChunks = splitSpokenChunks(noPunct, 60);
+    expect(hardChunks.length).toBeGreaterThanOrEqual(4);
+    expect(hardChunks.map((c) => stripIrodoriTags(c)).join('')).toBe('あ'.repeat(180));
   });
 });

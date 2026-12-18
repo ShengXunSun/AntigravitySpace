@@ -335,9 +335,9 @@ export const ScheduleCard = memo(function ScheduleCard({
               </select>
             </div>
             <div className="ds-field ds-field--grow">
-              <span className="ds-label">Reminders</span>
+              <span className="ds-label">Notifications</span>
               <p className="ds-rem-hint">
-                Uses shared timings from the Reminders cell
+                Uses shared timings from the Notifications cell
                 {reminderSummary ? ` (${reminderSummary})` : ''}.
               </p>
             </div>

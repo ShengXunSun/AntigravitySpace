@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { ReminderSettings } from '@antigravity-space/shared';
+import type { AutomationJob, ReminderSettings } from '@antigravity-space/shared';
 import type {
   GeocodedCity,
   SpaceMutation,
@@ -32,6 +32,7 @@ export interface GridModeViewProps {
   readonly canSyncCalendar: boolean;
   readonly reminderSettings?: ReminderSettings;
   readonly mutedReminderKeys?: readonly string[];
+  readonly automations?: readonly AutomationJob[];
   readonly activeShortName?: string;
   readonly hasVoiceSample?: boolean;
   readonly onSaveReminderSettings?: (patch: Partial<ReminderSettings>) => void;
@@ -58,6 +59,7 @@ export function GridModeView({
   canSyncCalendar,
   reminderSettings,
   mutedReminderKeys,
+  automations,
   activeShortName,
   hasVoiceSample,
   onSaveReminderSettings,
@@ -168,6 +170,7 @@ export function GridModeView({
             timezone={snapshot.settings.timezone}
             blocks={snapshot.plan.blocks}
             events={snapshot.plan.calendarEvents}
+            automations={automations ?? []}
             settings={reminderSettings}
             mutedKeys={mutedReminderKeys ?? []}
             activeShortName={activeShortName}

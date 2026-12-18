@@ -8,6 +8,7 @@ import {
 import {
   AutomationCreateInputSchema,
   AutomationJobSchema,
+  AutomationRunnerSchema,
   AutomationUpdateInputSchema,
 } from './automations.js';
 import { CompanionCueSchema, CompanionCueSourceSchema } from './cues.js';
@@ -98,12 +99,29 @@ export const TtsHealthSchema = z.object({
 });
 export type TtsHealth = z.infer<typeof TtsHealthSchema>;
 
+export const DEFAULT_BUBBLE_AUTO_HIDE_MS = 5_000;
+export const MIN_BUBBLE_AUTO_HIDE_MS = 0;
+export const MAX_BUBBLE_AUTO_HIDE_MS = 600_000;
+
+export function clampBubbleAutoHideMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_BUBBLE_AUTO_HIDE_MS;
+  }
+  return Math.max(MIN_BUBBLE_AUTO_HIDE_MS, Math.min(MAX_BUBBLE_AUTO_HIDE_MS, Math.round(value)));
+}
+
 export const StageConfigSchema = z.object({
   viewMode: z.enum(['stage', 'grid']),
   lighting: z.enum(['auto', 'day', 'night']),
   showClockSeconds: z.boolean(),
   showSubtitles: z.boolean(),
   showPetHint: z.boolean(),
+  bubbleAutoHideMs: z
+    .number()
+    .int()
+    .min(MIN_BUBBLE_AUTO_HIDE_MS)
+    .max(MAX_BUBBLE_AUTO_HIDE_MS)
+    .default(DEFAULT_BUBBLE_AUTO_HIDE_MS),
 });
 export type StageConfig = z.infer<typeof StageConfigSchema>;
 
@@ -195,7 +213,7 @@ export type AgentModelPrefs = z.infer<typeof AgentModelPrefsSchema>;
 export const REMINDER_LEAD_OPTIONS = [30, 15, 10, 5, 0] as const;
 export const DEFAULT_REMINDER_LEAD_MINUTES = [30, 15, 0] as const;
 
-export const ReminderSourceSchema = z.enum(['calendar', 'block']);
+export const ReminderSourceSchema = z.enum(['calendar', 'block', 'automation']);
 export type ReminderSource = z.infer<typeof ReminderSourceSchema>;
 
 export const ReminderSpeechModeSchema = z.enum(['llm', 'template']);
@@ -208,6 +226,7 @@ export const ReminderSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   calendarEnabled: z.boolean().default(true),
   blocksEnabled: z.boolean().default(true),
+  automationsEnabled: z.boolean().default(true),
   leadMinutes: z.array(z.number().int().min(0).max(120)).default([...DEFAULT_REMINDER_LEAD_MINUTES]),
   windowsPopup: z.boolean().default(true),
   speakInCharacter: z.boolean().default(true),
@@ -220,6 +239,7 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   enabled: true,
   calendarEnabled: true,
   blocksEnabled: true,
+  automationsEnabled: true,
   leadMinutes: [...DEFAULT_REMINDER_LEAD_MINUTES],
   windowsPopup: true,
   speakInCharacter: true,
@@ -244,6 +264,10 @@ export function makeCalendarOccurrenceKey(date: string, eventId: string, startIs
 
 export function makeBlockOccurrenceKey(date: string, blockId: string, startTime: string): string {
   return `${date}:block:${blockId}:${startTime}`;
+}
+
+export function makeAutomationOccurrenceKey(jobId: string): string {
+  return `auto:${jobId}`;
 }
 
 export const ChannelPermissionsSchema = z.object({
@@ -883,6 +907,9 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('loop_fired'),
     jobId: z.string(),
     jobName: z.string(),
+    runner: AutomationRunnerSchema.optional(),
+    status: z.enum(['ok', 'error']).optional(),
+    trigger: z.enum(['scheduled', 'manual']).optional(),
     summary: z.string(),
     announceAudio: z.boolean(),
     ranAt: z.string(),
@@ -909,6 +936,7 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     minutesUntilStart: z.number().int().min(0).optional(),
     remainingLeadMinutes: z.array(z.number().int().min(0)).optional(),
     spokenText: z.string().optional(),
+    spokenChunks: z.array(z.string()).optional(),
     subtitle: z.string().optional(),
     styleCaption: z.string().optional(),
     mood: AvatarMoodSchema.optional(),

@@ -1023,6 +1023,39 @@ body,
   font-size: 13px;
 }
 
+.number-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.number-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.number-input {
+  width: 92px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-glass);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.number-input-unit {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .highlight-toggle {
   padding: 10px 12px;
   border-radius: 12px;

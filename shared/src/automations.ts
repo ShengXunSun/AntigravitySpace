@@ -3,10 +3,14 @@ import { z } from 'zod';
 export const AutomationStatusSchema = z.enum(['never', 'running', 'ok', 'error']);
 export type AutomationStatus = z.infer<typeof AutomationStatusSchema>;
 
+export const AutomationRunnerSchema = z.enum(['gemini', 'character']);
+export type AutomationRunner = z.infer<typeof AutomationRunnerSchema>;
+
 export const AutomationJobSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().max(400).default(''),
+  runner: AutomationRunnerSchema.default('gemini'),
   cron: z.string().min(1),
   timezone: z.string().min(1),
   prompt: z.string().min(1),
@@ -29,6 +33,7 @@ export type AutomationJob = z.infer<typeof AutomationJobSchema>;
 export const AutomationCreateInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(400).default(''),
+  runner: AutomationRunnerSchema.default('gemini'),
   cron: z.string().trim().min(5).max(80),
   timezone: z.string().trim().min(1).max(60),
   prompt: z.string().trim().min(1).max(4000),
@@ -42,6 +47,7 @@ export type AutomationCreateInput = z.infer<typeof AutomationCreateInputSchema>;
 export const AutomationUpdateInputSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   description: z.string().trim().max(400).optional(),
+  runner: AutomationRunnerSchema.optional(),
   cron: z.string().trim().min(5).max(80).optional(),
   timezone: z.string().trim().min(1).max(60).optional(),
   prompt: z.string().trim().min(1).max(4000).optional(),
@@ -249,6 +255,7 @@ export interface AutomationTemplate {
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly runner?: AutomationRunner;
   readonly cron: string;
   readonly prompt: string;
   readonly reuseConversation: boolean;
@@ -289,6 +296,16 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
     cron: '45 * * * *',
     prompt:
       'Check Google Calendar for any meeting starting within the next 90 minutes. If there is one, list its title, start time, and key link. If none, reply with "No upcoming meetings."',
+    reuseConversation: false,
+  },
+  {
+    id: 'character-checkin',
+    name: 'Two-Hour Check-In',
+    description: 'Active character greets you naturally every two hours and checks how you are doing.',
+    runner: 'character',
+    cron: '0 */2 * * *',
+    prompt:
+      'Say hi naturally for the current time of day, ask how things are going, and give one brief warm line of encouragement.',
     reuseConversation: false,
   },
 ];

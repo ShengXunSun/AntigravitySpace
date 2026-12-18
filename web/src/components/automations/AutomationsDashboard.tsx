@@ -97,11 +97,12 @@ export function AutomationsDashboard({
     onCreate({
       name: values.name,
       description: values.description,
+      runner: values.runner,
       cron: values.cron,
       timezone: values.timezone,
       prompt: values.prompt,
       enabled,
-      reuseConversation: values.reuseConversation,
+      reuseConversation: values.runner === 'gemini' ? values.reuseConversation : false,
       model: values.model,
       announceAudio: values.announceAudio,
     });

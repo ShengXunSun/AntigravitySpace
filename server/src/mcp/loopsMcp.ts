@@ -109,6 +109,12 @@ const TOOL_DEFINITIONS = [
           type: 'string',
           description: 'Optional one-line description of what this automation checks.',
         },
+        runner: {
+          type: 'string',
+          enum: ['gemini', 'character'],
+          description:
+            'Which assistant runs this automation: "gemini" for tasks and summaries (speaks a short character notice), or "character" for in-character dialogue in an isolated slot (speaks the full reply). Defaults to "gemini".',
+        },
         cron: {
           type: 'string',
           description:
@@ -138,7 +144,7 @@ const TOOL_DEFINITIONS = [
         },
         announceAudio: {
           type: 'boolean',
-          description: 'Whether the active companion character announces completion in Japanese via TTS (default false).',
+          description: 'Whether the active companion character speaks via TTS when a run finishes (default true).',
         },
       },
       required: ['name', 'cron', 'timezone', 'prompt'],
@@ -148,13 +154,14 @@ const TOOL_DEFINITIONS = [
   {
     name: 'update_automation',
     description:
-      'Update fields (name, description, cron, timezone, prompt, enabled, reuseConversation, model, announceAudio) on an existing automation by id or exact name.',
+      'Update fields (name, description, runner, cron, timezone, prompt, enabled, reuseConversation, model, announceAudio) on an existing automation by id or exact name.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Automation id or exact name.' },
         name: { type: 'string' },
         description: { type: 'string' },
+        runner: { type: 'string', enum: ['gemini', 'character'] },
         cron: { type: 'string' },
         timezone: { type: 'string' },
         prompt: { type: 'string' },
@@ -396,6 +403,7 @@ export function createLoopsMcpHandler(
             const validated = AutomationCreateInputSchema.safeParse({
               name: rawArgs.name,
               description: typeof rawArgs.description === 'string' ? rawArgs.description : '',
+              runner: rawArgs.runner === 'character' ? 'character' : 'gemini',
               cron: rawArgs.cron,
               timezone: normalizedTz,
               prompt: rawArgs.prompt,
@@ -404,7 +412,7 @@ export function createLoopsMcpHandler(
                 typeof rawArgs.reuseConversation === 'boolean' ? rawArgs.reuseConversation : false,
               model: typeof rawArgs.model === 'string' ? rawArgs.model : '',
               announceAudio:
-                typeof rawArgs.announceAudio === 'boolean' ? rawArgs.announceAudio : false,
+                typeof rawArgs.announceAudio === 'boolean' ? rawArgs.announceAudio : true,
             });
             if (!validated.success) {
               sendRpcJson(res, 200, {

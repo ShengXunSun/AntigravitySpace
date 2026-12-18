@@ -4,8 +4,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import {
   DEFAULT_REMINDER_SETTINGS,
   ServerEventSchema,
+  makeAutomationOccurrenceKey,
   makeBlockOccurrenceKey,
   makeCalendarOccurrenceKey,
+  AutomationJobSchema,
 } from '@antigravity-space/shared';
 import { App } from '../src/App.js';
 import { RemindersCard } from '../src/components/space/RemindersCard.js';
@@ -388,9 +390,42 @@ describe('Reminder UI and sync', () => {
     const calKey = makeCalendarOccurrenceKey('2026-12-18', 'ev1', '2026-12-18T20:00:00Z');
     const blkKey = makeBlockOccurrenceKey('2026-12-18', 'blk1', '18:30');
 
+    const autoWeekly = AutomationJobSchema.parse({
+      id: 'auto-weekly-1',
+      name: 'Weekly Goal Review',
+      runner: 'gemini',
+      cron: '0 17 * * 5',
+      timezone: 'UTC',
+      prompt: 'Review goals',
+      enabled: true,
+      nextRunAt: '2026-12-25T17:00:00Z',
+    });
+    const autoChar = AutomationJobSchema.parse({
+      id: 'auto-char-1',
+      name: 'Two-Hour Check-In',
+      runner: 'character',
+      cron: '0 */2 * * *',
+      timezone: 'UTC',
+      prompt: 'Say hi',
+      enabled: true,
+      nextRunAt: '2026-12-18T20:00:00Z',
+    });
+    const autoPaused = AutomationJobSchema.parse({
+      id: 'auto-paused-1',
+      name: 'Paused Digest',
+      runner: 'gemini',
+      cron: '0 9 * * *',
+      timezone: 'UTC',
+      prompt: 'Digest',
+      enabled: false,
+      nextRunAt: null,
+    });
+    const autoCharKey = makeAutomationOccurrenceKey(autoChar.id);
+
     const baseProps = {
       date: '2026-12-18',
       timezone: 'UTC',
+      automations: [autoWeekly, autoChar, autoPaused],
       blocks: [
         {
           id: 'blk1',
@@ -447,8 +482,21 @@ describe('Reminder UI and sync', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Template only' }));
     expect(onSave).toHaveBeenCalledWith({ speechMode: 'template' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Send test reminder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
     expect(onTest).toHaveBeenCalledTimes(1);
+
+    // Automations checkbox toggles automationsEnabled without touching other sources.
+    fireEvent.click(screen.getByLabelText('Automations'));
+    expect(onSave).toHaveBeenCalledWith({ automationsEnabled: false });
+
+    // Enabled automations across all cadences render; paused automations stay hidden; no pause/delete buttons exist.
+    expect(screen.getByText('Weekly Goal Review')).not.toBeNull();
+    expect(screen.getByText('Two-Hour Check-In')).not.toBeNull();
+    expect(screen.queryByText('Paused Digest')).toBeNull();
+    expect(screen.queryByRole('button', { name: /pause|disable|delete/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mute notifications for Two-Hour Check-In' }));
+    expect(onMute).toHaveBeenCalledWith(autoCharKey, true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop reminders for Prep notes' }));
     expect(onMute).toHaveBeenCalledWith(blkKey, true);

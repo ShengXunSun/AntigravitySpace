@@ -1718,6 +1718,40 @@ button:disabled {
   border: 1px solid color-mix(in srgb, var(--ds-success) 30%, transparent);
 }
 
+.ds-rem-src--automation {
+  background: color-mix(in srgb, var(--ds-warning, #d97706) 14%, transparent);
+  color: var(--ds-warning, #b45309);
+  border: 1px solid color-mix(in srgb, var(--ds-warning, #d97706) 32%, transparent);
+}
+
+.ds-rem-src--runner {
+  background: var(--ds-surface-muted, rgba(120, 120, 140, 0.12));
+  color: var(--ds-text-muted);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-rem-auto-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.ds-rem-up-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ds-rem-up-sub {
+  font-size: 11px;
+  color: var(--ds-text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ds-rem-up-title {
   flex: 1;
   min-width: 0;

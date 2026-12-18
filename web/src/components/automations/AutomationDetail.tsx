@@ -112,9 +112,10 @@ export function AutomationDetail({
     onUpdate(job.id, {
       name: values.name,
       description: values.description,
+      runner: values.runner,
       cron: values.cron,
       timezone: values.timezone,
-      reuseConversation: values.reuseConversation,
+      reuseConversation: values.runner === 'gemini' ? values.reuseConversation : false,
       model: values.model,
       announceAudio: values.announceAudio,
     });
@@ -275,12 +276,23 @@ export function AutomationDetail({
           </div>
 
           <div className="auto-meta-pills">
+            <span className="ds-pill ds-pill--subtle">
+              {job.runner === 'character' ? 'Character' : 'Gemini'}
+            </span>
             <span className="ds-pill ds-pill--muted">
-              {job.reuseConversation ? 'Same conversation each run' : 'New conversation each run'}
+              {job.runner === 'character'
+                ? 'Isolated character slot'
+                : job.reuseConversation
+                  ? 'Same conversation each run'
+                  : 'New conversation each run'}
             </span>
             <span className="ds-pill ds-pill--muted">Model: {resolvedModelName}</span>
             <span className="ds-pill ds-pill--muted">
-              {job.announceAudio ? 'Japanese TTS notice' : 'Silent completion'}
+              {!job.announceAudio
+                ? 'Silent completion'
+                : job.runner === 'character'
+                  ? 'Speaks full reply (TTS)'
+                  : 'Short character TTS notice'}
             </span>
             <code className="auto-cron-code">{job.cron}</code>
           </div>

@@ -204,7 +204,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'reminders',
-      label: 'Reminders',
+      label: 'Notifications',
       icon: <BellIcon size={20} />,
       badgeText: !c.reminderSettings.enabled ? 'Off' : undefined,
       active: activeTool === 'reminders',
@@ -341,7 +341,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         </div>
       )}
 
-      {(c.loopToasts.length > 0 || c.reminderToasts.length > 0) && (
+      {c.reminderToasts.length > 0 && (
         <div className="stage-toast-stack">
           {c.reminderToasts.map((r) => {
             const remaining = r.remainingLeadMinutes ?? [];
@@ -400,22 +400,6 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               </div>
             );
           })}
-          {c.loopToasts.map((t) => (
-            <div key={t.id} className="stage-toast">
-              <div className="stage-toast-head">
-                <strong>Automation: {t.jobName}</strong>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-label="Dismiss automation notice"
-                  onClick={() => c.dismissToast(t.id)}
-                >
-                  <XIcon size={13} />
-                </button>
-              </div>
-              <p>{t.summary}</p>
-            </div>
-          ))}
         </div>
       )}
 
@@ -512,6 +496,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           canSyncCalendar={canSyncCalendar}
           reminderSettings={c.reminderSettings}
           mutedReminderKeys={c.mutedReminderKeys}
+          automations={c.loops}
           activeShortName={characterShortName ?? characterName}
           hasVoiceSample={hasActiveVoiceSample}
           onSaveReminderSettings={c.saveReminderSettings}
@@ -618,7 +603,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'reminders'} title="Reminders" onClose={closeTool}>
+      <ToolModal open={activeTool === 'reminders'} title="Notifications" onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <RemindersCard
@@ -626,6 +611,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               timezone={snap.settings.timezone}
               blocks={snap.plan.blocks}
               events={snap.plan.calendarEvents}
+              automations={c.loops}
               settings={c.reminderSettings}
               mutedKeys={c.mutedReminderKeys}
               activeShortName={characterShortName ?? characterName}

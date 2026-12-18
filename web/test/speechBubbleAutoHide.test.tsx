@@ -474,4 +474,81 @@ describe('SpeechBubble auto-hide after audio finishes', () => {
     });
     expect(screen.getByTestId('speech-bubble').textContent).toContain('Bridge unavailable');
   });
+
+  it('uses the millisecond hide delay edited in Tweaks, handles clearing and 0 ms, and enqueues all spokenChunks', () => {
+    const audio = createControllableVoice(true);
+    const adapter = makeAdapterHarness();
+    render(
+      <App
+        companionOptions={{ createVoiceOutput: () => audio.voice }}
+        create3dAdapter={adapter.create3dAdapter}
+      />,
+    );
+    const ws = MockWebSocket.instances[0]!;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tweaks' }));
+    const stageButtons = screen.getAllByRole('button', { name: 'Stage' });
+    fireEvent.click(stageButtons[stageButtons.length - 1]!);
+    const delayInput = screen.getByLabelText('Speech bubble hide delay (ms)') as HTMLInputElement;
+    expect(delayInput.value).toBe('5000');
+
+    // Clearing the field mid-edit leaves the input empty without overwriting persisted delay.
+    fireEvent.change(delayInput, { target: { value: '' } });
+    expect(delayInput.value).toBe('');
+
+    fireEvent.change(delayInput, { target: { value: '1500' } });
+    fireEvent.blur(delayInput);
+    expect(delayInput.value).toBe('1500');
+    expect(screen.getByText(/Speech bubble hide delay \(1\.5s\)/)).not.toBeNull();
+    expect(localStorage.getItem('antigravity-space-settings-v2')).toContain('"bubbleAutoHideMs":1500');
+
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_fired',
+          key: 'auto:j1:1',
+          occurrenceKey: 'auto:j1',
+          source: 'automation',
+          title: 'Automation: Check-In',
+          body: 'Long greeting',
+          firedAt: '2026-12-18T12:00:00Z',
+          spokenText: '[cheerful] 一つ目だよ！二つ目だよ！',
+          spokenChunks: ['[cheerful] 一つ目だよ！', '[cheerful] 二つ目だよ！'],
+          subtitle: 'First! Second!',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: true,
+        }),
+      );
+    });
+    expect(audio.enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('speech-bubble')).not.toBeNull();
+
+    act(() => {
+      audio.finish();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1499);
+    });
+    expect(screen.getByTestId('speech-bubble')).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.queryByTestId('speech-bubble')).toBeNull();
+
+    // 0 ms shows Immediate and hides right after audio finishes.
+    fireEvent.change(delayInput, { target: { value: '0' } });
+    fireEvent.blur(delayInput);
+    expect(screen.getByText(/Speech bubble hide delay \(Immediate\)/)).not.toBeNull();
+    act(() => {
+      adapter.clickZone('head');
+    });
+    act(() => {
+      audio.finish();
+    });
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(screen.queryByTestId('speech-bubble')).toBeNull();
+  });
 });

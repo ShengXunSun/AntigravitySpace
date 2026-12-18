@@ -279,6 +279,7 @@ export class AcpClient {
     messages: HistoryMessage[];
   } | null = null;
   private turnQueue: Promise<void> = Promise.resolve();
+  private turnQueueDepth = 0;
   private capturingBuffer: string[] | null = null;
   private backgroundSessionId: string | null = null;
   private lastUserPrompt = '';
@@ -307,6 +308,10 @@ export class AcpClient {
 
   public isRunning(): boolean {
     return this.proc !== null && !this.procExited;
+  }
+
+  public isBusy(): boolean {
+    return this.turnQueueDepth > 0 || this.activeTurnId !== null || this.backgroundSessionId !== null;
   }
 
   public setSystemPromptAppend(text: string): void {
@@ -794,8 +799,13 @@ export class AcpClient {
       memorySummary: '',
       contextUsage: { ...this.contextUsage },
     };
+    this.turnQueueDepth += 1;
     const task = this.turnQueue.then(async () => {
-      outcome = await this.runInteractiveTurn(text);
+      try {
+        outcome = await this.runInteractiveTurn(text);
+      } finally {
+        this.turnQueueDepth = Math.max(0, this.turnQueueDepth - 1);
+      }
     });
     this.turnQueue = task.catch(() => undefined);
     return task.then(() => outcome);
@@ -812,140 +822,165 @@ export class AcpClient {
       readonly systemPromptAppend?: string;
       readonly preserveTags?: boolean;
       readonly timeoutMs?: number;
+      readonly maxQueueWaitMs?: number;
       readonly onSessionCreated?: (sessionId: string) => void;
+      readonly onSessionClosed?: (sessionId: string) => void;
     },
   ): Promise<{ readonly output: string; readonly sessionId: string; readonly model: string }> {
     let outcome = { output: '', sessionId: opts?.sessionId ?? '', model: opts?.model || this.currentModel };
     const promptTimeoutMs = Math.max(1_000, Math.min(180_000, Math.trunc(opts?.timeoutMs ?? 180_000)));
+    const enqueuedAt = Date.now();
     const systemAppend =
       opts?.systemPromptAppend ??
       'Use space-workspace MCP tools for Gmail, Google Calendar, Google Drive, Google Docs, or Google Sheets instead of shell commands. Keep summaries brief and clear.';
+    this.turnQueueDepth += 1;
     const task = this.turnQueue.then(async () => {
-      if (!this.proc) await this.start();
-      let bgSessionId = opts?.reuseSession && opts.sessionId ? opts.sessionId : '';
-      let createdNew = false;
+      try {
+        if (
+          opts?.maxQueueWaitMs !== undefined &&
+          Date.now() - enqueuedAt > Math.max(0, opts.maxQueueWaitMs)
+        ) {
+          throw new Error('Background ACP prompt queue wait exceeded');
+        }
+        // Start the execution deadline only after this task exits turnQueue.
+        const deadline = Date.now() + promptTimeoutMs;
+        const remainingMs = (cap: number): number => {
+          const left = deadline - Date.now();
+          if (left <= 0) {
+            throw new Error(`Background ACP prompt timed out after ${promptTimeoutMs}ms`);
+          }
+          return Math.min(left, cap);
+        };
 
-      const openFresh = async (): Promise<string> => {
-        const rawSession = await this.rpc(
-          'session/new',
-          {
-            cwd: this.options.cwd,
-            mcpServers: opts?.disableMcp ? [] : this.getMcpServersPayload(),
-            ...(systemAppend.trim().length > 0
-              ? {
-                  _meta: {
-                    antigravity: {
-                      systemPrompt: {
-                        append: systemAppend,
+        if (!this.proc) await this.start();
+        let bgSessionId = opts?.reuseSession && opts.sessionId ? opts.sessionId : '';
+        let createdNew = false;
+
+        const openFresh = async (): Promise<string> => {
+          const rawSession = await this.rpc(
+            'session/new',
+            {
+              cwd: this.options.cwd,
+              mcpServers: opts?.disableMcp ? [] : this.getMcpServersPayload(),
+              ...(systemAppend.trim().length > 0
+                ? {
+                    _meta: {
+                      antigravity: {
+                        systemPrompt: {
+                          append: systemAppend,
+                        },
                       },
                     },
-                  },
-                }
-              : {}),
-          },
-          Math.min(promptTimeoutMs, 15_000),
-        );
-        const rec = asRecord(rawSession);
-        const sid = typeof rec?.sessionId === 'string' ? rec.sessionId : '';
-        if (!sid) {
-          throw new Error('Failed to create background ACP session');
-        }
-        opts?.onSessionCreated?.(sid);
-        return sid;
-      };
-
-      const applySessionConfig = async (sid: string): Promise<void> => {
-        const desiredModel = opts?.model?.trim() || '';
-        if (desiredModel) {
-          await this.rpc(
-            'session/set_config_option',
-            {
-              sessionId: sid,
-              configId: 'model',
-              value: desiredModel,
+                  }
+                : {}),
             },
-            Math.min(promptTimeoutMs, 5_000),
-          ).catch(() => undefined);
-        }
-        const desiredThought = opts?.thoughtLevel?.trim() || '';
-        if (desiredThought) {
-          await this.rpc(
-            'session/set_config_option',
-            {
-              sessionId: sid,
-              configId: 'thought_level',
-              value: desiredThought,
-            },
-            Math.min(promptTimeoutMs, 5_000),
-          ).catch(() => undefined);
-        }
-      };
+            remainingMs(15_000),
+          );
+          const rec = asRecord(rawSession);
+          const sid = typeof rec?.sessionId === 'string' ? rec.sessionId : '';
+          if (!sid) {
+            throw new Error('Failed to create background ACP session');
+          }
+          opts?.onSessionCreated?.(sid);
+          return sid;
+        };
 
-      const prevCapture = this.capturingBuffer;
-      const prevBgSession = this.backgroundSessionId;
-      const chunks: string[] = [];
-      try {
-        if (!bgSessionId) {
-          bgSessionId = await openFresh();
-          createdNew = true;
-        }
-        this.backgroundSessionId = bgSessionId;
-        await applySessionConfig(bgSessionId);
-        this.capturingBuffer = chunks;
-
-        const runPromptOnce = async (sid: string): Promise<void> => {
-          try {
+        const applySessionConfig = async (sid: string): Promise<void> => {
+          const desiredModel = opts?.model?.trim() || '';
+          if (desiredModel) {
             await this.rpc(
-              'session/prompt',
+              'session/set_config_option',
               {
                 sessionId: sid,
-                prompt: [{ type: 'text', text: promptText }],
+                configId: 'model',
+                value: desiredModel,
               },
-              promptTimeoutMs,
-            );
-          } catch (err) {
-            if (this.proc && !this.procExited) {
-              try {
-                this.writeRaw({
-                  jsonrpc: '2.0',
-                  method: 'session/cancel',
-                  params: { sessionId: sid },
-                });
-              } catch {
-                // Ignore cancel failure on closing transport
-              }
-            }
-            throw err;
+              remainingMs(5_000),
+            ).catch(() => undefined);
+          }
+          const desiredThought = opts?.thoughtLevel?.trim() || '';
+          if (desiredThought) {
+            await this.rpc(
+              'session/set_config_option',
+              {
+                sessionId: sid,
+                configId: 'thought_level',
+                value: desiredThought,
+              },
+              remainingMs(5_000),
+            ).catch(() => undefined);
           }
         };
 
+        const prevCapture = this.capturingBuffer;
+        const prevBgSession = this.backgroundSessionId;
+        const chunks: string[] = [];
         try {
-          await runPromptOnce(bgSessionId);
-        } catch (err) {
-          if (!createdNew && opts?.reuseSession) {
-            chunks.length = 0;
+          if (!bgSessionId) {
             bgSessionId = await openFresh();
             createdNew = true;
-            this.backgroundSessionId = bgSessionId;
-            await applySessionConfig(bgSessionId);
+          }
+          this.backgroundSessionId = bgSessionId;
+          await applySessionConfig(bgSessionId);
+          this.capturingBuffer = chunks;
+
+          const runPromptOnce = async (sid: string): Promise<void> => {
+            try {
+              await this.rpc(
+                'session/prompt',
+                {
+                  sessionId: sid,
+                  prompt: [{ type: 'text', text: promptText }],
+                },
+                remainingMs(promptTimeoutMs),
+              );
+            } catch (err) {
+              if (this.proc && !this.procExited) {
+                try {
+                  this.writeRaw({
+                    jsonrpc: '2.0',
+                    method: 'session/cancel',
+                    params: { sessionId: sid },
+                  });
+                } catch {
+                  // Ignore cancel failure on closing transport
+                }
+              }
+              throw err;
+            }
+          };
+
+          try {
             await runPromptOnce(bgSessionId);
-          } else {
-            throw err;
+          } catch (err) {
+            if (!createdNew && opts?.reuseSession) {
+              chunks.length = 0;
+              bgSessionId = await openFresh();
+              createdNew = true;
+              this.backgroundSessionId = bgSessionId;
+              await applySessionConfig(bgSessionId);
+              await runPromptOnce(bgSessionId);
+            } else {
+              throw err;
+            }
+          }
+          const joined = chunks.join('');
+          const output = (opts?.preserveTags ? joined : joined.replace(/\[mood:[a-z]+\]\s*/gi, '')).trim();
+          outcome = {
+            output,
+            sessionId: bgSessionId,
+            model: opts?.model?.trim() || this.currentModel,
+          };
+        } finally {
+          this.capturingBuffer = prevCapture;
+          this.backgroundSessionId = prevBgSession;
+          if (bgSessionId && !opts?.reuseSession) {
+            await this.rpc('session/close', { sessionId: bgSessionId }, 2_000).catch(() => undefined);
+            opts?.onSessionClosed?.(bgSessionId);
           }
         }
-        const joined = chunks.join('');
-        const output = (opts?.preserveTags ? joined : joined.replace(/\[mood:[a-z]+\]\s*/gi, '')).trim();
-        outcome = {
-          output,
-          sessionId: bgSessionId,
-          model: opts?.model?.trim() || this.currentModel,
-        };
       } finally {
-        this.capturingBuffer = prevCapture;
-        this.backgroundSessionId = prevBgSession;
-        if (bgSessionId && !opts?.reuseSession) {
-          await this.rpc('session/close', { sessionId: bgSessionId }, 2_000).catch(() => undefined);
-        }
+        this.turnQueueDepth = Math.max(0, this.turnQueueDepth - 1);
       }
     });
     this.turnQueue = task.catch(() => undefined);

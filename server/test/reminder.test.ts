@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SpaceStore } from '@daily-space/core';
 import {
   DEFAULT_REMINDER_SETTINGS,
@@ -19,8 +19,11 @@ import {
 import { createDefaultIdolCard } from '../src/companion/idolCards.js';
 import {
   evaluateDueReminders,
+  formatReminderMessage,
   type DueCalendarReminder,
 } from '../src/scheduler/evaluator.js';
+import { CompanionSessionStore } from '../src/acp/companionSessions.js';
+import { ReminderLogStore } from '../src/scheduler/reminderLog.js';
 import { ReminderRunner } from '../src/scheduler/reminderRunner.js';
 import { ReminderSettingsStore } from '../src/scheduler/reminderSettingsStore.js';
 
@@ -156,6 +159,153 @@ describe('ReminderRunner', () => {
       await runner.tick(new Date('2026-12-18T23:55:00Z'));
       await runner.tick(new Date('2026-12-19T00:10:00Z'));
       expect(fired).toHaveLength(1);
+    }),
+  );
+
+  it(
+    'arms a single next-due timer for prefetch and firing, catches up Now on resume, and skips stale >10m items',
+    withTempDir(async (dir) => {
+      const realSetTimeout = globalThis.setTimeout;
+      const waitUntil = async (pred: () => boolean, label: string) => {
+        for (let i = 0; i < 200; i += 1) {
+          if (pred()) return;
+          await new Promise<void>((r) => realSetTimeout(r, 5));
+        }
+        throw new Error(`Timed out waiting for: ${label}`);
+      };
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+        const store = new SpaceStore(dir);
+        const logDir = join(dir, 'reminders');
+        const prefetched: string[] = [];
+        const fired: Array<{ key: string; title: string }> = [];
+
+        await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+        await store.mutate({
+          kind: 'upsert_block',
+          date: '2026-12-18',
+          block: {
+            id: 'blk-standup',
+            startTime: '12:40',
+            endTime: '13:00',
+            title: 'Standup',
+            remindLeadMinutes: 10,
+          },
+        });
+
+        const runner = new ReminderRunner({
+          store,
+          logDir,
+          prefetchLeadSeconds: 90,
+          resumeStartGraceMinutes: 10,
+          getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 0], speechMode: 'llm' }),
+          onPrefetch: (rem) => prefetched.push(rem.key),
+          onNotify: ({ reminder, title }) => fired.push({ key: reminder.key, title }),
+        });
+
+        runner.start();
+        await waitUntil(() => runner.getNextScheduledWakeMs() !== null, 'initial wake timer');
+        // 30m before 12:40 is 12:10; prefetch should be armed at 12:08:30.
+        expect(runner.getNextScheduledWakeMs()).toBe(Date.parse('2026-12-18T12:08:30Z'));
+        expect(runner.spaceReloadCount).toBe(1);
+
+        // Advance past prefetch window: prefetch triggers once, timer re-arms for 12:10:00 without reloading spaces.json.
+        vi.advanceTimersByTime(8 * 60_000 + 30_000);
+        await waitUntil(() => prefetched.length === 1 && runner.getNextScheduledWakeMs() === Date.parse('2026-12-18T12:10:00Z'), 'prefetch wake');
+        expect(prefetched).toEqual(['2026-12-18:blk-standup:m30']);
+        expect(fired).toEqual([]);
+        expect(runner.spaceReloadCount).toBe(1);
+
+        // Advance 90s to 12:10:00: fires 30m checkpoint.
+        vi.advanceTimersByTime(90_000);
+        await waitUntil(() => fired.length === 1, '30m reminder fire');
+        expect(fired).toEqual([{ key: '2026-12-18:blk-standup:m30', title: 'In 30 min: Standup' }]);
+
+        // Simulate sleep across 12:40 -> wake at 12:45 (5 min late, within 10m resume window).
+        await runner.onResume(new Date('2026-12-18T12:45:00Z'));
+        expect(fired[1]).toEqual({
+          key: '2026-12-18:blk-standup:start',
+          title: 'Started 5 min ago: Standup',
+        });
+
+        // A block that started 20 min ago stays skipped on resume.
+        await store.mutate({
+          kind: 'upsert_block',
+          date: '2026-12-18',
+          block: {
+            id: 'blk-old',
+            startTime: '12:25',
+            endTime: '12:35',
+            title: 'Old block',
+            remindLeadMinutes: 0,
+          },
+        });
+        await runner.onResume(new Date('2026-12-18T12:46:00Z'));
+        expect(fired).toHaveLength(2);
+
+        runner.stop();
+        expect(runner.getNextScheduledWakeMs()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it(
+    'fires immediately on reschedule when a newly added Schedule block is already due, and ReminderLogStore caches unchanged loads',
+    withTempDir(async (dir) => {
+      let current = new Date('2026-12-18T16:30:10Z');
+      const store = new SpaceStore(dir);
+      const logDir = join(dir, 'reminders');
+      const fired: string[] = [];
+
+      await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+      const runner = new ReminderRunner({
+        store,
+        logDir,
+        now: () => current,
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 0], speechMode: 'template' }),
+        onNotify: ({ reminder }) => fired.push(reminder.key),
+      });
+      await runner.reschedule();
+      runner.start();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(fired).toEqual([]);
+
+      await store.mutate({
+        kind: 'upsert_block',
+        date: '2026-12-18',
+        block: {
+          id: 'blk-now',
+          startTime: '17:00',
+          endTime: '17:30',
+          title: 'Immediate test',
+          remindLeadMinutes: 10,
+        },
+      });
+      current = new Date('2026-12-18T16:30:15Z');
+      await runner.reschedule({ forceReload: true });
+      expect(fired).toEqual(['2026-12-18:blk-now:m30']);
+      runner.stop();
+
+      const logStore = new ReminderLogStore(logDir);
+      expect((await logStore.loadIfChanged()).kind).toBe('ok');
+      expect((await logStore.loadIfChanged()).kind).toBe('cached');
+
+      // CompanionSessionStore retains ID unless explicitly removed (guarded by deleteAgyConversation in gateway).
+      const sessStore = new CompanionSessionStore(dir);
+      await sessStore.add('rem-sid-1');
+      expect(sessStore.has('rem-sid-1')).toBe(true);
+      await sessStore.remove('rem-sid-1');
+      expect(sessStore.has('rem-sid-1')).toBe(false);
+
+      // Verify formatReminderMessage for late start.
+      const late = formatReminderMessage({
+        ...makeSampleCalendarReminder({ phase: 'start', minutesUntilStart: 0 }),
+        minutesLate: 6,
+      });
+      expect(late.title).toBe('Started 6 min ago: WoW raid');
     }),
   );
 

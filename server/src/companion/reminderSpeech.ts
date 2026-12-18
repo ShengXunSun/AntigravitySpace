@@ -34,7 +34,9 @@ export interface BackgroundPromptRunner {
       readonly systemPromptAppend?: string;
       readonly preserveTags?: boolean;
       readonly timeoutMs?: number;
+      readonly maxQueueWaitMs?: number;
       readonly onSessionCreated?: (sessionId: string) => void;
+      readonly onSessionClosed?: (sessionId: string) => void;
     },
   ): Promise<{ readonly output: string; readonly sessionId: string; readonly model: string }>;
 }
@@ -47,7 +49,19 @@ export interface GenerateReminderSpeechParams {
   readonly model?: string;
   readonly client?: BackgroundPromptRunner | null;
   readonly onSessionCreated?: (sessionId: string) => void;
+  readonly onSessionClosed?: (sessionId: string) => void;
   readonly timeoutMs?: number;
+  readonly maxQueueWaitMs?: number;
+}
+
+export function getSpeechCacheKey(params: {
+  readonly reminderKey: string;
+  readonly cardId: string;
+  readonly speechMode: ReminderSpeechMode;
+  readonly subtitleLanguage: 'en' | 'zh';
+  readonly model?: string;
+}): string {
+  return `${params.reminderKey}|${params.cardId}|${params.speechMode}|${params.subtitleLanguage}|${params.model?.trim() ?? ''}`;
 }
 
 interface TemplateContext {
@@ -378,25 +392,6 @@ function buildReminderPrompt(
     .join('\n\n');
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Reminder speech timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-    timer.unref?.();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err: unknown) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
 export async function generateReminderSpeech(
   params: GenerateReminderSpeechParams,
 ): Promise<ReminderSpeechResult> {
@@ -413,20 +408,20 @@ export async function generateReminderSpeech(
   const promptText = buildReminderPrompt(params.reminder, params.card, subtitleLanguage);
 
   try {
-    const { output } = await withTimeout(
-      params.client.runSerializedBackgroundPrompt(promptText, {
-        reuseSession: false,
-        model: params.model,
-        thoughtLevel: 'low',
-        disableMcp: true,
-        preserveTags: true,
-        timeoutMs,
-        systemPromptAppend:
-          'You write brief in-character Japanese spoken reminders using the exact requested bracket tags. Never call tools.',
-        onSessionCreated: params.onSessionCreated,
-      }),
-      timeoutMs + 500,
-    );
+    // Rely on AcpClient's execution-only deadline and maxQueueWaitMs so queued tasks do not starve each other.
+    const { output } = await params.client.runSerializedBackgroundPrompt(promptText, {
+      reuseSession: false,
+      model: params.model,
+      thoughtLevel: 'low',
+      disableMcp: true,
+      preserveTags: true,
+      timeoutMs,
+      maxQueueWaitMs: params.maxQueueWaitMs,
+      systemPromptAppend:
+        'You write brief in-character Japanese spoken reminders using the exact requested bracket tags. Never call tools.',
+      onSessionCreated: params.onSessionCreated,
+      onSessionClosed: params.onSessionClosed,
+    });
     if (!output.trim()) return fallback;
 
     const parser = new CompanionReplyStreamParser();

@@ -27,6 +27,7 @@ export interface SpaceServiceOptions {
   readonly dnsLookupFn?: DnsLookupFn;
   readonly now?: () => Date;
   readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+  readonly onDataChanged?: () => void;
 }
 
 export class SpaceService {
@@ -37,6 +38,7 @@ export class SpaceService {
   private readonly newsFetchImpl: typeof fetch;
   private readonly now: () => Date;
   private readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+  private readonly onDataChanged?: () => void;
   private cachedTodaySummary = '';
 
   public constructor(options: SpaceServiceOptions) {
@@ -47,6 +49,7 @@ export class SpaceService {
     this.newsFetchImpl = createDnsSafeFetch(this.fetchImpl, options.dnsLookupFn);
     this.now = options.now ?? (() => new Date());
     this.onSnapshotChange = options.onSnapshotChange;
+    this.onDataChanged = options.onDataChanged;
   }
 
   public async init(): Promise<SpaceSnapshot> {
@@ -81,6 +84,7 @@ export class SpaceService {
     await mkdir(dirname(this.store.statePath), { recursive: true });
     await copyFile(src, this.store.statePath);
     const snapshot = await this.getSnapshot();
+    this.onDataChanged?.();
     this.onSnapshotChange?.(snapshot);
     return { imported: true, message: 'Imported legacy Daily Space data.', snapshot };
   }
@@ -99,6 +103,7 @@ export class SpaceService {
     const targetDate =
       snapshotDate ?? ('date' in mutation ? mutation.date : 'toDate' in mutation ? mutation.toDate : undefined);
     const snapshot = await this.getSnapshot(targetDate);
+    this.onDataChanged?.();
     this.onSnapshotChange?.(snapshot);
     return snapshot;
   }
@@ -109,6 +114,7 @@ export class SpaceService {
       await this.store.mutate(SpaceMutationSchema.parse(m), nowIso);
     }
     const snapshot = await this.getSnapshot(snapshotDate);
+    this.onDataChanged?.();
     this.onSnapshotChange?.(snapshot);
     return snapshot;
   }
@@ -191,6 +197,7 @@ export class SpaceService {
     });
     if (opts?.emit === false) {
       await this.store.mutate(mutation, this.now().toISOString());
+      this.onDataChanged?.();
       return this.getSnapshot(date);
     }
     return this.mutate(mutation, date);

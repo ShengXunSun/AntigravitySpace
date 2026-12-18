@@ -166,6 +166,80 @@ describe('Reminder UI and sync', () => {
     expect(screen.queryByText('In 30 min: WoW raid')).toBeNull();
   });
 
+  it('renders speechPending toast immediately, plays on space_reminder_speech_ready, and drops speech if dismissed first', () => {
+    const voice = createSpyVoice();
+    render(<App companionOptions={{ createVoiceOutput: () => voice }} />);
+    const ws = MockWebSocket.instances[0]!;
+    const occKey = makeCalendarOccurrenceKey('2026-12-18', 'raid', '2026-12-18T20:00:00Z');
+    const key30 = '2026-12-18:gcal:raid:m30:2026-12-18T20:00:00Z';
+    const key15 = '2026-12-18:gcal:raid:m15:2026-12-18T20:00:00Z';
+
+    act(() => {
+      ws.emit({
+        kind: 'space_reminder_fired',
+        key: key30,
+        occurrenceKey: occKey,
+        remainingLeadMinutes: [15, 0],
+        title: 'In 30 min: WoW raid',
+        body: '20:00 to 22:00',
+        firedAt: '2026-12-18T19:30:00Z',
+        willSpeak: true,
+        speechPending: true,
+      });
+    });
+
+    expect(screen.getByText('In 30 min: WoW raid')).not.toBeNull();
+    expect(screen.getByText('20:00 to 22:00')).not.toBeNull();
+    expect(voice.enqueue).not.toHaveBeenCalled();
+
+    // Dismiss 30m before its speech arrives -> 30m speech must be dropped.
+    fireEvent.click(screen.getByRole('button', { name: 'Keep reminding' }));
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_speech_ready',
+          key: key30,
+          occurrenceKey: occKey,
+          spokenText: '[cheerful] プロデューサー、あと30分だよ！',
+          subtitle: 'Late 30m subtitle',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: true,
+        }),
+      );
+    });
+    expect(voice.enqueue).not.toHaveBeenCalled();
+
+    // Later 15m checkpoint for the same occurrenceKey must still play when ready.
+    act(() => {
+      ws.emit({
+        kind: 'space_reminder_fired',
+        key: key15,
+        occurrenceKey: occKey,
+        remainingLeadMinutes: [0],
+        title: 'In 15 min: WoW raid',
+        body: '20:00 to 22:00',
+        firedAt: '2026-12-18T19:45:00Z',
+        willSpeak: true,
+        speechPending: true,
+      });
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_speech_ready',
+          key: key15,
+          occurrenceKey: occKey,
+          spokenText: '[cheerful] プロデューサー、あと15分だよ！',
+          subtitle: 'Fresh 15m subtitle',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: true,
+        }),
+      );
+    });
+    expect(voice.enqueue).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText('Fresh 15m subtitle').length).toBeGreaterThan(0);
+  });
+
   it('hides Stop reminders on final 0m reminder and keeps unvoiced nasr silent', () => {
     const voice = createSpyVoice();
     render(<App companionOptions={{ createVoiceOutput: () => voice }} />);

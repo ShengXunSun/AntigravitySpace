@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
@@ -23,6 +23,7 @@ export type ReminderLog = z.infer<typeof ReminderLogSchema>;
 
 export type ReminderLogLoadResult =
   | { readonly kind: 'ok'; readonly count: number }
+  | { readonly kind: 'cached'; readonly count: number }
   | { readonly kind: 'missing'; readonly count: 0 }
   | { readonly kind: 'corrupt'; readonly count: 0 };
 
@@ -75,6 +76,8 @@ export class ReminderLogStore {
   private readonly sent = new Map<string, string>();
   private readonly muted = new Map<string, string>();
   private writeQueue: Promise<void> = Promise.resolve();
+  private lastStamp: string | null = null;
+  private hasLoaded = false;
 
   constructor(logDir: string = resolveDefaultLogDir()) {
     this.logDir = logDir;
@@ -85,7 +88,26 @@ export class ReminderLogStore {
     return this.sent.size;
   }
 
+  private async readFileStamp(): Promise<string | null> {
+    try {
+      const st = await stat(this.logPath);
+      return `${st.ino}:${st.mtimeMs}:${st.size}`;
+    } catch (error) {
+      if (getErrnoCode(error) === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async loadIfChanged(): Promise<ReminderLogLoadResult> {
+    const stamp = await this.readFileStamp();
+    if (this.hasLoaded && stamp === this.lastStamp) {
+      return { kind: 'cached', count: this.sent.size };
+    }
+    return this.load();
+  }
+
   async load(): Promise<ReminderLogLoadResult> {
+    const stamp = await this.readFileStamp();
     let raw: string;
     try {
       raw = await readFile(this.logPath, 'utf8');
@@ -93,6 +115,8 @@ export class ReminderLogStore {
       if (getErrnoCode(error) === 'ENOENT') {
         this.sent.clear();
         this.muted.clear();
+        this.lastStamp = null;
+        this.hasLoaded = true;
         return { kind: 'missing', count: 0 };
       }
       throw error;
@@ -104,6 +128,8 @@ export class ReminderLogStore {
     } catch {
       this.sent.clear();
       this.muted.clear();
+      this.lastStamp = stamp;
+      this.hasLoaded = true;
       return { kind: 'corrupt', count: 0 };
     }
 
@@ -111,6 +137,8 @@ export class ReminderLogStore {
     if (!validated.success) {
       this.sent.clear();
       this.muted.clear();
+      this.lastStamp = stamp;
+      this.hasLoaded = true;
       return { kind: 'corrupt', count: 0 };
     }
 
@@ -122,6 +150,8 @@ export class ReminderLogStore {
     for (const [key, mutedAtIso] of Object.entries(validated.data.muted ?? {})) {
       this.muted.set(key, mutedAtIso);
     }
+    this.lastStamp = stamp;
+    this.hasLoaded = true;
     return { kind: 'ok', count: this.sent.size };
   }
 
@@ -195,6 +225,8 @@ export class ReminderLogStore {
       for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
         try {
           await rename(tempPath, this.logPath);
+          this.lastStamp = await this.readFileStamp().catch(() => null);
+          this.hasLoaded = true;
           return;
         } catch (error) {
           const delay = RENAME_RETRY_DELAYS_MS[attempt];

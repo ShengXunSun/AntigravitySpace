@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Notification, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification, powerMonitor, safeStorage, shell } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -628,6 +628,11 @@ if (!hasSingleInstanceLock || coldProtocolAction?.action === 'mute' || coldProto
 
   app.whenReady().then(() => {
     registerWindowsToastIntegration();
+    powerMonitor.on('resume', () => {
+      if (!shuttingDown) {
+        bridge?.handleSystemResume();
+      }
+    });
     createAppWindow().catch((err: unknown) => {
       const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
       process.stderr.write(`Failed to open companion window: ${message}\n`);

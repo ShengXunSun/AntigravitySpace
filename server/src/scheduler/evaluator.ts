@@ -28,6 +28,7 @@ interface DueReminderBase {
   readonly startHHmm: string;
   readonly endHHmm: string;
   readonly minutesUntilStart: number;
+  readonly minutesLate?: number;
   readonly eventTitle: string;
   readonly detail: string;
 }
@@ -52,6 +53,7 @@ export interface EvaluateDueRemindersParams {
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
+  readonly startGraceMinutes?: number;
 }
 
 export interface EvaluateDueCalendarRemindersParams {
@@ -63,6 +65,7 @@ export interface EvaluateDueCalendarRemindersParams {
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
+  readonly startGraceMinutes?: number;
 }
 
 export interface FormattedReminderMessage {
@@ -96,6 +99,10 @@ export function makeCalendarReminderKey(
 
 export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlockReminder[] {
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
+  const startGraceMinutes = Math.max(
+    graceMinutes,
+    Math.trunc(params.startGraceMinutes ?? graceMinutes),
+  );
   const nowMin =
     params.nowMinutesOverride !== undefined && Number.isFinite(params.nowMinutesOverride)
       ? Math.trunc(params.nowMinutesOverride)
@@ -134,7 +141,8 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
         }
         const triggerMin = startMin - cp;
         const elapsedMin = nowMin - triggerMin;
-        if (elapsedMin < 0 || elapsedMin > graceMinutes) {
+        const allowedGrace = cp === 0 ? startGraceMinutes : graceMinutes;
+        if (elapsedMin < 0 || elapsedMin > allowedGrace) {
           continue;
         }
         const key = makeBlockCheckpointKey(params.plan.date, block.id, cp);
@@ -143,6 +151,7 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
         }
         const remainingLeadMinutes = sharedCheckpointsDesc.filter((c) => c < cp);
         const normalizedTrigger = ((triggerMin % 1440) + 1440) % 1440;
+        const minutesLate = cp === 0 && elapsedMin >= 2 ? Math.trunc(elapsedMin) : undefined;
         due.push({
           source: 'block',
           key,
@@ -156,6 +165,7 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
           startHHmm: block.startTime,
           endHHmm: block.endTime,
           minutesUntilStart: cp === 0 ? 0 : Math.max(1, startMin - nowMin),
+          ...(minutesLate !== undefined ? { minutesLate } : {}),
           eventTitle,
           detail,
         });
@@ -240,6 +250,10 @@ export function evaluateDueCalendarReminders(
   }
   const checkpointsAsc = [...checkpointsDesc].reverse();
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
+  const startGraceMinutes = Math.max(
+    graceMinutes,
+    Math.trunc(params.startGraceMinutes ?? graceMinutes),
+  );
   const due: DueCalendarReminder[] = [];
 
   for (const event of params.events) {
@@ -269,7 +283,8 @@ export function evaluateDueCalendarReminders(
       }
       const triggerMs = startMs - cp * 60_000;
       const elapsedMin = (params.nowMs - triggerMs) / 60_000;
-      if (elapsedMin < 0 || elapsedMin > graceMinutes) {
+      const allowedGrace = cp === 0 ? startGraceMinutes : graceMinutes;
+      if (elapsedMin < 0 || elapsedMin > allowedGrace) {
         continue;
       }
       const key = makeCalendarReminderKey(params.date, event.id, cp, event.startIso);
@@ -279,6 +294,7 @@ export function evaluateDueCalendarReminders(
       const remainingLeadMinutes = checkpointsDesc.filter((c) => c < cp);
       const minutesUntilStart =
         cp === 0 ? 0 : Math.max(1, Math.round((startMs - params.nowMs) / 60_000));
+      const minutesLate = cp === 0 && elapsedMin >= 2 ? Math.round(elapsedMin) : undefined;
       due.push({
         source: 'calendar',
         key,
@@ -292,6 +308,7 @@ export function evaluateDueCalendarReminders(
         startHHmm,
         endHHmm,
         minutesUntilStart,
+        ...(minutesLate !== undefined ? { minutesLate } : {}),
         eventTitle,
         detail,
       });
@@ -313,6 +330,169 @@ export function evaluateDueCalendarReminders(
   return due;
 }
 
+export interface NextReminderWakeParams {
+  readonly today: string;
+  readonly todayPlan: DailyPlan;
+  readonly tomorrow?: string;
+  readonly tomorrowPlan?: DailyPlan;
+  readonly nowMs: number;
+  readonly nowHHmm: string;
+  readonly timezone: string;
+  readonly leadMinutesList: readonly number[];
+  readonly blocksEnabled: boolean;
+  readonly calendarEnabled: boolean;
+  readonly sentKeys: ReadonlySet<string>;
+  readonly mutedKeys: ReadonlySet<string>;
+  readonly prefetchedKeys: ReadonlySet<string>;
+  readonly prefetchLeadMs: number;
+}
+
+export interface NextReminderWakeResult {
+  readonly nextDueMs: number | null;
+  readonly nextPrefetchAtMs: number | null;
+  readonly duePrefetch: readonly DueReminder[];
+}
+
+export function findNextReminderWake(params: NextReminderWakeParams): NextReminderWakeResult {
+  const checkpointsDesc = normalizeReminderLeadMinutes(params.leadMinutesList);
+  if (checkpointsDesc.length === 0) {
+    return { nextDueMs: null, nextPrefetchAtMs: null, duePrefetch: [] };
+  }
+  const nowMin = parseTimeToMinutes(params.nowHHmm);
+  const nowMinuteStartMs = params.nowMs - (params.nowMs % 60_000);
+  const prefetchLeadMs = Math.max(0, Math.trunc(params.prefetchLeadMs));
+  let nextDueMs: number | null = null;
+  let nextPrefetchAtMs: number | null = null;
+  const duePrefetch: DueReminder[] = [];
+
+  const recordWake = (triggerMs: number, buildReminder: () => DueReminder, key: string) => {
+    if (triggerMs <= params.nowMs) return;
+    if (nextDueMs === null || triggerMs < nextDueMs) {
+      nextDueMs = triggerMs;
+    }
+    if (prefetchLeadMs > 0 && !params.prefetchedKeys.has(key)) {
+      const prefetchAt = triggerMs - prefetchLeadMs;
+      if (prefetchAt <= params.nowMs) {
+        duePrefetch.push(buildReminder());
+      } else if (nextPrefetchAtMs === null || prefetchAt < nextPrefetchAtMs) {
+        nextPrefetchAtMs = prefetchAt;
+      }
+    }
+  };
+
+  const scanBlocks = (plan: DailyPlan, dayOffsetMin: number) => {
+    for (const block of plan.blocks) {
+      if (block.status !== 'planned') continue;
+      const occurrenceKey = makeBlockOccurrenceKey(plan.date, block.id, block.startTime);
+      if (params.mutedKeys.has(occurrenceKey)) continue;
+      const startKey = makeReminderKey(plan.date, block.id, 'start');
+      if (params.sentKeys.has(startKey)) continue;
+      const startMin = parseTimeToMinutes(block.startTime);
+      const eventTitle = block.title.trim() || 'Scheduled block';
+      const detail = block.instruction.trim();
+      for (const cp of checkpointsDesc) {
+        const key = makeBlockCheckpointKey(plan.date, block.id, cp);
+        if (params.sentKeys.has(key)) continue;
+        const triggerMin = dayOffsetMin + startMin - cp;
+        const triggerMs = nowMinuteStartMs + (triggerMin - nowMin) * 60_000;
+        if (triggerMs <= params.nowMs) continue;
+        const normalizedTrigger = (((startMin - cp) % 1440) + 1440) % 1440;
+        recordWake(
+          triggerMs,
+          () => ({
+            source: 'block',
+            key,
+            occurrenceKey,
+            date: plan.date,
+            phase: cp === 0 ? 'start' : 'lead',
+            leadMinutes: cp,
+            remainingLeadMinutes: checkpointsDesc.filter((c) => c < cp),
+            block,
+            triggerHHmm: formatMinutesToHHmm(normalizedTrigger),
+            startHHmm: block.startTime,
+            endHHmm: block.endTime,
+            minutesUntilStart: cp,
+            eventTitle,
+            detail,
+          }),
+          key,
+        );
+      }
+    }
+  };
+
+  const scanCalendar = (date: string, events: readonly CalendarEventItem[]) => {
+    for (const event of events) {
+      if (event.allDay) continue;
+      const startMs = Date.parse(event.startIso);
+      if (!Number.isFinite(startMs)) continue;
+      const occurrenceKey = makeCalendarOccurrenceKey(date, event.id, event.startIso);
+      if (params.mutedKeys.has(occurrenceKey)) continue;
+      const startKey = makeCalendarReminderKey(date, event.id, 0, event.startIso);
+      if (params.sentKeys.has(startKey)) continue;
+      const startHHmm = formatLocalHHmm(new Date(startMs), params.timezone);
+      const endMs = Date.parse(event.endIso);
+      const endHHmm = Number.isFinite(endMs)
+        ? formatLocalHHmm(new Date(endMs), params.timezone)
+        : startHHmm;
+      const eventTitle = event.summary.trim() || 'Calendar event';
+      const detail = event.location.trim();
+      for (const cp of checkpointsDesc) {
+        const key = makeCalendarReminderKey(date, event.id, cp, event.startIso);
+        if (params.sentKeys.has(key)) continue;
+        const triggerMs = startMs - cp * 60_000;
+        if (triggerMs <= params.nowMs) continue;
+        recordWake(
+          triggerMs,
+          () => ({
+            source: 'calendar',
+            key,
+            occurrenceKey,
+            date,
+            phase: cp === 0 ? 'start' : 'lead',
+            leadMinutes: cp,
+            remainingLeadMinutes: checkpointsDesc.filter((c) => c < cp),
+            event,
+            triggerHHmm: formatLocalHHmm(new Date(triggerMs), params.timezone),
+            startHHmm,
+            endHHmm,
+            minutesUntilStart: cp,
+            eventTitle,
+            detail,
+          }),
+          key,
+        );
+      }
+    }
+  };
+
+  if (params.blocksEnabled) {
+    scanBlocks(params.todayPlan, 0);
+    if (params.tomorrowPlan) scanBlocks(params.tomorrowPlan, 1440);
+  }
+  if (params.calendarEnabled) {
+    scanCalendar(params.today, params.todayPlan.calendarEvents);
+    if (params.tomorrow && params.tomorrowPlan) {
+      scanCalendar(params.tomorrow, params.tomorrowPlan.calendarEvents);
+    }
+  }
+
+  // Dedupe calendar items that appear in both today and tomorrow plans across midnight.
+  const uniquePrefetch: DueReminder[] = [];
+  const emitted = new Set<string>();
+  for (const item of duePrefetch) {
+    const id =
+      item.source === 'calendar'
+        ? `cal:${item.event.id}:${item.event.startIso}:m${item.leadMinutes}`
+        : `blk:${item.key}`;
+    if (emitted.has(id)) continue;
+    emitted.add(id);
+    uniquePrefetch.push(item);
+  }
+
+  return { nextDueMs, nextPrefetchAtMs, duePrefetch: uniquePrefetch };
+}
+
 export function formatReminderMessage(reminder: DueReminder): FormattedReminderMessage {
   const timeRange =
     reminder.endHHmm && reminder.endHHmm !== reminder.startHHmm
@@ -325,6 +505,13 @@ export function formatReminderMessage(reminder: DueReminder): FormattedReminderM
     return {
       title: `In ${mins} min: ${reminder.eventTitle}`,
       body: detail.length > 0 ? `${timeRange} (${detail})` : timeRange,
+    };
+  }
+
+  if (reminder.minutesLate !== undefined && reminder.minutesLate >= 2) {
+    return {
+      title: `Started ${reminder.minutesLate} min ago: ${reminder.eventTitle}`,
+      body: detail.length > 0 ? `${timeRange} (${detail})` : `${timeRange} (missed while asleep)`,
     };
   }
 

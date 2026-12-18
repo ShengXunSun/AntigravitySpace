@@ -29,7 +29,12 @@ import { ModelPrefsStore } from '../acp/modelPrefsStore.js';
 import { PermissionsStore } from '../acp/permissionsStore.js';
 import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.js';
 import { CompanionService } from '../companion/companionService.js';
-import { generateReminderSpeech } from '../companion/reminderSpeech.js';
+import {
+  buildTemplateReminderSpeech,
+  generateReminderSpeech,
+  getSpeechCacheKey,
+  type ReminderSpeechResult,
+} from '../companion/reminderSpeech.js';
 import {
   installAgyPlugin,
   listAgyPlugins,
@@ -113,6 +118,7 @@ export interface RunningBridge {
   readonly url: string;
   setReminderMuted(occurrenceKey: string, muted: boolean): Promise<void>;
   dismissReminder(target: ReminderDismissTarget & { readonly reason: ReminderDismissReason }): void;
+  handleSystemResume(): void;
   close(): Promise<void>;
   forceStopSync(): void;
 }
@@ -246,11 +252,16 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
   });
 
+  let scheduleReminderReschedule: () => void = () => undefined;
+
   const spaceService = new SpaceService({
     dataDir: options.dataDir,
     calendarApis: workspaceApis,
     isCalendarConnected: () =>
       workspaceAuth.getStatus().services.some((s) => s.id === 'gcalendar' && s.connected),
+    onDataChanged: () => {
+      scheduleReminderReschedule();
+    },
     onSnapshotChange: (snapshot) => {
       broadcast({
         kind: 'space_updated',
@@ -312,6 +323,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     readonly reminder: DueReminder;
     readonly isTest?: boolean;
   }) => Promise<void> = async () => undefined;
+  let prefetchReminderSpeech: (reminder: DueReminder) => void = () => undefined;
 
   const reminderRunner = new ReminderRunner({
     store: spaceService.store,
@@ -324,6 +336,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         mutedKeys,
       });
     },
+    onPrefetch: (reminder) => {
+      prefetchReminderSpeech(reminder);
+    },
     onNotify: ({ title, body, reminder }) => {
       void dispatchReminder({ title, body, reminder, isTest: false }).catch((err: unknown) => {
         logEvent('warn', 'reminder_dispatch_failed', { error: String(err), key: reminder.key });
@@ -331,6 +346,13 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
   });
   await reminderRunner.init();
+  scheduleReminderReschedule = () => {
+    if (!closed && !options.acpSpawner) {
+      void reminderRunner.reschedule({ forceReload: true }).catch((err: unknown) => {
+        logEvent('warn', 'reminder_reschedule_failed', { error: String(err) });
+      });
+    }
+  };
 
   let calendarSyncCron: Cron | null = null;
   let calendarSyncIntervalActive = 0;
@@ -374,7 +396,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       }
       calendarSyncFailStreak = 0;
       if (tickAfter && !closed) {
-        await reminderRunner.tick().catch(() => undefined);
+        await reminderRunner.reschedule({ forceReload: true }).catch(() => undefined);
       }
     } catch (err) {
       calendarSyncFailStreak += 1;
@@ -771,10 +793,151 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   });
   companion = companionService;
 
+  const SPEECH_CACHE_TTL_MS = 5 * 60_000;
+  const SPEECH_CACHE_MAX = 32;
+  const DISMISSED_IDS_MAX = 100;
+  const speechCache = new Map<string, { readonly result: ReminderSpeechResult; readonly expiresAt: number }>();
+  const speechInFlight = new Map<string, Promise<ReminderSpeechResult>>();
+  const dismissedReminderIds = new Set<string>();
+
+  const markReminderDismissed = (
+    target: ReminderDismissTarget,
+    includeOccurrence = false,
+  ): void => {
+    if (target.key) dismissedReminderIds.add(target.key);
+    if (includeOccurrence && target.occurrenceKey) {
+      dismissedReminderIds.add(target.occurrenceKey);
+    }
+    while (dismissedReminderIds.size > DISMISSED_IDS_MAX) {
+      const oldest = dismissedReminderIds.values().next().value;
+      if (oldest === undefined) break;
+      dismissedReminderIds.delete(oldest);
+    }
+  };
+
+  const isReminderDismissedOrMuted = (key: string, occurrenceKey: string): boolean => {
+    if (dismissedReminderIds.has(key) || dismissedReminderIds.has(occurrenceKey)) return true;
+    return reminderRunner.getMutedKeys().includes(occurrenceKey);
+  };
+
+  const getCachedSpeech = (cacheKey: string): ReminderSpeechResult | null => {
+    const entry = speechCache.get(cacheKey);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      speechCache.delete(cacheKey);
+      return null;
+    }
+    return entry.result;
+  };
+
+  const putCachedSpeech = (cacheKey: string, result: ReminderSpeechResult): void => {
+    speechCache.set(cacheKey, { result, expiresAt: Date.now() + SPEECH_CACHE_TTL_MS });
+    while (speechCache.size > SPEECH_CACHE_MAX) {
+      const oldest = speechCache.keys().next().value;
+      if (oldest === undefined) break;
+      speechCache.delete(oldest);
+    }
+  };
+
   const trackBackgroundSession = (sessionId: string): void => {
     void companionSessions.add(sessionId).catch((err: unknown) => {
       logEvent('warn', 'companion_session_save_failed', { error: String(err) });
     });
+  };
+
+  const cleanupReminderSession = (sessionId: string): void => {
+    if (!sessionId || options.acpSpawner || closed) return;
+    // Only drop from companion-sessions.json if agy successfully deletes the stored conversation.
+    void deleteAgyConversation(acpClient.getBinaryPath(), sessionId, options.cwd)
+      .then((deleted) => (deleted ? companionSessions.remove(sessionId) : undefined))
+      .catch(() => undefined);
+  };
+
+  const pickSpeechClient = (mode: 'prefetch' | 'live'): AcpClient | null => {
+    if (options.acpSpawner) return null;
+    if (companionClient.isRunning() && !companionClient.isBusy()) return companionClient;
+    if (acpClient.isRunning() && !acpClient.isBusy()) return acpClient;
+    if (mode === 'prefetch') {
+      if (acpClient.isRunning()) return acpClient;
+      if (companionClient.isRunning()) return companionClient;
+    }
+    return null;
+  };
+
+  const resolveOrStartSpeech = (
+    reminder: DueReminder,
+    settings: ReminderSettings,
+    compSnap: ReturnType<CompanionService['getSnapshot']>,
+    mode: 'prefetch' | 'live',
+  ): {
+    readonly immediate: ReminderSpeechResult | null;
+    readonly promise: Promise<ReminderSpeechResult> | null;
+  } => {
+    const card = compSnap.card;
+    const subtitleLanguage = compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en';
+    const model = compSnap.config.model;
+    const cacheKey = getSpeechCacheKey({
+      reminderKey: reminder.key,
+      cardId: card.id,
+      speechMode: settings.speechMode,
+      subtitleLanguage,
+      model,
+    });
+    const cached = getCachedSpeech(cacheKey);
+    if (cached) {
+      return { immediate: cached, promise: null };
+    }
+    if (settings.speechMode !== 'llm') {
+      return {
+        immediate: buildTemplateReminderSpeech(reminder, card, subtitleLanguage),
+        promise: null,
+      };
+    }
+    const existing = speechInFlight.get(cacheKey);
+    if (existing) {
+      return { immediate: null, promise: existing };
+    }
+    const client = pickSpeechClient(mode);
+    if (!client) {
+      return mode === 'live'
+        ? { immediate: buildTemplateReminderSpeech(reminder, card, subtitleLanguage), promise: null }
+        : { immediate: null, promise: null };
+    }
+    const promise = generateReminderSpeech({
+      reminder,
+      card,
+      speechMode: 'llm',
+      subtitleLanguage,
+      model,
+      client,
+      maxQueueWaitMs: mode === 'prefetch' ? 30_000 : 2_000,
+      onSessionCreated: trackBackgroundSession,
+      onSessionClosed: cleanupReminderSession,
+    })
+      .then((result) => {
+        if (result.via === 'llm') {
+          putCachedSpeech(cacheKey, result);
+        }
+        return result;
+      })
+      .finally(() => {
+        if (speechInFlight.get(cacheKey) === promise) {
+          speechInFlight.delete(cacheKey);
+        }
+      });
+    speechInFlight.set(cacheKey, promise);
+    return { immediate: null, promise };
+  };
+
+  prefetchReminderSpeech = (reminder: DueReminder): void => {
+    if (closed || isReminderDismissedOrMuted(reminder.key, reminder.occurrenceKey)) return;
+    const settings = reminderSettingsStore.get();
+    if (!settings.enabled || settings.speechMode !== 'llm') return;
+    const compSnap = companionService.getSnapshot();
+    const { promise } = resolveOrStartSpeech(reminder, settings, compSnap, 'prefetch');
+    if (promise) {
+      void promise.catch(() => undefined);
+    }
   };
 
   dispatchReminder = async ({ title, body, reminder, isTest = false }) => {
@@ -793,25 +956,48 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         voiceBase !== null,
     );
 
-    const speechClient = options.acpSpawner
-      ? null
-      : companionClient.isRunning()
-        ? companionClient
-        : acpClient.isRunning()
-          ? acpClient
-          : null;
-
-    const speech = await generateReminderSpeech({
-      reminder,
-      card,
-      speechMode: settings.speechMode,
-      subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
-      model: compSnap.config.model,
-      client: speechClient,
-      onSessionCreated: trackBackgroundSession,
-    });
-
+    const { immediate, promise } = resolveOrStartSpeech(reminder, settings, compSnap, 'live');
     if (closed) return;
+
+    if (immediate) {
+      broadcast({
+        kind: 'space_reminder_fired',
+        key: reminder.key,
+        occurrenceKey: reminder.occurrenceKey,
+        source: reminder.source,
+        eventTitle: reminder.eventTitle,
+        minutesUntilStart: reminder.minutesUntilStart,
+        remainingLeadMinutes: [...reminder.remainingLeadMinutes],
+        title,
+        body,
+        firedAt: new Date().toISOString(),
+        spokenText: immediate.spokenText,
+        subtitle: immediate.subtitle,
+        styleCaption: immediate.styleCaption,
+        mood: immediate.mood,
+        cue: immediate.cue,
+        willSpeak,
+        speechPending: false,
+        isTest,
+      });
+
+      if (settings.windowsPopup) {
+        options.onReminderNotify?.({
+          key: reminder.key,
+          occurrenceKey: reminder.occurrenceKey,
+          title,
+          body,
+          subtitle: immediate.subtitle,
+          characterName,
+          remainingLeadMinutes: [...reminder.remainingLeadMinutes],
+          willSpeak,
+          isTest,
+        });
+      }
+      return;
+    }
+
+    // Cache miss in LLM mode: show the pop-up immediately, then push the AI line once ready.
     broadcast({
       kind: 'space_reminder_fired',
       key: reminder.key,
@@ -823,12 +1009,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       title,
       body,
       firedAt: new Date().toISOString(),
-      spokenText: speech.spokenText,
-      subtitle: speech.subtitle,
-      styleCaption: speech.styleCaption,
-      mood: speech.mood,
-      cue: speech.cue,
       willSpeak,
+      speechPending: true,
       isTest,
     });
 
@@ -838,12 +1020,31 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         occurrenceKey: reminder.occurrenceKey,
         title,
         body,
-        subtitle: speech.subtitle,
+        subtitle: '',
         characterName,
         remainingLeadMinutes: [...reminder.remainingLeadMinutes],
         willSpeak,
         isTest,
       });
+    }
+
+    if (promise) {
+      void promise
+        .then((result) => {
+          if (closed || isReminderDismissedOrMuted(reminder.key, reminder.occurrenceKey)) return;
+          broadcast({
+            kind: 'space_reminder_speech_ready',
+            key: reminder.key,
+            occurrenceKey: reminder.occurrenceKey,
+            spokenText: result.spokenText,
+            subtitle: result.subtitle,
+            styleCaption: result.styleCaption,
+            mood: result.mood,
+            cue: result.cue,
+            willSpeak,
+          });
+        })
+        .catch(() => undefined);
     }
   };
 
@@ -1281,6 +1482,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
           case 'space_save_reminder_settings': {
             const next = reminderSettingsStore.update(cmd.patch);
             ensureCalendarSyncSchedule(next);
+            scheduleReminderReschedule();
             broadcast({
               kind: 'space_reminder_state',
               settings: next,
@@ -1291,11 +1493,15 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
           case 'space_set_reminder_muted':
             await reminderRunner.setMuted(cmd.occurrenceKey, cmd.muted);
             if (cmd.muted) {
+              markReminderDismissed({ occurrenceKey: cmd.occurrenceKey }, true);
               options.onReminderDismiss?.({ occurrenceKey: cmd.occurrenceKey });
+            } else {
+              dismissedReminderIds.delete(cmd.occurrenceKey);
             }
             break;
           case 'space_dismiss_reminder':
             if (cmd.key || cmd.occurrenceKey) {
+              markReminderDismissed({ key: cmd.key, occurrenceKey: cmd.occurrenceKey });
               options.onReminderDismiss?.({
                 key: cmd.key,
                 occurrenceKey: cmd.occurrenceKey,
@@ -1388,11 +1594,19 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
     dismissReminder(target): void {
       if (!target.key && !target.occurrenceKey) return;
+      markReminderDismissed(target, target.reason === 'mute');
       broadcast({
         kind: 'space_reminder_dismissed',
         ...(target.key ? { key: target.key } : {}),
         ...(target.occurrenceKey ? { occurrenceKey: target.occurrenceKey } : {}),
         reason: target.reason,
+      });
+    },
+    handleSystemResume(): void {
+      if (closed || options.acpSpawner) return;
+      scheduleCalendarSync(500);
+      void reminderRunner.onResume().catch((err: unknown) => {
+        logEvent('warn', 'reminder_resume_failed', { error: String(err) });
       });
     },
     async close(): Promise<void> {

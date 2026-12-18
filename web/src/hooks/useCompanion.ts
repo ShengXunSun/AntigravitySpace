@@ -141,6 +141,7 @@ export interface ReminderToast {
   readonly body: string;
   readonly subtitle?: string;
   readonly firedAt: string;
+  readonly speechPending?: boolean;
   readonly isTest?: boolean;
   readonly mutedConfirmed?: boolean;
 }
@@ -684,6 +685,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
   const pendingReminderSpeechRef = useRef<PendingReminderSpeech[]>([]);
   const reminderToastsRef = useRef<ReminderToast[]>(reminderToasts);
+  const dismissedReminderIdsRef = useRef<Set<string>>(new Set());
   const loadedRunIdsRef = useRef(new Set<string>());
   const fetchAutomationRunsRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
@@ -1433,6 +1435,15 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
           case 'space_reminder_dismissed': {
             if (!event.key && !event.occurrenceKey) break;
+            if (event.key) dismissedReminderIdsRef.current.add(event.key);
+            if (event.reason === 'mute' && event.occurrenceKey) {
+              dismissedReminderIdsRef.current.add(event.occurrenceKey);
+            }
+            while (dismissedReminderIdsRef.current.size > 100) {
+              const oldest = dismissedReminderIdsRef.current.values().next().value;
+              if (oldest === undefined) break;
+              dismissedReminderIdsRef.current.delete(oldest);
+            }
             setReminderToasts((prev) =>
               prev.filter((r) => {
                 if (event.key && r.key === event.key) return false;
@@ -1440,6 +1451,49 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 return true;
               }),
             );
+            break;
+          }
+
+          case 'space_reminder_speech_ready': {
+            if (
+              dismissedReminderIdsRef.current.has(event.key) ||
+              dismissedReminderIdsRef.current.has(event.occurrenceKey)
+            ) {
+              break;
+            }
+            const matchingToast = reminderToastsRef.current.find(
+              (r) => r.key === event.key || r.occurrenceKey === event.occurrenceKey,
+            );
+            if (matchingToast?.mutedConfirmed) break;
+            setReminderToasts((prev) =>
+              prev.map((r) =>
+                r.key === event.key || r.occurrenceKey === event.occurrenceKey
+                  ? { ...r, subtitle: event.subtitle, speechPending: false }
+                  : r,
+              ),
+            );
+            const speechPayload: PendingReminderSpeech = {
+              key: event.key,
+              body: matchingToast?.body ?? event.subtitle,
+              spokenText: event.spokenText,
+              subtitle: event.subtitle,
+              styleCaption: event.styleCaption,
+              mood: event.mood,
+              cue: event.cue,
+              willSpeak: event.willSpeak,
+            };
+            const isBusyNow =
+              companionActiveTurnRef.current !== null ||
+              companionTurnPhaseRef.current !== 'idle' ||
+              (voiceRef.current?.isBusy() ?? false);
+            if (isBusyNow) {
+              pendingReminderSpeechRef.current = [
+                ...pendingReminderSpeechRef.current,
+                speechPayload,
+              ].slice(-4);
+            } else {
+              presentReminderSpeech(speechPayload);
+            }
             break;
           }
 
@@ -1473,6 +1527,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                   body: event.body,
                   subtitle: event.subtitle,
                   firedAt: event.firedAt,
+                  speechPending: event.speechPending,
                   isTest: event.isTest,
                 },
                 ...prev,
@@ -2228,6 +2283,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     (key: string) => {
       const target = reminderToastsRef.current.find((r) => r.key === key);
       const occurrenceKey = target?.occurrenceKey;
+      // Record only the checkpoint key so dismissing 30m does not suppress 15m/Now speech later.
+      dismissedReminderIdsRef.current.add(key);
+      while (dismissedReminderIdsRef.current.size > 100) {
+        const oldest = dismissedReminderIdsRef.current.values().next().value;
+        if (oldest === undefined) break;
+        dismissedReminderIdsRef.current.delete(oldest);
+      }
       setReminderToasts((prev) =>
         prev.filter((r) => r.key !== key && (!occurrenceKey || r.occurrenceKey !== occurrenceKey)),
       );
@@ -2249,6 +2311,11 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   const setReminderMuted = useCallback(
     (occurrenceKey: string, muted: boolean) => {
+      if (muted) {
+        dismissedReminderIdsRef.current.add(occurrenceKey);
+      } else {
+        dismissedReminderIdsRef.current.delete(occurrenceKey);
+      }
       setReminderToasts((prev) =>
         prev.map((r) => (r.occurrenceKey === occurrenceKey ? { ...r, mutedConfirmed: muted } : r)),
       );

@@ -1,22 +1,30 @@
-import { Cron } from 'croner';
+import { stat } from 'node:fs/promises';
 import {
   formatLocalDate,
   formatLocalHHmm,
   getOrCreateDayPlan,
   parseTimeToMinutes,
   type SpaceStore,
+  type SpaceStoreState,
 } from '@daily-space/core';
 import {
   DEFAULT_REMINDER_SETTINGS,
   type ReminderSettings,
 } from '@antigravity-space/shared';
 import {
+  DEFAULT_GRACE_MINUTES,
   evaluateDueCalendarReminders,
   evaluateDueReminders,
+  findNextReminderWake,
   formatReminderMessage,
   type DueReminder,
 } from './evaluator.js';
 import { DEFAULT_RETENTION_DAYS, ReminderLogStore, shiftLocalDate } from './reminderLog.js';
+
+export const DEFAULT_PREFETCH_LEAD_SECONDS = 90;
+export const DEFAULT_RESUME_START_GRACE_MINUTES = 10;
+const MAX_TIMER_DELAY_MS = 60 * 60 * 1000;
+const RESUME_DRIFT_THRESHOLD_MS = 30_000;
 
 export interface ReminderNotification {
   readonly title: string;
@@ -28,37 +36,73 @@ export interface ReminderRunnerOptions {
   readonly store: SpaceStore;
   readonly logDir: string;
   readonly onNotify: (notification: ReminderNotification) => void;
+  readonly onPrefetch?: (reminder: DueReminder) => void;
   readonly getSettings?: () => ReminderSettings;
   readonly onMutedChange?: (mutedKeys: string[]) => void;
   readonly now?: () => Date;
   readonly graceMinutes?: number;
+  readonly resumeStartGraceMinutes?: number;
+  readonly prefetchLeadSeconds?: number;
+}
+
+export interface ReminderTickOptions {
+  readonly isResume?: boolean;
+  readonly forceReload?: boolean;
+}
+
+function getErrnoCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
 }
 
 export class ReminderRunner {
   private readonly store: SpaceStore;
   private readonly logStore: ReminderLogStore;
   private readonly onNotify: (notification: ReminderNotification) => void;
+  private readonly onPrefetch?: (reminder: DueReminder) => void;
   private readonly getSettings: () => ReminderSettings;
   private readonly onMutedChange?: (mutedKeys: string[]) => void;
   private readonly now: () => Date;
   private readonly graceMinutes?: number;
-  private timer: Cron | null = null;
+  private readonly resumeStartGraceMinutes: number;
+  private readonly prefetchLeadMs: number;
+  private readonly prefetchedKeys = new Set<string>();
+  private wakeTimer: NodeJS.Timeout | null = null;
+  private scheduledWakeMs: number | null = null;
+  private running = false;
   private ticking = false;
+  private pendingReschedule = false;
+  private pendingResume = false;
   private loaded = false;
+  private cachedState: SpaceStoreState | null = null;
+  private lastSpaceStamp: string | null = null;
+  public spaceReloadCount = 0;
 
   public constructor(options: ReminderRunnerOptions) {
     this.store = options.store;
     this.logStore = new ReminderLogStore(options.logDir);
     this.onNotify = options.onNotify;
+    this.onPrefetch = options.onPrefetch;
     this.getSettings = options.getSettings ?? (() => DEFAULT_REMINDER_SETTINGS);
     this.onMutedChange = options.onMutedChange;
     this.now = options.now ?? (() => new Date());
     this.graceMinutes = options.graceMinutes;
+    this.resumeStartGraceMinutes = Math.max(
+      this.graceMinutes ?? DEFAULT_GRACE_MINUTES,
+      Math.trunc(options.resumeStartGraceMinutes ?? DEFAULT_RESUME_START_GRACE_MINUTES),
+    );
+    this.prefetchLeadMs = Math.max(
+      0,
+      Math.trunc((options.prefetchLeadSeconds ?? DEFAULT_PREFETCH_LEAD_SECONDS) * 1000),
+    );
   }
 
   public async init(): Promise<void> {
     if (!this.loaded) {
-      await this.logStore.load();
+      await this.logStore.loadIfChanged();
       this.loaded = true;
     }
   }
@@ -75,47 +119,141 @@ export class ReminderRunner {
     }
     const keys = this.getMutedKeys();
     this.onMutedChange?.(keys);
+    if (this.running) {
+      void this.reschedule();
+    }
     return keys;
   }
 
   public start(): void {
-    if (this.timer) return;
-    this.timer = new Cron('* * * * *', () => {
-      void this.tick();
-    });
+    if (this.running) return;
+    this.running = true;
+    void this.reschedule();
   }
 
   public stop(): void {
-    if (!this.timer) return;
-    this.timer.stop();
-    this.timer = null;
+    this.running = false;
+    this.pendingReschedule = false;
+    this.pendingResume = false;
+    this.clearWakeTimer();
   }
 
-  public async tick(overrideNow?: Date): Promise<DueReminder[]> {
+  public invalidateCache(): void {
+    this.lastSpaceStamp = null;
+  }
+
+  public getNextScheduledWakeMs(): number | null {
+    return this.scheduledWakeMs;
+  }
+
+  public async reschedule(opts?: { readonly forceReload?: boolean }): Promise<void> {
+    if (opts?.forceReload) {
+      this.invalidateCache();
+    }
+    if (!this.running) return;
+    if (this.ticking) {
+      this.pendingReschedule = true;
+      return;
+    }
+    await this.runCycle(this.now(), { forceReload: opts?.forceReload });
+  }
+
+  public async onResume(overrideNow?: Date): Promise<void> {
+    this.invalidateCache();
+    const current = overrideNow ?? this.now();
+    if (this.ticking) {
+      this.pendingReschedule = true;
+      this.pendingResume = true;
+      return;
+    }
+    await this.runCycle(current, { isResume: true, forceReload: true });
+  }
+
+  public async tick(overrideNow?: Date, opts?: ReminderTickOptions): Promise<DueReminder[]> {
+    const current = overrideNow ?? this.now();
+    const due = await this.evaluateAndDispatch(current, opts);
+    if (this.running) {
+      await this.armNextTimer(current);
+    }
+    return due;
+  }
+
+  private clearWakeTimer(): void {
+    if (this.wakeTimer) {
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = null;
+    }
+    this.scheduledWakeMs = null;
+  }
+
+  private async loadSpaceState(forceReload = false): Promise<SpaceStoreState> {
+    let stamp: string | null = null;
+    try {
+      const st = await stat(this.store.statePath);
+      stamp = `${st.ino}:${st.mtimeMs}:${st.size}`;
+    } catch (err) {
+      if (getErrnoCode(err) !== 'ENOENT') throw err;
+    }
+    if (!forceReload && this.cachedState && stamp !== null && stamp === this.lastSpaceStamp) {
+      return this.cachedState;
+    }
+    const state = await this.store.loadState();
+    this.cachedState = state;
+    this.lastSpaceStamp = stamp;
+    this.spaceReloadCount += 1;
+    return state;
+  }
+
+  private async runCycle(current: Date, opts?: ReminderTickOptions): Promise<void> {
+    this.clearWakeTimer();
+    let isResume = Boolean(opts?.isResume);
+    let forceReload = Boolean(opts?.forceReload);
+    for (;;) {
+      this.pendingReschedule = false;
+      this.pendingResume = false;
+      const now = current;
+      await this.evaluateAndDispatch(now, { isResume, forceReload });
+      if (!this.running) return;
+      if (this.pendingReschedule) {
+        isResume = this.pendingResume;
+        forceReload = true;
+        current = this.now();
+        continue;
+      }
+      await this.armNextTimer(now);
+      return;
+    }
+  }
+
+  private async evaluateAndDispatch(
+    current: Date,
+    opts?: ReminderTickOptions,
+  ): Promise<DueReminder[]> {
     if (this.ticking) return [];
     this.ticking = true;
     try {
-      const current = overrideNow ?? this.now();
-      await this.logStore.load();
+      await this.logStore.loadIfChanged();
       this.loaded = true;
       const settings = this.getSettings();
-      const state = await this.store.loadState();
+      const state = await this.loadSpaceState(Boolean(opts?.forceReload));
       const tz = state.settings.timezone;
       const today = formatLocalDate(current, tz);
       const nowHHmm = formatLocalHHmm(current, tz);
       const sentKeys = this.logStore.getSentKeys();
       const mutedKeys = this.logStore.getMutedKeys();
+      const baseGrace = this.graceMinutes ?? DEFAULT_GRACE_MINUTES;
+      const startGrace = opts?.isResume ? this.resumeStartGraceMinutes : baseGrace;
 
       const due: DueReminder[] = [];
-      if (settings.enabled) {
+      if (settings.enabled && settings.leadMinutes.length > 0) {
         const plan = getOrCreateDayPlan(state, today);
-        const maxLead = settings.leadMinutes.length > 0 ? Math.max(...settings.leadMinutes) : 0;
+        const maxLead = Math.max(...settings.leadMinutes);
         const nowMin = parseTimeToMinutes(nowHHmm);
         const needsTomorrowLookahead = maxLead > 0 && nowMin + maxLead >= 24 * 60;
         const tomorrow = needsTomorrowLookahead ? shiftLocalDate(today, 1) : '';
         const tomorrowPlan = needsTomorrowLookahead ? state.days[tomorrow] : undefined;
 
-        if (settings.blocksEnabled && settings.leadMinutes.length > 0) {
+        if (settings.blocksEnabled) {
           due.push(
             ...evaluateDueReminders({
               plan,
@@ -123,7 +261,8 @@ export class ReminderRunner {
               leadMinutesList: settings.leadMinutes,
               sentKeys,
               mutedKeys,
-              graceMinutes: this.graceMinutes,
+              graceMinutes: baseGrace,
+              startGraceMinutes: startGrace,
             }),
           );
           if (tomorrowPlan && tomorrowPlan.blocks.length > 0) {
@@ -135,13 +274,14 @@ export class ReminderRunner {
                 leadMinutesList: settings.leadMinutes,
                 sentKeys,
                 mutedKeys,
-                graceMinutes: this.graceMinutes,
+                graceMinutes: baseGrace,
+                startGraceMinutes: startGrace,
               }),
             );
           }
         }
 
-        if (settings.calendarEnabled && settings.leadMinutes.length > 0) {
+        if (settings.calendarEnabled) {
           const nowMs = current.getTime();
           const seenOccurrences = new Set<string>();
           const pushCalendar = (date: string, events: typeof plan.calendarEvents) => {
@@ -153,10 +293,10 @@ export class ReminderRunner {
               leadMinutesList: settings.leadMinutes,
               sentKeys,
               mutedKeys,
-              graceMinutes: this.graceMinutes,
+              graceMinutes: baseGrace,
+              startGraceMinutes: startGrace,
             });
             for (const item of items) {
-              // Avoid double-firing if the same event spans midnight and sits in both day plans.
               const eventDedupe = `${item.event.id}:${item.event.startIso}`;
               if (seenOccurrences.has(eventDedupe)) continue;
               seenOccurrences.add(eventDedupe);
@@ -165,7 +305,6 @@ export class ReminderRunner {
           };
 
           pushCalendar(today, plan.calendarEvents);
-
           if (tomorrowPlan && tomorrowPlan.calendarEvents.length > 0) {
             pushCalendar(tomorrow, tomorrowPlan.calendarEvents);
           }
@@ -176,6 +315,7 @@ export class ReminderRunner {
       for (const reminder of due) {
         const formatted = formatReminderMessage(reminder);
         this.logStore.markSent(reminder.key, nowIso);
+        this.prefetchedKeys.delete(reminder.key);
         this.onNotify({
           title: formatted.title,
           body: formatted.body,
@@ -184,6 +324,12 @@ export class ReminderRunner {
       }
 
       const cutoff = shiftLocalDate(today, -DEFAULT_RETENTION_DAYS);
+      for (const key of [...this.prefetchedKeys]) {
+        const colon = key.indexOf(':');
+        if (colon !== -1 && key.slice(0, colon) < cutoff) {
+          this.prefetchedKeys.delete(key);
+        }
+      }
       const pruned = this.logStore.pruneOlderThan(cutoff);
       if (due.length > 0 || pruned > 0) {
         await this.logStore.save();
@@ -195,5 +341,71 @@ export class ReminderRunner {
     } finally {
       this.ticking = false;
     }
+  }
+
+  private async armNextTimer(current: Date): Promise<void> {
+    this.clearWakeTimer();
+    if (!this.running) return;
+    const settings = this.getSettings();
+    if (!settings.enabled || settings.leadMinutes.length === 0) {
+      return;
+    }
+
+    const state = this.cachedState ?? (await this.loadSpaceState());
+    const tz = state.settings.timezone;
+    const nowMs = current.getTime();
+    const today = formatLocalDate(current, tz);
+    const nowHHmm = formatLocalHHmm(current, tz);
+    const nowMin = parseTimeToMinutes(nowHHmm);
+    const tomorrow = shiftLocalDate(today, 1);
+    const todayPlan = getOrCreateDayPlan(state, today);
+    const tomorrowPlan = state.days[tomorrow];
+
+    const wake = findNextReminderWake({
+      today,
+      todayPlan,
+      tomorrow,
+      tomorrowPlan,
+      nowMs,
+      nowHHmm,
+      timezone: tz,
+      leadMinutesList: settings.leadMinutes,
+      blocksEnabled: settings.blocksEnabled,
+      calendarEnabled: settings.calendarEnabled,
+      sentKeys: this.logStore.getSentKeys(),
+      mutedKeys: this.logStore.getMutedKeys(),
+      prefetchedKeys: this.prefetchedKeys,
+      prefetchLeadMs: this.onPrefetch && settings.speechMode === 'llm' ? this.prefetchLeadMs : 0,
+    });
+
+    for (const item of wake.duePrefetch) {
+      if (this.prefetchedKeys.has(item.key)) continue;
+      this.prefetchedKeys.add(item.key);
+      this.onPrefetch?.(item);
+    }
+
+    const nowMinuteStartMs = nowMs - (nowMs % 60_000);
+    const nextMidnightMs = nowMinuteStartMs + (1440 - nowMin) * 60_000 + 1_000;
+    let targetMs = Math.min(nextMidnightMs, nowMs + MAX_TIMER_DELAY_MS);
+    if (wake.nextDueMs !== null && wake.nextDueMs < targetMs) {
+      targetMs = wake.nextDueMs;
+    }
+    if (wake.nextPrefetchAtMs !== null && wake.nextPrefetchAtMs < targetMs) {
+      targetMs = wake.nextPrefetchAtMs;
+    }
+
+    const delayMs = Math.max(50, targetMs - nowMs);
+    const expectedWakeMs = nowMs + delayMs;
+    this.scheduledWakeMs = expectedWakeMs;
+    this.wakeTimer = setTimeout(() => {
+      const expected = this.scheduledWakeMs;
+      this.wakeTimer = null;
+      this.scheduledWakeMs = null;
+      if (!this.running) return;
+      const actualNow = this.now();
+      const drifted = expected !== null && actualNow.getTime() - expected > RESUME_DRIFT_THRESHOLD_MS;
+      void this.runCycle(actualNow, { isResume: drifted, forceReload: drifted });
+    }, delayMs);
+    this.wakeTimer.unref?.();
   }
 }

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { hasJapaneseText, stripIrodoriTags, type IrodoriProcessStatus, type TtsProvider } from '@antigravity-space/shared';
 import {
   stripMemorySummaryForUi,
@@ -8,6 +9,7 @@ import { RefreshIcon } from '../space/Icons.js';
 
 export interface SpeechBubbleProps {
   readonly bubble: CompanionBubbleState;
+  readonly visible?: boolean;
   readonly phase: CompanionTurnPhase;
   readonly showSubtitles: boolean;
   readonly muted: boolean;
@@ -19,10 +21,12 @@ export interface SpeechBubbleProps {
   readonly onReplay: () => void;
   readonly onToggleMute: () => void;
   readonly onOpenVoiceSettings?: () => void;
+  readonly onHoverChange?: (hovered: boolean) => void;
 }
 
 export function SpeechBubble({
   bubble,
+  visible = true,
   phase,
   showSubtitles,
   muted,
@@ -34,7 +38,16 @@ export function SpeechBubble({
   onReplay,
   onToggleMute,
   onOpenVoiceSettings,
+  onHoverChange,
 }: SpeechBubbleProps) {
+  useEffect(() => {
+    if (!visible) {
+      onHoverChange?.(false);
+    }
+  }, [visible, onHoverChange]);
+
+  useEffect(() => () => onHoverChange?.(false), [onHoverChange]);
+
   const spoken = stripIrodoriTags(stripMemorySummaryForUi(bubble.spokenPreview));
   const subtitle = stripMemorySummaryForUi(bubble.displayText);
   const hasDistinctSubtitle =
@@ -47,7 +60,7 @@ export function SpeechBubble({
     hasJapaneseText(bubble.spokenRaw || spoken || subtitle) &&
     phase !== 'thinking';
 
-  if (!primaryLine && phase !== 'thinking' && !companionError) {
+  if (!visible || (!primaryLine && phase !== 'thinking' && !companionError)) {
     return null;
   }
 
@@ -57,6 +70,8 @@ export function SpeechBubble({
       role="status"
       aria-live="polite"
       data-testid="speech-bubble"
+      onMouseEnter={() => onHoverChange?.(true)}
+      onMouseLeave={() => onHoverChange?.(false)}
     >
       <div className="speech-bubble-content">
         {companionError ? (

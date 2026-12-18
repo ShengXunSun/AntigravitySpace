@@ -432,6 +432,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           <div className="stage-bubble-anchor">
             <SpeechBubble
               bubble={c.companionBubble}
+              visible={c.companionBubbleVisible}
               phase={c.companionTurnPhase}
               showSubtitles={c.settings.stage.showSubtitles}
               muted={c.settings.voice.muted}
@@ -443,6 +444,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               onReplay={c.replayCompanionBubble}
               onToggleMute={c.toggleMute}
               onOpenVoiceSettings={() => setActiveTool('tweaks')}
+              onHoverChange={c.setCompanionBubblePaused}
             />
           </div>
 

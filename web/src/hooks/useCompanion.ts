@@ -252,6 +252,8 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
   },
 };
 
+export const COMPANION_BUBBLE_AUTO_HIDE_MS = 5_000;
+
 export const EMPTY_BUBBLE: CompanionBubbleState = {
   turnId: '',
   spokenPreview: '',
@@ -449,6 +451,7 @@ export interface CompanionController {
   readonly mouthProfileHint: string;
   readonly companionState: CompanionStateSnapshot | null;
   readonly companionBubble: CompanionBubbleState;
+  readonly companionBubbleVisible: boolean;
   readonly companionError: string | null;
 
   readonly gakumasCatalog: readonly GakumasIdolOption[];
@@ -495,6 +498,7 @@ export interface CompanionController {
   sendCompanionPrompt(text: string): void;
   cancelCompanion(): void;
   replayCompanionBubble(): void;
+  setCompanionBubblePaused(paused: boolean): void;
   replayCompanionText(
     text: string,
     opts?: { readonly cardId?: string; readonly mood?: AvatarMood },
@@ -637,6 +641,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [mouthProfileHint, setMouthProfileHint] = useState<string>('');
   const [companionState, setCompanionState] = useState<CompanionStateSnapshot | null>(null);
   const [companionBubble, setCompanionBubble] = useState<CompanionBubbleState>(EMPTY_BUBBLE);
+  const [hiddenBubble, setHiddenBubble] = useState<CompanionBubbleState | null>(null);
+  const [companionBubblePaused, setCompanionBubblePaused] = useState(false);
   const [companionError, setCompanionError] = useState<string | null>(null);
 
   const [gakumasCatalog, setGakumasCatalog] = useState<readonly GakumasIdolOption[]>([]);
@@ -921,6 +927,48 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       }
     };
   }, [ttsConfig.provider, flushDeferredToasts]);
+
+  const hasCompanionBubbleText = Boolean(
+    stripIrodoriTags(stripMemorySummaryForUi(companionBubble.spokenPreview)) ||
+      stripMemorySummaryForUi(companionBubble.displayText),
+  );
+  const companionBubbleVisible =
+    companionTurnPhase === 'thinking' ||
+    companionError !== null ||
+    (hasCompanionBubbleText && companionBubble !== hiddenBubble);
+
+  useEffect(() => {
+    if (
+      companionTurnPhase !== 'idle' ||
+      companionError !== null ||
+      companionBubblePaused ||
+      !hasCompanionBubbleText ||
+      companionBubble === hiddenBubble ||
+      companionActiveTurnRef.current !== null ||
+      (voiceRef.current?.isBusy() ?? false)
+    ) {
+      return;
+    }
+    const targetBubble = companionBubble;
+    const timer = window.setTimeout(() => {
+      if (
+        companionActiveTurnRef.current !== null ||
+        (voiceRef.current?.isBusy() ?? false) ||
+        companionBubbleRef.current !== targetBubble
+      ) {
+        return;
+      }
+      setHiddenBubble(targetBubble);
+    }, COMPANION_BUBBLE_AUTO_HIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    companionBubble,
+    companionBubblePaused,
+    companionError,
+    companionTurnPhase,
+    hasCompanionBubbleText,
+    hiddenBubble,
+  ]);
 
   useEffect(() => {
     try {
@@ -1886,6 +1934,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         : '';
     if (!text) return;
     if (!ttsConfigRef.current.voice.trim()) return;
+    setHiddenBubble(null);
     voiceRef.current?.interrupt();
     voiceRef.current?.enqueue({
       text,
@@ -2652,6 +2701,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     mouthProfileHint,
     companionState,
     companionBubble,
+    companionBubbleVisible,
     companionError,
     gakumasCatalog,
     rendererFallbackReason,
@@ -2689,6 +2739,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     sendCompanionPrompt,
     cancelCompanion,
     replayCompanionBubble,
+    setCompanionBubblePaused,
     replayCompanionText,
     saveCard,
     selectCard,

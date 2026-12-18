@@ -4,10 +4,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import {
   DEFAULT_REMINDER_SETTINGS,
   ServerEventSchema,
+  makeBlockOccurrenceKey,
   makeCalendarOccurrenceKey,
 } from '@antigravity-space/shared';
 import { App } from '../src/App.js';
-import { CalendarCard } from '../src/components/space/CalendarCard.js';
+import { RemindersCard } from '../src/components/space/RemindersCard.js';
 import type { VoiceOutput } from '../src/audio/VoiceOutput.js';
 
 class MockWebSocket {
@@ -50,7 +51,7 @@ function createSpyVoice(): VoiceOutput & { enqueue: ReturnType<typeof vi.fn> } {
   };
 }
 
-describe('Calendar reminder UI', () => {
+describe('Reminder UI and sync', () => {
   beforeEach(() => {
     MockWebSocket.instances = [];
     localStorage.clear();
@@ -70,23 +71,24 @@ describe('Calendar reminder UI', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows Keep reminding, Stop reminders, Undo, and enqueues voice for voiced idols', () => {
+  it('keeps inline Undo on in-app Stop reminders and emits space_dismiss_reminder on Keep reminding', () => {
     const voice = createSpyVoice();
     render(<App companionOptions={{ createVoiceOutput: () => voice }} />);
     const ws = MockWebSocket.instances[0]!;
+    const key = '2026-12-18:gcal:raid:m30:2026-12-18T20:00:00Z';
     const occKey = makeCalendarOccurrenceKey('2026-12-18', 'raid', '2026-12-18T20:00:00Z');
 
     act(() => {
       ws.emit({
         kind: 'space_reminder_fired',
-        key: '2026-12-18:gcal:raid:m30:2026-12-18T20:00:00Z',
+        key,
         occurrenceKey: occKey,
         source: 'calendar',
         eventTitle: 'WoW raid',
         minutesUntilStart: 30,
         remainingLeadMinutes: [15, 0],
-        title: 'In 30m: WoW raid',
-        body: '20:00-22:00',
+        title: 'In 30 min: WoW raid',
+        body: '20:00 to 22:00',
         firedAt: '2026-12-18T19:30:00Z',
         spokenText: '[cheerful, animated] ねぇねぇプロデューサー！あと30分でレイドだよ？',
         subtitle: 'プロデューサー, "WoW raid" starts in 30 minutes.',
@@ -97,7 +99,7 @@ describe('Calendar reminder UI', () => {
     });
 
     expect(voice.enqueue).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('In 30m: WoW raid')).not.toBeNull();
+    expect(screen.getByText('In 30 min: WoW raid')).not.toBeNull();
     expect(screen.getByText('Next: 15m, at start')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop reminders' }));
@@ -116,7 +118,52 @@ describe('Calendar reminder UI', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep reminding' }));
-    expect(screen.queryByText('In 30m: WoW raid')).toBeNull();
+    expect(screen.queryByText('In 30 min: WoW raid')).toBeNull();
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({
+      kind: 'space_dismiss_reminder',
+      key,
+      occurrenceKey: occKey,
+    });
+  });
+
+  it('removes the in-app toast immediately when space_reminder_dismissed arrives from Windows', () => {
+    const voice = createSpyVoice();
+    render(<App companionOptions={{ createVoiceOutput: () => voice }} />);
+    const ws = MockWebSocket.instances[0]!;
+    const key = '2026-12-18:gcal:raid:m30:2026-12-18T20:00:00Z';
+    const occKey = makeCalendarOccurrenceKey('2026-12-18', 'raid', '2026-12-18T20:00:00Z');
+
+    act(() => {
+      ws.emit({
+        kind: 'space_reminder_fired',
+        key,
+        occurrenceKey: occKey,
+        remainingLeadMinutes: [15, 0],
+        title: 'In 30 min: WoW raid',
+        body: '20:00 to 22:00',
+        firedAt: '2026-12-18T19:30:00Z',
+      });
+    });
+    expect(screen.getByText('In 30 min: WoW raid')).not.toBeNull();
+
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_dismissed',
+          key,
+          occurrenceKey: occKey,
+          reason: 'mute',
+        }),
+      );
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'space_reminder_state',
+          settings: DEFAULT_REMINDER_SETTINGS,
+          mutedKeys: [occKey],
+        }),
+      );
+    });
+    expect(screen.queryByText('In 30 min: WoW raid')).toBeNull();
   });
 
   it('hides Stop reminders on final 0m reminder and keeps unvoiced nasr silent', () => {
@@ -175,9 +222,6 @@ describe('Calendar reminder UI', () => {
 
     act(() => {
       ws.emit(nasrStateEvent);
-    });
-
-    act(() => {
       ws.emit({
         kind: 'space_reminder_fired',
         key: '2026-12-18:gcal:raid:m0:2026-12-18T20:00:00Z',
@@ -187,7 +231,7 @@ describe('Calendar reminder UI', () => {
         minutesUntilStart: 0,
         remainingLeadMinutes: [],
         title: 'Now: WoW raid',
-        body: '20:00-22:00',
+        body: '20:00 to 22:00',
         firedAt: '2026-12-18T20:00:00Z',
         spokenText: '[excited, energetic] プロデューサーくん、お時間ですよー！',
         subtitle: 'プロデューサーくん, "WoW raid" is starting now.',
@@ -202,45 +246,65 @@ describe('Calendar reminder UI', () => {
     expect(screen.queryByRole('button', { name: 'Stop reminders' })).toBeNull();
   });
 
-  it('toggles CalendarCard reminder settings, test reminder, and per-event mute/resume', () => {
+  it('renders standalone RemindersCard with shared controls and unified Schedule plus Calendar queue', () => {
     const onSave = vi.fn();
     const onMute = vi.fn();
     const onTest = vi.fn();
-    const occKey = makeCalendarOccurrenceKey('2026-12-18', 'ev1', '2026-12-18T20:00:00Z');
+    const calKey = makeCalendarOccurrenceKey('2026-12-18', 'ev1', '2026-12-18T20:00:00Z');
+    const blkKey = makeBlockOccurrenceKey('2026-12-18', 'blk1', '18:30');
 
-    const { rerender } = render(
-      <CalendarCard
-        date="2026-12-18"
-        events={[
-          {
-            id: 'ev1',
-            summary: 'WoW raid',
-            startIso: '2026-12-18T20:00:00Z',
-            endIso: '2026-12-18T22:00:00Z',
-            allDay: false,
-            location: '',
-            htmlLink: '',
-          },
-        ]}
-        syncedAt="2026-12-18T12:00:00Z"
-        timezone="UTC"
-        conflicts={[]}
-        blocks={[]}
-        canSendMessage
-        reminderSettings={DEFAULT_REMINDER_SETTINGS}
-        mutedReminderKeys={[]}
-        activeShortName="Asari-sensei"
-        hasVoiceSample={false}
-        onSaveReminderSettings={onSave}
-        onSetReminderMuted={onMute}
-        onSendTestReminder={onTest}
-        onOpenLink={async () => {}}
-        onSyncCalendar={() => {}}
-      />,
-    );
+    const baseProps = {
+      date: '2026-12-18',
+      timezone: 'UTC',
+      blocks: [
+        {
+          id: 'blk1',
+          startTime: '18:30',
+          endTime: '19:00',
+          title: 'Prep notes',
+          instruction: '',
+          status: 'planned' as const,
+          goalId: null,
+          remindLeadMinutes: 10 as const,
+          triggerAgentCheckIn: false,
+        },
+        {
+          id: 'blk-done',
+          startTime: '10:00',
+          endTime: '10:30',
+          title: 'Finished task',
+          instruction: '',
+          status: 'done' as const,
+          goalId: null,
+          remindLeadMinutes: 10 as const,
+          triggerAgentCheckIn: false,
+        },
+      ],
+      events: [
+        {
+          id: 'ev1',
+          summary: 'WoW raid',
+          startIso: '2026-12-18T20:00:00Z',
+          endIso: '2026-12-18T22:00:00Z',
+          allDay: false,
+          location: '',
+          htmlLink: '',
+        },
+      ],
+      settings: DEFAULT_REMINDER_SETTINGS,
+      activeShortName: 'Asari-sensei',
+      hasVoiceSample: false,
+      onSaveSettings: onSave,
+      onSetMuted: onMute,
+      onSendTest: onTest,
+    };
 
-    fireEvent.click(screen.getByRole('button', { name: /^Reminders/i }));
+    const { rerender } = render(<RemindersCard {...baseProps} mutedKeys={[]} />);
+
     expect(screen.getByText(/Asari-sensei has no voice sample/i)).not.toBeNull();
+    expect(screen.getByText('Prep notes')).not.toBeNull();
+    expect(screen.getByText('WoW raid')).not.toBeNull();
+    expect(screen.queryByText('Finished task')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '10m' }));
     expect(onSave).toHaveBeenCalledWith({ leadMinutes: [30, 15, 10, 0] });
@@ -251,39 +315,14 @@ describe('Calendar reminder UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send test reminder' }));
     expect(onTest).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reminders for Prep notes' }));
+    expect(onMute).toHaveBeenCalledWith(blkKey, true);
+
     fireEvent.click(screen.getByRole('button', { name: 'Stop reminders for WoW raid' }));
-    expect(onMute).toHaveBeenCalledWith(occKey, true);
+    expect(onMute).toHaveBeenCalledWith(calKey, true);
 
-    rerender(
-      <CalendarCard
-        date="2026-12-18"
-        events={[
-          {
-            id: 'ev1',
-            summary: 'WoW raid',
-            startIso: '2026-12-18T20:00:00Z',
-            endIso: '2026-12-18T22:00:00Z',
-            allDay: false,
-            location: '',
-            htmlLink: '',
-          },
-        ]}
-        syncedAt="2026-12-18T12:00:00Z"
-        timezone="UTC"
-        conflicts={[]}
-        blocks={[]}
-        canSendMessage
-        reminderSettings={DEFAULT_REMINDER_SETTINGS}
-        mutedReminderKeys={[occKey]}
-        onSaveReminderSettings={onSave}
-        onSetReminderMuted={onMute}
-        onSendTestReminder={onTest}
-        onOpenLink={async () => {}}
-        onSyncCalendar={() => {}}
-      />,
-    );
-
+    rerender(<RemindersCard {...baseProps} mutedKeys={[calKey]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Resume reminders for WoW raid' }));
-    expect(onMute).toHaveBeenCalledWith(occKey, false);
+    expect(onMute).toHaveBeenCalledWith(calKey, false);
   });
 });

@@ -435,6 +435,8 @@ export function WidgetIcon({
       return <ListBlocksIcon size={size} className={className} />;
     case 'calendar':
       return <CalendarIcon size={size} className={className} />;
+    case 'reminders':
+      return <BellIcon size={size} className={className} />;
     case 'news':
       return <NewspaperIcon size={size} className={className} />;
     default: {

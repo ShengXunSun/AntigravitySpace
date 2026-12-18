@@ -683,6 +683,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const autoRefreshedSpaceRef = useRef(false);
   const deferredToastsRef = useRef<Array<LoopToast & { announceAudio: boolean }>>([]);
   const pendingReminderSpeechRef = useRef<PendingReminderSpeech[]>([]);
+  const reminderToastsRef = useRef<ReminderToast[]>(reminderToasts);
   const loadedRunIdsRef = useRef(new Set<string>());
   const fetchAutomationRunsRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   const lastQuipIdxRef = useRef<Record<AvatarClickZone, number>>({ head: -1, body: -1 });
@@ -702,6 +703,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   companionBubbleRef.current = companionBubble;
   companionStateRef.current = companionState;
   spaceSnapshotRef.current = spaceSnapshot;
+  reminderToastsRef.current = reminderToasts;
   ttsConfigRef.current = ttsConfig;
   ttsVoicesRef.current = ttsVoices;
   ttsProcessStateRef.current = ttsProcess?.state ?? null;
@@ -1426,6 +1428,18 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
             const waiters = pendingGeocodeRef.current.get(key) ?? [];
             pendingGeocodeRef.current.delete(key);
             for (const resolve of waiters) resolve(event.results);
+            break;
+          }
+
+          case 'space_reminder_dismissed': {
+            if (!event.key && !event.occurrenceKey) break;
+            setReminderToasts((prev) =>
+              prev.filter((r) => {
+                if (event.key && r.key === event.key) return false;
+                if (event.occurrenceKey && r.occurrenceKey === event.occurrenceKey) return false;
+                return true;
+              }),
+            );
             break;
           }
 
@@ -2210,9 +2224,21 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     sendCommand({ kind: 'space_import_legacy' });
   }, [sendCommand]);
 
-  const dismissReminderToast = useCallback((key: string) => {
-    setReminderToasts((prev) => prev.filter((r) => r.key !== key));
-  }, []);
+  const dismissReminderToast = useCallback(
+    (key: string) => {
+      const target = reminderToastsRef.current.find((r) => r.key === key);
+      const occurrenceKey = target?.occurrenceKey;
+      setReminderToasts((prev) =>
+        prev.filter((r) => r.key !== key && (!occurrenceKey || r.occurrenceKey !== occurrenceKey)),
+      );
+      sendCommand({
+        kind: 'space_dismiss_reminder',
+        key,
+        ...(occurrenceKey ? { occurrenceKey } : {}),
+      });
+    },
+    [sendCommand],
+  );
 
   const saveReminderSettings = useCallback(
     (patch: Partial<ReminderSettings>) => {

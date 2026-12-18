@@ -18,6 +18,7 @@ import {
   makeCalendarOccurrenceKey,
   type CliPluginSummary,
   type PlanQuota,
+  type ReminderDismissReason,
   type ReminderSettings,
   type ServerEvent,
   type SessionSummary,
@@ -86,6 +87,11 @@ export interface ReminderNotifyPayload {
   readonly isTest: boolean;
 }
 
+export interface ReminderDismissTarget {
+  readonly key?: string;
+  readonly occurrenceKey?: string;
+}
+
 export interface BridgeServerOptions {
   readonly port: number;
   readonly cwd: string;
@@ -94,6 +100,7 @@ export interface BridgeServerOptions {
   readonly secretBox?: SecretBox;
   readonly allowDevOrigin?: boolean;
   readonly onReminderNotify?: (notification: ReminderNotifyPayload) => void;
+  readonly onReminderDismiss?: (target: ReminderDismissTarget) => void;
   readonly acpSpawner?: AcpSpawner;
   readonly companionAcpSpawner?: AcpSpawner;
   readonly gakumasExtraReadRoots?: readonly string[];
@@ -105,6 +112,7 @@ export interface RunningBridge {
   readonly port: number;
   readonly url: string;
   setReminderMuted(occurrenceKey: string, muted: boolean): Promise<void>;
+  dismissReminder(target: ReminderDismissTarget & { readonly reason: ReminderDismissReason }): void;
   close(): Promise<void>;
   forceStopSync(): void;
 }
@@ -1282,6 +1290,23 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
           }
           case 'space_set_reminder_muted':
             await reminderRunner.setMuted(cmd.occurrenceKey, cmd.muted);
+            if (cmd.muted) {
+              options.onReminderDismiss?.({ occurrenceKey: cmd.occurrenceKey });
+            }
+            break;
+          case 'space_dismiss_reminder':
+            if (cmd.key || cmd.occurrenceKey) {
+              options.onReminderDismiss?.({
+                key: cmd.key,
+                occurrenceKey: cmd.occurrenceKey,
+              });
+              broadcast({
+                kind: 'space_reminder_dismissed',
+                ...(cmd.key ? { key: cmd.key } : {}),
+                ...(cmd.occurrenceKey ? { occurrenceKey: cmd.occurrenceKey } : {}),
+                reason: 'dismiss',
+              });
+            }
             break;
           case 'space_test_reminder': {
             const settings = reminderSettingsStore.get();
@@ -1360,6 +1385,15 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     url,
     async setReminderMuted(occurrenceKey: string, muted: boolean): Promise<void> {
       await reminderRunner.setMuted(occurrenceKey, muted);
+    },
+    dismissReminder(target): void {
+      if (!target.key && !target.occurrenceKey) return;
+      broadcast({
+        kind: 'space_reminder_dismissed',
+        ...(target.key ? { key: target.key } : {}),
+        ...(target.occurrenceKey ? { occurrenceKey: target.occurrenceKey } : {}),
+        reason: target.reason,
+      });
     },
     async close(): Promise<void> {
       if (closed) return;

@@ -8,6 +8,7 @@ import {
   IDOL_ROSTER,
   getAllowedCuesForIdol,
   hasJapaneseText,
+  makeBlockOccurrenceKey,
   makeCalendarOccurrenceKey,
   stripIrodoriTags,
 } from '@antigravity-space/shared';
@@ -16,7 +17,10 @@ import {
   generateReminderSpeech,
 } from '../src/companion/reminderSpeech.js';
 import { createDefaultIdolCard } from '../src/companion/idolCards.js';
-import type { DueCalendarReminder } from '../src/scheduler/evaluator.js';
+import {
+  evaluateDueReminders,
+  type DueCalendarReminder,
+} from '../src/scheduler/evaluator.js';
 import { ReminderRunner } from '../src/scheduler/reminderRunner.js';
 import { ReminderSettingsStore } from '../src/scheduler/reminderSettingsStore.js';
 
@@ -86,23 +90,72 @@ describe('ReminderRunner', () => {
       const runner1 = new ReminderRunner({
         store,
         logDir,
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [5, 0] }),
         onNotify: ({ reminder }) => fired.push(reminder.key),
       });
       await runner1.tick(new Date('2026-12-17T14:55:00Z'));
       await runner1.tick(new Date('2026-12-17T14:56:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:lead']);
+      expect(fired).toEqual(['2026-12-17:blk1:m5']);
 
       // Simulate restart with a fresh runner reading persisted reminder-log.json.
       const runner2 = new ReminderRunner({
         store,
         logDir,
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [5, 0] }),
         onNotify: ({ reminder }) => fired.push(reminder.key),
       });
       await runner2.tick(new Date('2026-12-17T14:56:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:lead']);
+      expect(fired).toEqual(['2026-12-17:blk1:m5']);
 
       await runner2.tick(new Date('2026-12-17T15:00:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:lead', '2026-12-17:blk1:start']);
+      expect(fired).toEqual(['2026-12-17:blk1:m5', '2026-12-17:blk1:start']);
+
+      // Legacy evaluator call without leadMinutesList keeps the :lead key contract.
+      const state = await store.loadState();
+      const legacy = evaluateDueReminders({
+        plan: state.days['2026-12-17']!,
+        nowHHmm: '14:55',
+        sentKeys: new Set(),
+      });
+      expect(legacy.map((r) => r.key)).toEqual(['2026-12-17:blk1:lead']);
+    }),
+  );
+
+  it(
+    'applies shared timing pills to planned schedule blocks across midnight and respects mute',
+    withTempDir(async (dir) => {
+      const store = new SpaceStore(dir);
+      const logDir = join(dir, 'reminders');
+      const fired: Array<{ lead: number; remaining: readonly number[] }> = [];
+
+      await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+      await store.mutate({
+        kind: 'upsert_block',
+        date: '2026-12-19',
+        block: {
+          id: 'blk-late',
+          startTime: '00:10',
+          endTime: '00:40',
+          title: 'Late deploy',
+          remindLeadMinutes: 10,
+        },
+      });
+
+      const runner = new ReminderRunner({
+        store,
+        logDir,
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 15, 0] }),
+        onNotify: ({ reminder }) =>
+          fired.push({ lead: reminder.leadMinutes, remaining: reminder.remainingLeadMinutes }),
+      });
+
+      await runner.tick(new Date('2026-12-18T23:40:00Z'));
+      expect(fired).toEqual([{ lead: 30, remaining: [15, 0] }]);
+
+      await runner.setMuted(makeBlockOccurrenceKey('2026-12-19', 'blk-late', '00:10'), true);
+      await runner.tick(new Date('2026-12-18T23:55:00Z'));
+      await runner.tick(new Date('2026-12-19T00:10:00Z'));
+      expect(fired).toHaveLength(1);
     }),
   );
 

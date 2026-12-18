@@ -6,6 +6,7 @@ import {
   SpaceDomainError,
   SpaceStore,
   createDefaultCache,
+  createDefaultState,
   resolveDefaultDataDir,
 } from '@daily-space/core';
 
@@ -177,5 +178,24 @@ describe('SpaceStore', () => {
     await writeFile(store.cachePath, 'not-json', 'utf8');
     expect(await store.loadCache()).toEqual(createDefaultCache());
     expect((await readdir(tempRoot)).some((name) => name.includes('corrupt'))).toBe(false);
+  });
+
+  it('appends the reminders widget when loading an older 6-widget spaces.json without resetting it', async () => {
+    const store = new SpaceStore(tempRoot);
+    const legacy = createDefaultState();
+    const withoutReminders = {
+      ...legacy,
+      profiles: legacy.profiles.map((p) => ({
+        ...p,
+        widgets: p.widgets.filter((w) => w.id !== 'reminders'),
+      })),
+    };
+    await writeFile(store.statePath, JSON.stringify(withoutReminders, null, 2), 'utf8');
+
+    const loaded = await store.loadState();
+    expect((await readdir(tempRoot)).some((name) => name.includes('corrupt'))).toBe(false);
+    for (const profile of loaded.profiles) {
+      expect(profile.widgets.some((w) => w.id === 'reminders' && w.enabled)).toBe(true);
+    }
   });
 });

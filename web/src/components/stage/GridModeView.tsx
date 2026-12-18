@@ -17,6 +17,7 @@ import {
   SlidersIcon,
 } from '../space/Icons.js';
 import { NewsCard } from '../space/NewsCard.js';
+import { RemindersCard, formatReminderSummary } from '../space/RemindersCard.js';
 import { ScheduleCard } from '../space/ScheduleCard.js';
 import { WeatherCard } from '../space/WeatherCard.js';
 
@@ -132,6 +133,13 @@ export function GridModeView({
             goals={snapshot.plan.goals}
             conflicts={snapshot.conflicts}
             defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
+            reminderSummary={
+              reminderSettings
+                ? reminderSettings.blocksEnabled
+                  ? formatReminderSummary(reminderSettings)
+                  : 'Off'
+                : undefined
+            }
             mutedReminderKeys={mutedReminderKeys}
             onSetReminderMuted={onSetReminderMuted}
             onMutate={onMutate}
@@ -147,17 +155,28 @@ export function GridModeView({
             conflicts={snapshot.conflicts}
             blocks={snapshot.plan.blocks}
             canSendMessage={canSyncCalendar}
-            reminderSettings={reminderSettings}
             mutedReminderKeys={mutedReminderKeys}
-            activeShortName={activeShortName}
-            hasVoiceSample={hasVoiceSample}
-            onSaveReminderSettings={onSaveReminderSettings}
             onSetReminderMuted={onSetReminderMuted}
-            onSendTestReminder={onSendTestReminder}
             onOpenLink={onOpenLink}
             onSyncCalendar={onSyncCalendar}
           />
         );
+      case 'reminders':
+        return reminderSettings && onSaveReminderSettings && onSetReminderMuted && onSendTestReminder ? (
+          <RemindersCard
+            date={snapshot.date}
+            timezone={snapshot.settings.timezone}
+            blocks={snapshot.plan.blocks}
+            events={snapshot.plan.calendarEvents}
+            settings={reminderSettings}
+            mutedKeys={mutedReminderKeys ?? []}
+            activeShortName={activeShortName}
+            hasVoiceSample={hasVoiceSample}
+            onSaveSettings={onSaveReminderSettings}
+            onSetMuted={onSetReminderMuted}
+            onSendTest={onSendTestReminder}
+          />
+        ) : null;
       case 'news':
         return (
           <NewsCard

@@ -1,6 +1,7 @@
 export {
   startBridgeServer,
   type BridgeServerOptions,
+  type ReminderDismissTarget,
   type ReminderNotifyPayload,
   type RunningBridge,
 } from './ws/gateway.js';

@@ -1,10 +1,11 @@
 import { app, BrowserWindow, ipcMain, Notification, safeStorage, shell } from 'electron';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   startBridgeServer,
+  type ReminderDismissTarget,
   type ReminderNotifyPayload,
   type RunningBridge,
   type SecretBox,
@@ -74,12 +75,19 @@ let shuttingDown = false;
 let cachedIconDataUrl: string | null | undefined;
 
 interface ReminderTokenEntry {
+  readonly key: string;
   readonly occurrenceKey: string;
   readonly expiresAt: number;
 }
 
+interface ActiveNativeNotification {
+  readonly key: string;
+  readonly occurrenceKey: string;
+  readonly notification: Notification;
+}
+
 const pendingReminderTokens = new Map<string, ReminderTokenEntry>();
-const activeNotifications = new Map<string, Notification>();
+const activeNotifications = new Map<string, ActiveNativeNotification>();
 
 function escapeXml(value: string): string {
   return value
@@ -157,12 +165,38 @@ function closeActiveToast(occurrenceKey: string): void {
   if (existing) {
     activeNotifications.delete(occurrenceKey);
     try {
-      existing.close();
+      existing.notification.close();
     } catch {
       // Ignore notification already closed
     }
   }
   closeFallbackToastByOccurrence(occurrenceKey);
+}
+
+function closeReminderByTarget(target: ReminderDismissTarget): void {
+  const occKeys = new Set<string>();
+  if (target.occurrenceKey) {
+    occKeys.add(target.occurrenceKey);
+  }
+  if (target.key) {
+    for (const [occKey, entry] of activeNotifications.entries()) {
+      if (entry.key === target.key) occKeys.add(occKey);
+    }
+    for (const entry of pendingReminderTokens.values()) {
+      if (entry.key === target.key) occKeys.add(entry.occurrenceKey);
+    }
+  }
+  for (const occKey of occKeys) {
+    closeActiveToast(occKey);
+  }
+  for (const [token, entry] of pendingReminderTokens.entries()) {
+    if (
+      (target.key && entry.key === target.key) ||
+      (target.occurrenceKey && entry.occurrenceKey === target.occurrenceKey)
+    ) {
+      pendingReminderTokens.delete(token);
+    }
+  }
 }
 
 function handleReminderAction(action: string, token: string): void {
@@ -172,22 +206,37 @@ function handleReminderAction(action: string, token: string): void {
     if (!entry) return;
     pendingReminderTokens.delete(token);
     closeActiveToast(entry.occurrenceKey);
+    // Broadcast dismiss before mute state so the in-app toast disappears without flickering.
+    bridge?.dismissReminder({
+      key: entry.key,
+      occurrenceKey: entry.occurrenceKey,
+      reason: 'mute',
+    });
     void bridge?.setReminderMuted(entry.occurrenceKey, true).catch((err: unknown) => {
       process.stderr.write(`Failed to mute reminder: ${String(err)}\n`);
     });
     return;
   }
   if (action === 'dismiss') {
-    if (entry) {
-      pendingReminderTokens.delete(token);
-      closeActiveToast(entry.occurrenceKey);
-    }
+    if (!entry) return;
+    pendingReminderTokens.delete(token);
+    closeActiveToast(entry.occurrenceKey);
+    bridge?.dismissReminder({
+      key: entry.key,
+      occurrenceKey: entry.occurrenceKey,
+      reason: 'dismiss',
+    });
     return;
   }
   if (action === 'open') {
     if (entry) {
       pendingReminderTokens.delete(token);
       closeActiveToast(entry.occurrenceKey);
+      bridge?.dismissReminder({
+        key: entry.key,
+        occurrenceKey: entry.occurrenceKey,
+        reason: 'open',
+      });
     }
     focusMainWindow();
   }
@@ -250,6 +299,7 @@ function buildWindowsToastXml(
   iconPath: string | null,
 ): string {
   const openUrl = `${PROTOCOL_SCHEME}://reminder?action=open&token=${encodeURIComponent(token)}`;
+  const dismissUrl = `${PROTOCOL_SCHEME}://reminder?action=dismiss&token=${encodeURIComponent(token)}`;
   const muteUrl = `${PROTOCOL_SCHEME}://reminder?action=mute&token=${encodeURIComponent(token)}`;
   const messageText = payload.subtitle.trim() || payload.body.trim();
   const hasMore = payload.remainingLeadMinutes.length > 0;
@@ -265,13 +315,15 @@ function buildWindowsToastXml(
   const audioTag = payload.willSpeak ? '<audio silent="true" />' : '';
   const actionsTag = hasMore
     ? `<actions>
-        <action content="Keep reminding" activationType="system" arguments="dismiss" />
+        <action content="Keep reminding" activationType="protocol" arguments="${escapeXml(dismissUrl)}" />
         <action content="Stop reminders" activationType="protocol" arguments="${escapeXml(muteUrl)}" />
       </actions>`
-    : '';
+    : `<actions>
+        <action content="Dismiss" activationType="protocol" arguments="${escapeXml(dismissUrl)}" />
+      </actions>`;
 
   return [
-    `<toast duration="long" launch="${escapeXml(openUrl)}">`,
+    `<toast duration="long" launch="${escapeXml(openUrl)}" activationType="protocol">`,
     '<visual>',
     '<binding template="ToastGeneric">',
     `<text>${escapeXml(payload.title)}</text>`,
@@ -293,9 +345,31 @@ function showReminderNotification(payload: ReminderNotifyPayload, toastPreloadPa
   closeActiveToast(payload.occurrenceKey);
   const token = randomBytes(12).toString('base64url');
   pendingReminderTokens.set(token, {
+    key: payload.key,
     occurrenceKey: payload.occurrenceKey,
     expiresAt: Date.now() + TOKEN_TTL_MS,
   });
+
+  const debugToastFile = process.env.ANTIGRAVITY_SPACE_DEBUG_TOAST_FILE?.trim();
+  if (debugToastFile) {
+    try {
+      mkdirSync(dirname(debugToastFile), { recursive: true });
+      writeFileSync(
+        debugToastFile,
+        JSON.stringify({
+          key: payload.key,
+          occurrenceKey: payload.occurrenceKey,
+          token,
+          openUrl: `${PROTOCOL_SCHEME}://reminder?action=open&token=${encodeURIComponent(token)}`,
+          dismissUrl: `${PROTOCOL_SCHEME}://reminder?action=dismiss&token=${encodeURIComponent(token)}`,
+          muteUrl: `${PROTOCOL_SCHEME}://reminder?action=mute&token=${encodeURIComponent(token)}`,
+        }),
+        'utf8',
+      );
+    } catch {
+      // Ignore debug write failure
+    }
+  }
 
   const openFallback = (): void => {
     showFallbackToastWindow({
@@ -333,20 +407,29 @@ function showReminderNotification(payload: ReminderNotifyPayload, toastPreloadPa
             ...(iconPath ? { icon: iconPath } : {}),
           });
 
-    activeNotifications.set(payload.occurrenceKey, notification);
+    activeNotifications.set(payload.occurrenceKey, {
+      key: payload.key,
+      occurrenceKey: payload.occurrenceKey,
+      notification,
+    });
     notification.on('click', () => {
       pendingReminderTokens.delete(token);
       activeNotifications.delete(payload.occurrenceKey);
+      bridge?.dismissReminder({
+        key: payload.key,
+        occurrenceKey: payload.occurrenceKey,
+        reason: 'open',
+      });
       focusMainWindow();
     });
     notification.on('close', () => {
-      if (activeNotifications.get(payload.occurrenceKey) === notification) {
+      if (activeNotifications.get(payload.occurrenceKey)?.notification === notification) {
         activeNotifications.delete(payload.occurrenceKey);
       }
     });
     notification.on('failed', (_ev, err) => {
       process.stderr.write(`Native notification failed, using fallback popup: ${err}\n`);
-      if (activeNotifications.get(payload.occurrenceKey) === notification) {
+      if (activeNotifications.get(payload.occurrenceKey)?.notification === notification) {
         activeNotifications.delete(payload.occurrenceKey);
       }
       openFallback();
@@ -371,9 +454,9 @@ async function shutdownAndExit(exitCode: number): Promise<void> {
 
   try {
     destroyAllFallbackToasts();
-    for (const notification of activeNotifications.values()) {
+    for (const activeEntry of activeNotifications.values()) {
       try {
-        notification.close();
+        activeEntry.notification.close();
       } catch {
         // Ignore already closed notification
       }
@@ -435,6 +518,9 @@ async function createAppWindow(): Promise<void> {
     secretBox: createElectronSecretBox(),
     onReminderNotify: (payload) => {
       showReminderNotification(payload, toastPreloadPath);
+    },
+    onReminderDismiss: (target) => {
+      closeReminderByTarget(target);
     },
   });
 

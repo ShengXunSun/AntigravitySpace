@@ -34,6 +34,10 @@ export const WIDGET_META: Readonly<Record<WidgetId, WidgetMeta>> = {
     label: 'Calendar',
     description: 'Synced Google Calendar agenda with overlap and conflict indicators.',
   },
+  reminders: {
+    label: 'Reminders',
+    description: 'Shared pop-up and spoken reminder settings for both Schedule and Calendar.',
+  },
   news: {
     label: 'News & Media',
     description: 'Curated external news outlets and recent RSS headline previews.',

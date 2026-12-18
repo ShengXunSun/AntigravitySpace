@@ -20,6 +20,7 @@ import { PluginsPanel } from './components/PluginsPanel.js';
 import { CalendarCard } from './components/space/CalendarCard.js';
 import { GoalsCard } from './components/space/GoalsCard.js';
 import {
+  BellIcon,
   CalendarIcon,
   ListBlocksIcon,
   NewspaperIcon,
@@ -30,6 +31,7 @@ import {
   XIcon,
 } from './components/space/Icons.js';
 import { NewsCard } from './components/space/NewsCard.js';
+import { RemindersCard, formatReminderSummary } from './components/space/RemindersCard.js';
 import { ScheduleCard } from './components/space/ScheduleCard.js';
 import { WeatherCard } from './components/space/WeatherCard.js';
 import { FloatingClockPill } from './components/stage/FloatingClockPill.js';
@@ -47,6 +49,7 @@ export type ActiveToolId =
   | 'goals'
   | 'schedule'
   | 'calendar'
+  | 'reminders'
   | 'weather'
   | 'news'
   | 'gemini'
@@ -198,6 +201,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       badgeCount: calendarCount,
       active: activeTool === 'calendar',
       onClick: () => toggleTool('calendar'),
+    },
+    {
+      id: 'reminders',
+      label: 'Reminders',
+      icon: <BellIcon size={20} />,
+      badgeText: !c.reminderSettings.enabled ? 'Off' : undefined,
+      active: activeTool === 'reminders',
+      onClick: () => toggleTool('reminders'),
     },
     {
       id: 'weather',
@@ -570,6 +581,9 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               goals={snap.plan.goals}
               conflicts={snap.conflicts}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
+              reminderSummary={
+                c.reminderSettings.blocksEnabled ? formatReminderSummary(c.reminderSettings) : 'Off'
+              }
               mutedReminderKeys={c.mutedReminderKeys}
               onSetReminderMuted={c.setReminderMuted}
               onMutate={c.mutateSpace}
@@ -591,15 +605,32 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               conflicts={snap.conflicts}
               blocks={snap.plan.blocks}
               canSendMessage={canSyncCalendar}
-              reminderSettings={c.reminderSettings}
               mutedReminderKeys={c.mutedReminderKeys}
-              activeShortName={characterShortName ?? characterName}
-              hasVoiceSample={hasActiveVoiceSample}
-              onSaveReminderSettings={c.saveReminderSettings}
               onSetReminderMuted={c.setReminderMuted}
-              onSendTestReminder={c.sendTestReminder}
               onOpenLink={openExternalLink}
               onSyncCalendar={() => c.syncCalendar()}
+            />
+          </div>
+        ) : (
+          <div className="space-modal-empty">Connecting to Daily Space...</div>
+        )}
+      </ToolModal>
+
+      <ToolModal open={activeTool === 'reminders'} title="Reminders" onClose={closeTool}>
+        {snap ? (
+          <div className="ds-scope">
+            <RemindersCard
+              date={snap.date}
+              timezone={snap.settings.timezone}
+              blocks={snap.plan.blocks}
+              events={snap.plan.calendarEvents}
+              settings={c.reminderSettings}
+              mutedKeys={c.mutedReminderKeys}
+              activeShortName={characterShortName ?? characterName}
+              hasVoiceSample={hasActiveVoiceSample}
+              onSaveSettings={c.saveReminderSettings}
+              onSetMuted={c.setReminderMuted}
+              onSendTest={c.sendTestReminder}
             />
           </div>
         ) : (
@@ -906,7 +937,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             c.saveCompanionConfig({ thoughtLevel })
           }
           onOpenCompanionHistory={() => setActiveTool('history')}
-          onOpenCalendarReminders={() => setActiveTool('calendar')}
+          onOpenReminders={() => setActiveTool('reminders')}
           onUpdateChannelPermissions={c.updateChannelPermissions}
           onNewSession={c.startNewSession}
           onLoadSession={(sid) => {

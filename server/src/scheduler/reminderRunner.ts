@@ -109,16 +109,36 @@ export class ReminderRunner {
       const due: DueReminder[] = [];
       if (settings.enabled) {
         const plan = getOrCreateDayPlan(state, today);
-        if (settings.blocksEnabled) {
+        const maxLead = settings.leadMinutes.length > 0 ? Math.max(...settings.leadMinutes) : 0;
+        const nowMin = parseTimeToMinutes(nowHHmm);
+        const needsTomorrowLookahead = maxLead > 0 && nowMin + maxLead >= 24 * 60;
+        const tomorrow = needsTomorrowLookahead ? shiftLocalDate(today, 1) : '';
+        const tomorrowPlan = needsTomorrowLookahead ? state.days[tomorrow] : undefined;
+
+        if (settings.blocksEnabled && settings.leadMinutes.length > 0) {
           due.push(
             ...evaluateDueReminders({
               plan,
               nowHHmm,
+              leadMinutesList: settings.leadMinutes,
               sentKeys,
               mutedKeys,
               graceMinutes: this.graceMinutes,
             }),
           );
+          if (tomorrowPlan && tomorrowPlan.blocks.length > 0) {
+            due.push(
+              ...evaluateDueReminders({
+                plan: tomorrowPlan,
+                nowHHmm,
+                nowMinutesOverride: nowMin - 24 * 60,
+                leadMinutesList: settings.leadMinutes,
+                sentKeys,
+                mutedKeys,
+                graceMinutes: this.graceMinutes,
+              }),
+            );
+          }
         }
 
         if (settings.calendarEnabled && settings.leadMinutes.length > 0) {
@@ -146,14 +166,8 @@ export class ReminderRunner {
 
           pushCalendar(today, plan.calendarEvents);
 
-          const maxLead = Math.max(...settings.leadMinutes);
-          const nowMin = parseTimeToMinutes(nowHHmm);
-          if (maxLead > 0 && nowMin + maxLead >= 24 * 60) {
-            const tomorrow = shiftLocalDate(today, 1);
-            const tomorrowPlan = state.days[tomorrow];
-            if (tomorrowPlan && tomorrowPlan.calendarEvents.length > 0) {
-              pushCalendar(tomorrow, tomorrowPlan.calendarEvents);
-            }
+          if (tomorrowPlan && tomorrowPlan.calendarEvents.length > 0) {
+            pushCalendar(tomorrow, tomorrowPlan.calendarEvents);
           }
         }
       }

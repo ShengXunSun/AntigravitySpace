@@ -2367,13 +2367,13 @@ html[data-lighting='day'] #root {
 
 @media (max-height: 640px) {
   .launcher-rail {
-    gap: 6px;
+    gap: 5px;
   }
 
   .launcher-tile {
-    width: 44px;
-    height: 44px;
-    border-radius: 13px;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
   }
 
   .launcher-label {
@@ -2398,6 +2398,9 @@ html[data-lighting='day'] #root {
   }
 
   .launcher-rail--left {
-    top: 62%;
+    top: auto;
+    bottom: 10px;
+    transform: none;
+    gap: 4px;
   }
 }

@@ -201,6 +201,9 @@ export type ReminderSource = z.infer<typeof ReminderSourceSchema>;
 export const ReminderSpeechModeSchema = z.enum(['llm', 'template']);
 export type ReminderSpeechMode = z.infer<typeof ReminderSpeechModeSchema>;
 
+export const ReminderDismissReasonSchema = z.enum(['dismiss', 'mute', 'open']);
+export type ReminderDismissReason = z.infer<typeof ReminderDismissReasonSchema>;
+
 export const ReminderSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   calendarEnabled: z.boolean().default(true),
@@ -658,6 +661,11 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     muted: z.boolean(),
   }),
   z.object({
+    kind: z.literal('space_dismiss_reminder'),
+    key: z.string().trim().min(1).max(320).optional(),
+    occurrenceKey: z.string().trim().min(1).max(320).optional(),
+  }),
+  z.object({
     kind: z.literal('space_test_reminder'),
   }),
 ]);
@@ -912,6 +920,12 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('space_reminder_state'),
     settings: ReminderSettingsSchema,
     mutedKeys: z.array(z.string()),
+  }),
+  z.object({
+    kind: z.literal('space_reminder_dismissed'),
+    key: z.string().optional(),
+    occurrenceKey: z.string().optional(),
+    reason: ReminderDismissReasonSchema,
   }),
   z.object({
     kind: z.literal('space_import_result'),

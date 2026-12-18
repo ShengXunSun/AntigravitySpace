@@ -98,6 +98,7 @@ describe('Stage Mode and ToolModal', () => {
     // Open Character, Calendar, Weather, News, Loops, Plugins, Usage, Tweaks.
     const pairs: readonly (readonly [string, string])[] = [
       ['Calendar', 'Calendar'],
+      ['Reminders', 'Reminders'],
       ['Weather', 'Weather'],
       ['News', 'News and Media'],
       ['Character', 'Character and Memory'],

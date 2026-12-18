@@ -1,19 +1,12 @@
-import {
-  REMINDER_LEAD_OPTIONS,
-  makeCalendarOccurrenceKey,
-  normalizeReminderLeadMinutes,
-  type ReminderSettings,
-} from '@antigravity-space/shared';
+import { makeCalendarOccurrenceKey } from '@antigravity-space/shared';
 import type { BlockConflict, CalendarEventItem, TimeBlock } from '@daily-space/core/browser';
-import { memo, useMemo, useState, type ReactElement } from 'react';
+import { memo, useMemo, type ReactElement } from 'react';
 import { formatEventTimeRange, formatRelativeTime } from '../../utils/format';
 import {
   AlertTriangleIcon,
   BellIcon,
   BellOffIcon,
   CalendarIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ExternalLinkIcon,
   MapPinIcon,
   RefreshIcon,
@@ -27,13 +20,8 @@ export interface CalendarCardProps {
   readonly conflicts: readonly BlockConflict[];
   readonly blocks: readonly TimeBlock[];
   readonly canSendMessage: boolean;
-  readonly reminderSettings?: ReminderSettings;
   readonly mutedReminderKeys?: readonly string[];
-  readonly activeShortName?: string;
-  readonly hasVoiceSample?: boolean;
-  readonly onSaveReminderSettings?: (patch: Partial<ReminderSettings>) => void;
   readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
-  readonly onSendTestReminder?: () => void;
   readonly onOpenLink: (url: string) => Promise<void>;
   readonly onSyncCalendar: () => void;
 }
@@ -62,10 +50,6 @@ function formatCalendarLinkLabel(
   }
 }
 
-function formatLeadLabel(minutes: number): string {
-  return minutes === 0 ? 'Now' : `${minutes}m`;
-}
-
 export const CalendarCard = memo(function CalendarCard({
   date,
   events,
@@ -74,18 +58,11 @@ export const CalendarCard = memo(function CalendarCard({
   conflicts,
   blocks,
   canSendMessage,
-  reminderSettings,
   mutedReminderKeys,
-  activeShortName,
-  hasVoiceSample,
-  onSaveReminderSettings,
   onSetReminderMuted,
-  onSendTestReminder,
   onOpenLink,
   onSyncCalendar,
 }: CalendarCardProps): ReactElement {
-  const [remindersOpen, setRemindersOpen] = useState(false);
-
   const mutedSet = useMemo<ReadonlySet<string>>(
     () => new Set(mutedReminderKeys ?? []),
     [mutedReminderKeys],
@@ -119,22 +96,6 @@ export const CalendarCard = memo(function CalendarCard({
 
   const countLabel = events.length === 1 ? '1 event' : `${events.length} events`;
   const syncLabel = syncedAt ? `Synced ${formatRelativeTime(syncedAt)}` : 'Not synced yet';
-  const reminderSummary = reminderSettings
-    ? reminderSettings.enabled
-      ? reminderSettings.leadMinutes.length > 0
-        ? reminderSettings.leadMinutes.map(formatLeadLabel).join(', ')
-        : 'No timings'
-      : 'Off'
-    : '';
-
-  const toggleLeadMinute = (minutes: number): void => {
-    if (!reminderSettings || !onSaveReminderSettings) return;
-    const exists = reminderSettings.leadMinutes.includes(minutes);
-    const next = exists
-      ? reminderSettings.leadMinutes.filter((m) => m !== minutes)
-      : [...reminderSettings.leadMinutes, minutes];
-    onSaveReminderSettings({ leadMinutes: normalizeReminderLeadMinutes(next) });
-  };
 
   return (
     <section className="ds-card ds-card--calendar" aria-label="Calendar">
@@ -159,156 +120,6 @@ export const CalendarCard = memo(function CalendarCard({
           )}
         </div>
       </div>
-
-      {reminderSettings && onSaveReminderSettings && (
-        <div className="ds-rem-card">
-          <button
-            type="button"
-            className="ds-rem-toggle-head"
-            aria-expanded={remindersOpen}
-            onClick={() => setRemindersOpen((open) => !open)}
-          >
-            <span className="ds-rem-toggle-left">
-              {remindersOpen ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
-              {reminderSettings.enabled ? <BellIcon size={14} /> : <BellOffIcon size={14} />}
-              <span>Reminders</span>
-            </span>
-            <span className="ds-pill ds-pill--subtle ds-tabular">{reminderSummary}</span>
-          </button>
-
-          {remindersOpen && (
-            <div className="ds-rem-body">
-              <label className="ds-rem-check">
-                <input
-                  type="checkbox"
-                  checked={reminderSettings.enabled}
-                  onChange={(e) => onSaveReminderSettings({ enabled: e.target.checked })}
-                />
-                <span>Enable upcoming reminders</span>
-              </label>
-
-              <div className="ds-rem-group" aria-disabled={!reminderSettings.enabled}>
-                <span className="ds-rem-label">Sources</span>
-                <div className="ds-rem-inline">
-                  <label className="ds-rem-check">
-                    <input
-                      type="checkbox"
-                      checked={reminderSettings.calendarEnabled}
-                      disabled={!reminderSettings.enabled}
-                      onChange={(e) => onSaveReminderSettings({ calendarEnabled: e.target.checked })}
-                    />
-                    <span>Google Calendar</span>
-                  </label>
-                  <label className="ds-rem-check">
-                    <input
-                      type="checkbox"
-                      checked={reminderSettings.blocksEnabled}
-                      disabled={!reminderSettings.enabled}
-                      onChange={(e) => onSaveReminderSettings({ blocksEnabled: e.target.checked })}
-                    />
-                    <span>Schedule blocks</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="ds-rem-group" aria-disabled={!reminderSettings.enabled}>
-                <span className="ds-rem-label">Remind before event</span>
-                <div className="ds-rem-pills" role="group" aria-label="Reminder timings">
-                  {REMINDER_LEAD_OPTIONS.map((mins) => {
-                    const active = reminderSettings.leadMinutes.includes(mins);
-                    return (
-                      <button
-                        key={mins}
-                        type="button"
-                        className={active ? 'ds-rem-pill is-active' : 'ds-rem-pill'}
-                        aria-pressed={active}
-                        disabled={!reminderSettings.enabled}
-                        onClick={() => toggleLeadMinute(mins)}
-                      >
-                        {formatLeadLabel(mins)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="ds-rem-group" aria-disabled={!reminderSettings.enabled}>
-                <span className="ds-rem-label">Alerts</span>
-                <div className="ds-rem-inline">
-                  <label className="ds-rem-check">
-                    <input
-                      type="checkbox"
-                      checked={reminderSettings.windowsPopup}
-                      disabled={!reminderSettings.enabled}
-                      onChange={(e) => onSaveReminderSettings({ windowsPopup: e.target.checked })}
-                    />
-                    <span>Windows pop-up</span>
-                  </label>
-                  <label className="ds-rem-check">
-                    <input
-                      type="checkbox"
-                      checked={reminderSettings.speakInCharacter}
-                      disabled={!reminderSettings.enabled}
-                      onChange={(e) => onSaveReminderSettings({ speakInCharacter: e.target.checked })}
-                    />
-                    <span>Speak in character</span>
-                  </label>
-                </div>
-                {hasVoiceSample === false && reminderSettings.speakInCharacter && (
-                  <p className="ds-rem-note">
-                    {activeShortName || 'Active character'} has no voice sample; pop-up and bubble only.
-                  </p>
-                )}
-              </div>
-
-              <div className="ds-rem-group" aria-disabled={!reminderSettings.enabled}>
-                <span className="ds-rem-label">Spoken wording</span>
-                <div className="ds-rem-seg" role="group" aria-label="Spoken wording mode">
-                  <button
-                    type="button"
-                    className={
-                      reminderSettings.speechMode === 'llm'
-                        ? 'ds-rem-seg-btn is-active'
-                        : 'ds-rem-seg-btn'
-                    }
-                    aria-pressed={reminderSettings.speechMode === 'llm'}
-                    disabled={!reminderSettings.enabled}
-                    onClick={() => onSaveReminderSettings({ speechMode: 'llm' })}
-                  >
-                    AI-written
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      reminderSettings.speechMode === 'template'
-                        ? 'ds-rem-seg-btn is-active'
-                        : 'ds-rem-seg-btn'
-                    }
-                    aria-pressed={reminderSettings.speechMode === 'template'}
-                    disabled={!reminderSettings.enabled}
-                    onClick={() => onSaveReminderSettings({ speechMode: 'template' })}
-                  >
-                    Template only
-                  </button>
-                </div>
-              </div>
-
-              {onSendTestReminder && (
-                <div className="ds-rem-footer">
-                  <button
-                    type="button"
-                    className="ds-btn ds-btn--secondary ds-btn--sm"
-                    onClick={onSendTestReminder}
-                  >
-                    <BellIcon size={13} />
-                    <span>Send test reminder</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
 
       {events.length > 0 ? (
         <ul className="ds-cal-list" aria-label="Google Calendar events">

@@ -12,7 +12,6 @@ import {
   type TimeBlock,
 } from '@daily-space/core/browser';
 import { memo, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { parseRemindLead } from '../../utils/format';
 import {
   AlertTriangleIcon,
   BellIcon,
@@ -31,6 +30,7 @@ export interface ScheduleCardProps {
   readonly goals: readonly DailyGoal[];
   readonly conflicts: readonly BlockConflict[];
   readonly defaultLeadMinutes: RemindLeadMinutes;
+  readonly reminderSummary?: string;
   readonly mutedReminderKeys?: readonly string[];
   readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
   readonly onMutate: (mutation: SpaceMutation) => Promise<boolean>;
@@ -97,6 +97,7 @@ export const ScheduleCard = memo(function ScheduleCard({
   goals,
   conflicts,
   defaultLeadMinutes,
+  reminderSummary,
   mutedReminderKeys,
   onSetReminderMuted,
   onMutate,
@@ -333,24 +334,12 @@ export const ScheduleCard = memo(function ScheduleCard({
                 ))}
               </select>
             </div>
-            <div className="ds-field ds-field--narrow">
-              <label htmlFor="ds-block-remind" className="ds-label">
-                Reminder
-              </label>
-              <select
-                id="ds-block-remind"
-                className="ds-input"
-                value={String(draft.remindLeadMinutes)}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, remindLeadMinutes: parseRemindLead(e.target.value) }))
-                }
-                disabled={submitting}
-              >
-                <option value="0">At start</option>
-                <option value="5">5m before</option>
-                <option value="10">10m before</option>
-                <option value="15">15m before</option>
-              </select>
+            <div className="ds-field ds-field--grow">
+              <span className="ds-label">Reminders</span>
+              <p className="ds-rem-hint">
+                Uses shared timings from the Reminders cell
+                {reminderSummary ? ` (${reminderSummary})` : ''}.
+              </p>
             </div>
           </div>
 
@@ -395,7 +384,9 @@ export const ScheduleCard = memo(function ScheduleCard({
             ]
               .filter(Boolean)
               .join(' ');
-            const remindLabel = block.remindLeadMinutes === 0 ? 'At start' : `${block.remindLeadMinutes}m`;
+            const remindLabel =
+              reminderSummary ??
+              (block.remindLeadMinutes === 0 ? 'At start' : `${block.remindLeadMinutes}m`);
 
             return (
               <li key={block.id} className={itemClass} data-block-id={block.id} data-status={block.status}>

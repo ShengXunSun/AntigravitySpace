@@ -86,7 +86,34 @@ async function readAndParseState(filePath: string): Promise<ReadStateResult> {
     return { kind: 'corrupt' };
   }
 
-  return { kind: 'ok', state: validated.data };
+  // Upgrade older 6-widget profiles in memory so the independent Reminders widget appears without resetting spaces.json.
+  const state = validated.data;
+  const needsReminders = state.profiles.some(
+    (profile) => !profile.widgets.some((widget) => widget.id === 'reminders'),
+  );
+  if (!needsReminders) {
+    return { kind: 'ok', state };
+  }
+  return {
+    kind: 'ok',
+    state: {
+      ...state,
+      profiles: state.profiles.map((profile) => {
+        if (profile.widgets.some((widget) => widget.id === 'reminders')) {
+          return profile;
+        }
+        const nextOrder =
+          profile.widgets.reduce((max, widget) => Math.max(max, widget.order), -1) + 1;
+        return {
+          ...profile,
+          widgets: [
+            ...profile.widgets,
+            { id: 'reminders', enabled: true, order: nextOrder, span: 'half' },
+          ],
+        };
+      }),
+    },
+  };
 }
 
 export interface GetSnapshotParams {

@@ -450,13 +450,14 @@ describe('profile auto-switching and applyMutation', () => {
       'clock_now',
       'weather',
       'calendar',
+      'reminders',
       'news',
     ]);
-    expect(workday?.widgets.map((widget) => widget.order)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(workday?.widgets.map((widget) => widget.order)).toEqual([0, 1, 2, 3, 4, 5, 6]);
     expect(workday?.widgets.find((widget) => widget.id === 'news')).toEqual({
       id: 'news',
       enabled: false,
-      order: 5,
+      order: 6,
       span: 'half',
     });
 

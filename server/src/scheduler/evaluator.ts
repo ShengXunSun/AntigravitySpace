@@ -47,6 +47,8 @@ export type DueReminder = DueBlockReminder | DueCalendarReminder;
 export interface EvaluateDueRemindersParams {
   readonly plan: DailyPlan;
   readonly nowHHmm: string;
+  readonly nowMinutesOverride?: number;
+  readonly leadMinutesList?: readonly number[];
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
@@ -74,6 +76,15 @@ export function makeReminderKey(date: string, blockId: string, phase: ReminderPh
   return `${date}:${blockId}:${phase}`;
 }
 
+export function makeBlockCheckpointKey(
+  date: string,
+  blockId: string,
+  leadMinutes: number,
+): ReminderKey {
+  const safe = Math.max(0, Math.trunc(leadMinutes));
+  return safe === 0 ? makeReminderKey(date, blockId, 'start') : `${date}:${blockId}:m${safe}`;
+}
+
 export function makeCalendarReminderKey(
   date: string,
   eventId: string,
@@ -85,7 +96,18 @@ export function makeCalendarReminderKey(
 
 export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlockReminder[] {
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
-  const nowMin = parseTimeToMinutes(params.nowHHmm);
+  const nowMin =
+    params.nowMinutesOverride !== undefined && Number.isFinite(params.nowMinutesOverride)
+      ? Math.trunc(params.nowMinutesOverride)
+      : parseTimeToMinutes(params.nowHHmm);
+  const sharedCheckpointsDesc =
+    params.leadMinutesList !== undefined
+      ? normalizeReminderLeadMinutes(params.leadMinutesList)
+      : null;
+  if (sharedCheckpointsDesc !== null && sharedCheckpointsDesc.length === 0) {
+    return [];
+  }
+  const sharedCheckpointsAsc = sharedCheckpointsDesc ? [...sharedCheckpointsDesc].reverse() : null;
   const due: DueBlockReminder[] = [];
 
   for (const block of sortBlocks(params.plan.blocks)) {
@@ -104,6 +126,43 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
     const startSent = params.sentKeys.has(startKey);
     const eventTitle = block.title.trim() || 'Scheduled block';
     const detail = block.instruction.trim();
+
+    if (sharedCheckpointsDesc && sharedCheckpointsAsc) {
+      for (const cp of sharedCheckpointsAsc) {
+        if (cp > 0 && (nowMin >= startMin || startSent)) {
+          continue;
+        }
+        const triggerMin = startMin - cp;
+        const elapsedMin = nowMin - triggerMin;
+        if (elapsedMin < 0 || elapsedMin > graceMinutes) {
+          continue;
+        }
+        const key = makeBlockCheckpointKey(params.plan.date, block.id, cp);
+        if (params.sentKeys.has(key)) {
+          break;
+        }
+        const remainingLeadMinutes = sharedCheckpointsDesc.filter((c) => c < cp);
+        const normalizedTrigger = ((triggerMin % 1440) + 1440) % 1440;
+        due.push({
+          source: 'block',
+          key,
+          occurrenceKey,
+          date: params.plan.date,
+          phase: cp === 0 ? 'start' : 'lead',
+          leadMinutes: cp,
+          remainingLeadMinutes,
+          block,
+          triggerHHmm: formatMinutesToHHmm(normalizedTrigger),
+          startHHmm: block.startTime,
+          endHHmm: block.endTime,
+          minutesUntilStart: cp === 0 ? 0 : Math.max(1, startMin - nowMin),
+          eventTitle,
+          detail,
+        });
+        break;
+      }
+      continue;
+    }
 
     if (!startSent && nowMin >= startMin && nowMin <= startMin + graceMinutes) {
       due.push({

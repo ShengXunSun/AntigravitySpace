@@ -79,6 +79,7 @@ export const WidgetIdSchema = z.enum([
   'goals',
   'schedule',
   'calendar',
+  'reminders',
   'news',
 ]);
 
@@ -503,7 +504,8 @@ export function createDefaultState(): SpaceStoreState {
           { id: 'goals', enabled: true, order: 2, span: 'half' },
           { id: 'schedule', enabled: true, order: 3, span: 'half' },
           { id: 'calendar', enabled: true, order: 4, span: 'half' },
-          { id: 'news', enabled: true, order: 5, span: 'full' },
+          { id: 'reminders', enabled: true, order: 5, span: 'half' },
+          { id: 'news', enabled: true, order: 6, span: 'half' },
         ],
       },
       {
@@ -516,7 +518,8 @@ export function createDefaultState(): SpaceStoreState {
           { id: 'news', enabled: true, order: 2, span: 'half' },
           { id: 'goals', enabled: true, order: 3, span: 'half' },
           { id: 'calendar', enabled: true, order: 4, span: 'half' },
-          { id: 'schedule', enabled: false, order: 5, span: 'full' },
+          { id: 'reminders', enabled: true, order: 5, span: 'half' },
+          { id: 'schedule', enabled: false, order: 6, span: 'half' },
         ],
       },
     ],

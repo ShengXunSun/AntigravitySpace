@@ -1488,39 +1488,6 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.ds-rem-card {
-  margin-bottom: 12px;
-  border-radius: var(--ds-radius-md);
-  border: 1px solid var(--ds-border-subtle);
-  background: var(--ds-surface-elevated);
-  overflow: hidden;
-}
-
-.ds-rem-toggle-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border: none;
-  background: transparent;
-  color: var(--ds-text);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ds-rem-toggle-head:hover {
-  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
-}
-
-.ds-rem-toggle-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .ds-rem-body {
   display: flex;
   flex-direction: column;
@@ -1663,6 +1630,101 @@ button:disabled {
   border-color: color-mix(in srgb, var(--ds-warning) 40%, transparent);
   background: var(--ds-warning-soft);
   color: var(--ds-warning);
+}
+
+.ds-rem-body--standalone {
+  padding: 2px 0 4px;
+  border-top: none;
+}
+
+.ds-rem-hint {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-elevated);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  line-height: 1.35;
+}
+
+.ds-rem-upcoming {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-rem-upcoming-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-rem-up-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-rem-up-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-elevated);
+  font-size: 12.5px;
+}
+
+.ds-rem-up-item.is-dim {
+  opacity: 0.55;
+}
+
+.ds-rem-up-time {
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  min-width: 42px;
+  flex-shrink: 0;
+}
+
+.ds-rem-src {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--ds-radius-full);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ds-rem-src--calendar {
+  background: var(--ds-accent-bg);
+  color: var(--ds-accent);
+  border: 1px solid var(--ds-accent-border);
+}
+
+.ds-rem-src--schedule {
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+  border: 1px solid color-mix(in srgb, var(--ds-success) 30%, transparent);
+}
+
+.ds-rem-up-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--ds-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ds-cal-time-col {

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import {
-  describeCron,
-  type AutomationJob,
-  type AutomationRun,
-  type AutomationUpdateInput,
-  type ModelOption,
+import type {
+  AutomationJob,
+  AutomationRun,
+  AutomationUpdateInput,
+  ModelOption,
 } from '@antigravity-space/shared';
+import { useI18n, type UiLanguage } from '../../i18n/index.js';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -20,6 +20,7 @@ import {
   formatDuration,
   formatLastStatusLabel,
   formatRelativeTime,
+  formatScheduleSummary,
   getJobVisualStatus,
 } from './formatters.js';
 
@@ -47,14 +48,18 @@ function PlayIcon() {
   );
 }
 
-function runStatusBadge(status: AutomationRun['status']): { readonly tone: string; readonly label: string } {
+function runStatusBadge(
+  status: AutomationRun['status'],
+  lang: UiLanguage,
+): { readonly tone: string; readonly label: string } {
+  const isZh = lang === 'zh';
   switch (status) {
     case 'ok':
-      return { tone: 'active', label: 'Completed' };
+      return { tone: 'active', label: isZh ? '已完成' : 'Completed' };
     case 'error':
-      return { tone: 'error', label: 'Failed' };
+      return { tone: 'error', label: isZh ? '失败' : 'Failed' };
     case 'running':
-      return { tone: 'running', label: 'Running' };
+      return { tone: 'running', label: isZh ? '运行中' : 'Running' };
     default: {
       const _exhaustive: never = status;
       return { tone: 'paused', label: String(_exhaustive) };
@@ -75,6 +80,7 @@ export function AutomationDetail({
   onDelete,
   onRefreshRuns,
 }: AutomationDetailProps) {
+  const { lang, t, pick } = useI18n();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [promptDraft, setPromptDraft] = useState(job.prompt);
   const [promptSaved, setPromptSaved] = useState(false);
@@ -92,14 +98,14 @@ export function AutomationDetail({
     setPromptDraft(job.prompt);
   }, [job.prompt]);
 
-  const status = getJobVisualStatus(job);
+  const status = getJobVisualStatus(job, lang);
   const isRunning = job.lastStatus === 'running';
   const promptTrimmed = promptDraft.trim();
   const promptDirty = promptTrimmed !== job.prompt.trim();
 
   const resolvedModelName = job.model
     ? (models.find((m) => m.value === job.model)?.name ?? job.model)
-    : 'Default';
+    : pick('Default', '默认');
 
   const handleSaveInstructions = () => {
     if (!promptDirty || promptTrimmed.length === 0) return;
@@ -131,7 +137,7 @@ export function AutomationDetail({
   };
 
   const handleCopyRun = async (run: AutomationRun) => {
-    const text = run.error ? `Error: ${run.error}` : run.output;
+    const text = run.error ? pick(`Error: ${run.error}`, `错误：${run.error}`) : run.output;
     if (await copyTextToClipboard(text)) {
       setCopiedRunId(run.id);
       window.setTimeout(() => setCopiedRunId((prev) => (prev === run.id ? null : prev)), 1600);
@@ -139,12 +145,15 @@ export function AutomationDetail({
   };
 
   const tabs: readonly { readonly id: AutomationDetailTab; readonly label: string; readonly count?: number }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'runs', label: 'Runs', count: runs.length > 0 ? runs.length : undefined },
-    { id: 'settings', label: 'Settings' },
+    { id: 'overview', label: pick('Overview', '概览') },
+    { id: 'runs', label: pick('Runs', '运行记录'), count: runs.length > 0 ? runs.length : undefined },
+    { id: 'settings', label: pick('Settings', '设置') },
   ];
 
-  const lastDuration = formatDuration(job.lastDurationMs);
+  const lastDuration = formatDuration(job.lastDurationMs, lang);
+  const toggleLabel = job.enabled
+    ? pick('Pause automation', '暂停自动化')
+    : pick('Enable automation', '启用自动化');
 
   return (
     <section className="auto-detail" aria-label={job.name}>
@@ -165,8 +174,8 @@ export function AutomationDetail({
             type="button"
             role="switch"
             aria-checked={job.enabled}
-            aria-label={job.enabled ? 'Pause automation' : 'Enable automation'}
-            title={job.enabled ? 'Pause automation' : 'Enable automation'}
+            aria-label={toggleLabel}
+            title={toggleLabel}
             className={`auto-switch ${job.enabled ? 'is-on' : ''}`}
             onClick={() => onToggle(job.id, !job.enabled)}
           >
@@ -180,7 +189,7 @@ export function AutomationDetail({
             onClick={() => onRunNow(job.id)}
           >
             <PlayIcon />
-            {isRunning ? 'Running...' : 'Run now'}
+            {isRunning ? pick('Running...', '运行中...') : pick('Run now', '立即运行')}
           </button>
 
           {confirmDelete ? (
@@ -190,22 +199,22 @@ export function AutomationDetail({
                 className="ds-btn ds-btn--sm auto-btn-danger"
                 onClick={() => onDelete(job.id)}
               >
-                Confirm delete
+                {pick('Confirm delete', '确认删除')}
               </button>
               <button
                 type="button"
                 className="ds-btn ds-btn--ghost ds-btn--sm"
                 onClick={() => setConfirmDelete(false)}
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           ) : (
             <button
               type="button"
               className="ds-icon-btn ds-icon-btn--danger"
-              aria-label="Delete automation"
-              title="Delete automation"
+              aria-label={pick('Delete automation', '删除自动化')}
+              title={pick('Delete automation', '删除自动化')}
               onClick={() => setConfirmDelete(true)}
             >
               <TrashIcon size={15} />
@@ -214,7 +223,11 @@ export function AutomationDetail({
         </div>
       </header>
 
-      <div className="auto-tabs" role="tablist" aria-label="Automation sections">
+      <div
+        className="auto-tabs"
+        role="tablist"
+        aria-label={pick('Automation sections', '自动化分区')}
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -243,56 +256,60 @@ export function AutomationDetail({
         >
           <div className="auto-metrics-grid">
             <div className="auto-metric-card">
-              <span className="auto-metric-label">Schedule</span>
-              <span className="auto-metric-value">{describeCron(job.cron)}</span>
+              <span className="auto-metric-label">{pick('Schedule', '计划')}</span>
+              <span className="auto-metric-value">
+                {formatScheduleSummary(job.cron, undefined, lang)}
+              </span>
               <span className="auto-metric-sub">{job.timezone}</span>
             </div>
 
             <div className="auto-metric-card">
-              <span className="auto-metric-label">Next run</span>
+              <span className="auto-metric-label">{pick('Next run', '下次运行')}</span>
               <span className="auto-metric-value ds-tabular">
                 {job.enabled && job.nextRunAt
-                  ? formatDateTime(job.nextRunAt, job.timezone)
-                  : 'Paused'}
+                  ? formatDateTime(job.nextRunAt, job.timezone, { lang })
+                  : pick('Paused', '已暂停')}
               </span>
               <span className="auto-metric-sub ds-tabular">
                 {job.enabled && job.nextRunAt
-                  ? formatRelativeTime(job.nextRunAt)
-                  : 'Enable switch to arm timer'}
+                  ? formatRelativeTime(job.nextRunAt, undefined, lang)
+                  : pick('Enable switch to arm timer', '打开开关以启用定时计划')}
               </span>
             </div>
 
             <div className="auto-metric-card">
-              <span className="auto-metric-label">Last run</span>
+              <span className="auto-metric-label">{pick('Last run', '上次运行')}</span>
               <span className="auto-metric-value ds-tabular">
-                {job.lastRunAt ? formatRelativeTime(job.lastRunAt) : 'Never'}
+                {job.lastRunAt ? formatRelativeTime(job.lastRunAt, undefined, lang) : pick('Never', '从未')}
               </span>
               <span className="auto-metric-sub ds-tabular">
                 {job.lastRunAt
-                  ? [formatLastStatusLabel(job.lastStatus), lastDuration].filter(Boolean).join(' · ')
-                  : 'Not run yet'}
+                  ? [formatLastStatusLabel(job.lastStatus, lang), lastDuration].filter(Boolean).join(' · ')
+                  : pick('Not run yet', '尚未运行')}
               </span>
             </div>
           </div>
 
           <div className="auto-meta-pills">
             <span className="ds-pill ds-pill--subtle">
-              {job.runner === 'character' ? 'Character' : 'Gemini'}
+              {job.runner === 'character' ? pick('Character', '角色') : 'Gemini'}
             </span>
             <span className="ds-pill ds-pill--muted">
               {job.runner === 'character'
-                ? 'Isolated character slot'
+                ? pick('Isolated character slot', '独立角色槽位')
                 : job.reuseConversation
-                  ? 'Same conversation each run'
-                  : 'New conversation each run'}
+                  ? pick('Same conversation each run', '每次复用同一对话')
+                  : pick('New conversation each run', '每次新建对话')}
             </span>
-            <span className="ds-pill ds-pill--muted">Model: {resolvedModelName}</span>
+            <span className="ds-pill ds-pill--muted">
+              {pick(`Model: ${resolvedModelName}`, `模型：${resolvedModelName}`)}
+            </span>
             <span className="ds-pill ds-pill--muted">
               {!job.announceAudio
-                ? 'Silent completion'
+                ? pick('Silent completion', '静默完成')
                 : job.runner === 'character'
-                  ? 'Speaks full reply (TTS)'
-                  : 'Short character TTS notice'}
+                  ? pick('Speaks full reply (TTS)', '语音朗读完整回复 (TTS)')
+                  : pick('Short character TTS notice', '简短角色语音提醒')}
             </span>
             <code className="auto-cron-code">{job.cron}</code>
           </div>
@@ -300,17 +317,17 @@ export function AutomationDetail({
           <div className="auto-block-card">
             <div className="auto-block-head">
               <label htmlFor="auto-instructions-input" className="auto-block-title">
-                Instructions
+                {pick('Instructions', '执行指令')}
               </label>
               <div className="auto-block-actions">
-                {promptSaved && <span className="auto-saved-note">Saved</span>}
+                {promptSaved && <span className="auto-saved-note">{pick('Saved', '已保存')}</span>}
                 <button
                   type="button"
                   className="ds-btn ds-btn--secondary ds-btn--xs"
                   disabled={!promptDirty || promptTrimmed.length === 0}
                   onClick={handleSaveInstructions}
                 >
-                  Save instructions
+                  {pick('Save instructions', '保存指令')}
                 </button>
               </div>
             </div>
@@ -326,14 +343,14 @@ export function AutomationDetail({
 
           <div className="auto-block-card">
             <div className="auto-block-head">
-              <span className="auto-block-title">Latest output</span>
+              <span className="auto-block-title">{pick('Latest output', '最新输出')}</span>
               {runs.length > 0 && (
                 <button
                   type="button"
                   className="ds-btn ds-btn--ghost ds-btn--xs"
                   onClick={() => onTabChange('runs')}
                 >
-                  View all runs
+                  {pick('View all runs', '查看全部记录')}
                 </button>
               )}
             </div>
@@ -345,7 +362,10 @@ export function AutomationDetail({
               </pre>
             ) : (
               <p className="auto-empty-note">
-                No output yet. Click Run now to test this automation.
+                {pick(
+                  'No output yet. Click Run now to test this automation.',
+                  '暂无输出。点击“立即运行”测试此自动化。',
+                )}
               </p>
             )}
           </div>
@@ -361,7 +381,10 @@ export function AutomationDetail({
         >
           <div className="auto-runs-toolbar">
             <span className="auto-runs-count ds-tabular">
-              {runs.length === 1 ? '1 recorded run' : `${runs.length} recorded runs`}
+              {pick(
+                runs.length === 1 ? '1 recorded run' : `${runs.length} recorded runs`,
+                `共 ${runs.length} 条运行记录`,
+              )}
             </span>
             <button
               type="button"
@@ -370,26 +393,39 @@ export function AutomationDetail({
               onClick={() => onRefreshRuns(job.id)}
             >
               <RefreshIcon size={13} className={runsLoading ? 'ds-spin' : undefined} />
-              Refresh
+              {t('common.refresh')}
             </button>
           </div>
 
           <div className="auto-local-note">
-            Runs execute locally while AntigravitySpace is open and are saved to{' '}
-            <code>data/antigravity-space/automation-runs/</code>.
+            {lang === 'zh' ? (
+              <>
+                任务在 AntigravitySpace 运行期间于本地执行，结果保存至{' '}
+                <code>data/antigravity-space/automation-runs/</code>。
+              </>
+            ) : (
+              <>
+                Runs execute locally while AntigravitySpace is open and are saved to{' '}
+                <code>data/antigravity-space/automation-runs/</code>.
+              </>
+            )}
           </div>
 
           {runs.length === 0 ? (
             <div className="auto-runs-empty">
-              {runsLoading ? 'Loading run history...' : 'No runs recorded yet.'}
+              {runsLoading
+                ? pick('Loading run history...', '正在加载运行记录...')
+                : pick('No runs recorded yet.', '暂无运行记录。')}
             </div>
           ) : (
             <div className="auto-runs-list">
               {runs.map((run) => {
-                const badge = runStatusBadge(run.status);
+                const badge = runStatusBadge(run.status, lang);
                 const expanded = expandedRunIds.has(run.id);
-                const dur = formatDuration(run.durationMs);
-                const bodyText = run.error ? run.error : run.output || 'Completed with no output.';
+                const dur = formatDuration(run.durationMs, lang);
+                const bodyText = run.error
+                  ? run.error
+                  : run.output || pick('Completed with no output.', '已完成，无输出内容。');
                 return (
                   <article key={run.id} className={`auto-run-row ${expanded ? 'is-expanded' : ''}`}>
                     <button
@@ -402,10 +438,12 @@ export function AutomationDetail({
                         {badge.label}
                       </span>
                       <span className="ds-pill ds-pill--subtle">
-                        {run.trigger === 'manual' ? 'Manual' : 'Scheduled'}
+                        {run.trigger === 'manual'
+                          ? pick('Manual', '手动')
+                          : pick('Scheduled', '定时')}
                       </span>
                       <span className="auto-run-time ds-tabular">
-                        {formatDateTime(run.startedAt, job.timezone, { includeSeconds: true })}
+                        {formatDateTime(run.startedAt, job.timezone, { includeSeconds: true, lang })}
                       </span>
                       <span className="auto-run-meta ds-tabular">
                         {dur && <span>{dur}</span>}
@@ -419,7 +457,7 @@ export function AutomationDetail({
                       <div className="auto-run-body">
                         <div className="auto-run-body-bar">
                           <span className="auto-run-body-label">
-                            {run.error ? 'Error details' : 'Output'}
+                            {run.error ? pick('Error details', '错误详情') : pick('Output', '输出内容')}
                           </span>
                           <button
                             type="button"
@@ -428,10 +466,10 @@ export function AutomationDetail({
                           >
                             {copiedRunId === run.id ? (
                               <>
-                                <CheckIcon size={12} /> Copied
+                                <CheckIcon size={12} /> {pick('Copied', '已复制')}
                               </>
                             ) : (
-                              'Copy'
+                              pick('Copy', '复制')
                             )}
                           </button>
                         </div>

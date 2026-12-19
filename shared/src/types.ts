@@ -110,9 +110,13 @@ export function clampBubbleAutoHideMs(value: unknown): number {
   return Math.max(MIN_BUBBLE_AUTO_HIDE_MS, Math.min(MAX_BUBBLE_AUTO_HIDE_MS, Math.round(value)));
 }
 
+export const UiLanguageSchema = z.enum(['en', 'zh']);
+export type UiLanguage = z.infer<typeof UiLanguageSchema>;
+
 export const StageConfigSchema = z.object({
   viewMode: z.enum(['stage', 'grid']),
   lighting: z.enum(['auto', 'day', 'night']),
+  language: UiLanguageSchema.default('en'),
   showClockSeconds: z.boolean(),
   showSubtitles: z.boolean(),
   showPetHint: z.boolean(),

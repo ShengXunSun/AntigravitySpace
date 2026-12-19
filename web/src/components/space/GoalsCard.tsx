@@ -6,7 +6,8 @@ import type {
   TimeBlock,
 } from '@daily-space/core/browser';
 import { memo, useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react';
-import { parseGoalPriority } from '../../utils/format';
+import { useI18n } from '../../i18n/index.js';
+import { parseGoalPriority } from '../../utils/format.js';
 import {
   CalendarIcon,
   CheckIcon,
@@ -70,12 +71,13 @@ function GoalFormFields({
   onCancel,
   onSubmit,
 }: GoalFormFieldsProps): ReactElement {
+  const { t, pick } = useI18n();
   return (
     <form className="ds-inline-form" noValidate onSubmit={onSubmit}>
       <div className="ds-form-row">
         <div className="ds-field ds-field--grow">
           <label htmlFor={`${idPrefix}-title`} className="ds-label">
-            Goal title
+            {pick('Goal title', '目标标题')}
           </label>
           <input
             id={`${idPrefix}-title`}
@@ -83,7 +85,7 @@ function GoalFormFields({
             className="ds-input"
             value={title}
             onChange={(e) => onTitleChange(e.target.value)}
-            placeholder="Finish AntigravitySpace milestone"
+            placeholder={pick('Finish AntigravitySpace milestone', '完成 AntigravitySpace 阶段目标')}
             maxLength={200}
             disabled={busy}
             autoFocus
@@ -91,7 +93,7 @@ function GoalFormFields({
         </div>
         <div className="ds-field ds-field--narrow">
           <label htmlFor={`${idPrefix}-priority`} className="ds-label">
-            Priority
+            {pick('Priority', '优先级')}
           </label>
           <select
             id={`${idPrefix}-priority`}
@@ -100,9 +102,9 @@ function GoalFormFields({
             onChange={(e) => onPriorityChange(parseGoalPriority(e.target.value))}
             disabled={busy}
           >
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            <option value="high">{t('goals.priority.high')}</option>
+            <option value="medium">{t('goals.priority.medium')}</option>
+            <option value="low">{t('goals.priority.low')}</option>
           </select>
         </div>
       </div>
@@ -110,7 +112,7 @@ function GoalFormFields({
         {showStatusPicker && (
           <div className="ds-field ds-field--narrow">
             <label htmlFor={`${idPrefix}-status`} className="ds-label">
-              Horizon
+              {pick('Horizon', '阶段')}
             </label>
             <select
               id={`${idPrefix}-status`}
@@ -121,14 +123,14 @@ function GoalFormFields({
               }
               disabled={busy}
             >
-              <option value="active">Active now</option>
-              <option value="future">Future</option>
+              <option value="active">{pick('Active now', '当前进行')}</option>
+              <option value="future">{t('goals.tab.future')}</option>
             </select>
           </div>
         )}
         <div className="ds-field ds-field--narrow">
           <label htmlFor={`${idPrefix}-target`} className="ds-label">
-            Target date (optional)
+            {pick('Target date (optional)', '目标日期（可选）')}
           </label>
           <input
             id={`${idPrefix}-target`}
@@ -141,7 +143,7 @@ function GoalFormFields({
         </div>
         <div className="ds-field ds-field--grow">
           <label htmlFor={`${idPrefix}-notes`} className="ds-label">
-            Notes (optional)
+            {pick('Notes (optional)', '备注（可选）')}
           </label>
           <input
             id={`${idPrefix}-notes`}
@@ -149,7 +151,7 @@ function GoalFormFields({
             className="ds-input"
             value={notes}
             onChange={(e) => onNotesChange(e.target.value)}
-            placeholder="Context or success criteria"
+            placeholder={pick('Context or success criteria', '背景说明或完成标准')}
             maxLength={2000}
             disabled={busy}
           />
@@ -167,7 +169,7 @@ function GoalFormFields({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common.cancel')}
         </button>
         <button type="submit" className="ds-btn ds-btn--primary ds-btn--sm" disabled={busy}>
           {submitLabel}
@@ -193,6 +195,7 @@ export const GoalsCard = memo(function GoalsCard({
   blocks,
   onMutate,
 }: GoalsCardProps): ReactElement {
+  const { isZh, t, pick } = useI18n();
   const [activeTab, setActiveTab] = useState<GoalStatus>('active');
   const [mode, setMode] = useState<GoalFormMode>({ kind: 'closed' });
   const [title, setTitle] = useState('');
@@ -284,7 +287,7 @@ export const GoalsCard = memo(function GoalsCard({
     }
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0) {
-      setFormError('Enter a goal title.');
+      setFormError(pick('Enter a goal title.', '请输入目标标题。'));
       return;
     }
     setSubmitting(true);
@@ -349,15 +352,25 @@ export const GoalsCard = memo(function GoalsCard({
 
   const badgeText =
     goals.length === 0
-      ? '0 goals'
-      : `${grouped.active.length} active · ${grouped.future.length} future · ${grouped.done.length} done`;
+      ? pick('0 goals', '0 个目标')
+      : pick(
+          `${grouped.active.length} active · ${grouped.future.length} future · ${grouped.done.length} done`,
+          `${grouped.active.length} 进行中 · ${grouped.future.length} 未来 · ${grouped.done.length} 已完成`,
+        );
+
+  const activeTabLabel =
+    activeTab === 'active'
+      ? t('goals.tab.active')
+      : activeTab === 'future'
+        ? t('goals.tab.future')
+        : t('goals.tab.done');
 
   return (
-    <section className="ds-card ds-card--goals" aria-label="Goals">
+    <section className="ds-card ds-card--goals" aria-label={t('goals.title')}>
       <div className="ds-card-head">
         <div className="ds-card-title-group">
           <TargetIcon size={16} className="ds-card-icon" />
-          <h2 className="ds-card-title">Goals</h2>
+          <h2 className="ds-card-title">{t('goals.title')}</h2>
           <span className="ds-pill ds-pill--subtle ds-tabular">{badgeText}</span>
         </div>
         <div className="ds-card-actions">
@@ -372,17 +385,17 @@ export const GoalsCard = memo(function GoalsCard({
             onClick={() => (mode.kind === 'add' ? closeForm() : openAdd())}
           >
             <PlusIcon size={13} />
-            <span>Add goal</span>
+            <span>{t('goals.add')}</span>
           </button>
         </div>
       </div>
 
-      <div className="ds-goal-tabs" role="tablist" aria-label="Goal status filter">
+      <div className="ds-goal-tabs" role="tablist" aria-label={pick('Goal status filter', '目标状态筛选')}>
         {(
           [
-            { id: 'active', label: 'Active', count: grouped.active.length },
-            { id: 'future', label: 'Future', count: grouped.future.length },
-            { id: 'done', label: 'Done', count: grouped.done.length },
+            { id: 'active', label: t('goals.tab.active'), count: grouped.active.length },
+            { id: 'future', label: t('goals.tab.future'), count: grouped.future.length },
+            { id: 'done', label: t('goals.tab.done'), count: grouped.done.length },
           ] as const
         ).map((tab) => (
           <button
@@ -404,7 +417,15 @@ export const GoalsCard = memo(function GoalsCard({
           <div className="ds-goal-celebrate-banner-copy">
             <SparklesIcon size={15} className="ds-goal-celebrate-icon" />
             <span>
-              Completed <strong>{recentCompleted.title}</strong>!
+              {isZh ? (
+                <>
+                  已完成 <strong>{recentCompleted.title}</strong>！
+                </>
+              ) : (
+                <>
+                  Completed <strong>{recentCompleted.title}</strong>!
+                </>
+              )}
             </span>
           </div>
           <div className="ds-goal-celebrate-banner-actions">
@@ -414,13 +435,13 @@ export const GoalsCard = memo(function GoalsCard({
                 className="ds-goal-celebrate-link"
                 onClick={() => setActiveTab('done')}
               >
-                View Done
+                {t('goals.viewDone')}
               </button>
             )}
             <button
               type="button"
               className="ds-icon-btn ds-icon-btn--sm"
-              aria-label="Dismiss completion highlight"
+              aria-label={pick('Dismiss completion highlight', '关闭完成提示')}
               onClick={() => setRecentCompleted(null)}
             >
               <XIcon size={12} />
@@ -438,7 +459,7 @@ export const GoalsCard = memo(function GoalsCard({
           showStatusPicker
           targetDate={targetDate}
           notes={notes}
-          submitLabel="Save"
+          submitLabel={t('common.save')}
           error={formError}
           busy={submitting}
           onTitleChange={setTitle}
@@ -452,7 +473,10 @@ export const GoalsCard = memo(function GoalsCard({
       )}
 
       {visibleGoals.length > 0 ? (
-        <ul className="ds-goal-list" aria-label={`${activeTab} goals list`}>
+        <ul
+          className="ds-goal-list"
+          aria-label={isZh ? `${activeTabLabel}目标列表` : `${activeTab} goals list`}
+        >
           {visibleGoals.map((goal) => {
             if (mode.kind === 'edit' && mode.goalId === goal.id) {
               return (
@@ -469,7 +493,7 @@ export const GoalsCard = memo(function GoalsCard({
                     showStatusPicker={goal.status !== 'done'}
                     targetDate={targetDate}
                     notes={notes}
-                    submitLabel="Save"
+                    submitLabel={t('common.save')}
                     error={formError}
                     busy={submitting}
                     onTitleChange={setTitle}
@@ -503,16 +527,16 @@ export const GoalsCard = memo(function GoalsCard({
                   <span className="ds-goal-title">{goal.title}</span>
                   <div className="ds-goal-meta">
                     <select
-                      aria-label={`Priority for ${goal.title}`}
+                      aria-label={pick(`Priority for ${goal.title}`, `${goal.title} 的优先级`)}
                       className={`ds-goal-prio-select ds-goal-prio-select--${goal.priority}`}
                       value={goal.priority}
                       onChange={(e) =>
                         void handlePriorityChange(goal.id, parseGoalPriority(e.target.value))
                       }
                     >
-                      <option value="high">High</option>
-                      <option value="medium">Medium</option>
-                      <option value="low">Low</option>
+                      <option value="high">{t('goals.priority.high')}</option>
+                      <option value="medium">{t('goals.priority.medium')}</option>
+                      <option value="low">{t('goals.priority.low')}</option>
                     </select>
                     {goal.targetDate && (
                       <span className="ds-pill ds-pill--muted ds-tabular ds-goal-target-pill">
@@ -522,12 +546,17 @@ export const GoalsCard = memo(function GoalsCard({
                     )}
                     {linkedBlocks > 0 && (
                       <span className="ds-pill ds-pill--muted ds-tabular">
-                        {linkedBlocks === 1 ? '1 block' : `${linkedBlocks} blocks`}
+                        {linkedBlocks === 1
+                          ? pick('1 block', '1 个日程')
+                          : pick(`${linkedBlocks} blocks`, `${linkedBlocks} 个日程`)}
                       </span>
                     )}
                     {status === 'done' && goal.completedAt && (
                       <span className="ds-pill ds-pill--subtle ds-tabular">
-                        Done {formatShortCompletedDate(goal.completedAt)}
+                        {pick(
+                          `Done ${formatShortCompletedDate(goal.completedAt)}`,
+                          `完成于 ${formatShortCompletedDate(goal.completedAt)}`,
+                        )}
                       </span>
                     )}
                   </div>
@@ -542,10 +571,10 @@ export const GoalsCard = memo(function GoalsCard({
                         type="button"
                         className="ds-goal-done-btn"
                         onClick={() => void handleMarkDone(goal)}
-                        aria-label={`Mark "${goal.title}" done`}
+                        aria-label={pick(`Mark "${goal.title}" done`, `将“${goal.title}”标为已完成`)}
                       >
                         <CheckIcon size={14} />
-                        <span>Done</span>
+                        <span>{t('goals.doneBtn')}</span>
                       </button>
                     )}
                     {status === 'active' && (
@@ -554,7 +583,7 @@ export const GoalsCard = memo(function GoalsCard({
                         className="ds-btn ds-btn--ghost ds-btn--xs"
                         onClick={() => void handleSetStatus(goal.id, 'future')}
                       >
-                        Push to future
+                        {t('goals.pushFuture')}
                       </button>
                     )}
                     {status === 'future' && (
@@ -563,7 +592,7 @@ export const GoalsCard = memo(function GoalsCard({
                         className="ds-btn ds-btn--secondary ds-btn--xs"
                         onClick={() => void handleSetStatus(goal.id, 'active')}
                       >
-                        Activate
+                        {t('goals.activate')}
                       </button>
                     )}
                     {status === 'done' && (
@@ -572,7 +601,7 @@ export const GoalsCard = memo(function GoalsCard({
                         className="ds-btn ds-btn--ghost ds-btn--xs"
                         onClick={() => void handleSetStatus(goal.id, 'active')}
                       >
-                        Reopen
+                        {t('goals.reopen')}
                       </button>
                     )}
                   </div>
@@ -581,16 +610,16 @@ export const GoalsCard = memo(function GoalsCard({
                       type="button"
                       className="ds-btn ds-btn--ghost ds-btn--xs"
                       onClick={() => openEdit(goal)}
-                      aria-label={`Edit goal ${goal.title}`}
+                      aria-label={pick(`Edit goal ${goal.title}`, `编辑目标 ${goal.title}`)}
                     >
-                      Edit
+                      {t('common.edit')}
                     </button>
                     <button
                       type="button"
                       className="ds-icon-btn ds-icon-btn--danger ds-icon-btn--sm"
                       onClick={() => void onMutate({ kind: 'delete_goal', date, goalId: goal.id })}
-                      aria-label={`Delete goal ${goal.title}`}
-                      title={`Delete ${goal.title}`}
+                      aria-label={pick(`Delete goal ${goal.title}`, `删除目标 ${goal.title}`)}
+                      title={pick(`Delete ${goal.title}`, `删除 ${goal.title}`)}
                     >
                       <TrashIcon size={14} />
                     </button>
@@ -604,17 +633,26 @@ export const GoalsCard = memo(function GoalsCard({
         <div className="ds-card-empty">
           <p className="ds-muted-copy">
             {activeTab === 'active'
-              ? 'No active goals right now.'
+              ? t('goals.emptyActive')
               : activeTab === 'future'
-                ? 'No goals pushed to future yet.'
-                : 'No completed goals yet.'}
+                ? t('goals.emptyFuture')
+                : t('goals.emptyDone')}
           </p>
           <p className="ds-card-empty-sub">
             {activeTab === 'active'
-              ? 'Add a long-term goal or ask Character or Gemini in chat to break a big goal into smaller goals.'
+              ? pick(
+                  'Add a long-term goal or ask Character or Gemini in chat to break a big goal into smaller goals.',
+                  '添加一个长期目标，或在聊天中让角色或 Gemini 帮你把大目标拆解成小目标。',
+                )
               : activeTab === 'future'
-                ? 'Goals pushed to future stay here across days until you activate or complete them.'
-                : 'Click the green Done button on any goal to celebrate and record your win.'}
+                ? pick(
+                    'Goals pushed to future stay here across days until you activate or complete them.',
+                    '推迟到未来的目标会一直保留在这里，直到你启用或完成它们。',
+                  )
+                : pick(
+                    'Click the green Done button on any goal to celebrate and record your win.',
+                    '点击任意目标上的绿色“完成”按钮即可庆祝并记录你的成果。',
+                  )}
           </p>
         </div>
       )}

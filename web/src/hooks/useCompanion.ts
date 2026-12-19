@@ -263,6 +263,7 @@ export const DEFAULT_SETTINGS: CompanionSettings = {
   stage: {
     viewMode: 'stage',
     lighting: 'auto',
+    language: 'en',
     showClockSeconds: true,
     showSubtitles: true,
     showPetHint: true,
@@ -327,6 +328,7 @@ function loadStoredSettings(): CompanionSettings {
       stage: {
         ...DEFAULT_SETTINGS.stage,
         ...(parsed.stage ?? {}),
+        language: parsed.stage?.language === 'zh' ? 'zh' : 'en',
         bubbleAutoHideMs: clampBubbleAutoHideMs(parsed.stage?.bubbleAutoHideMs),
       },
     };
@@ -1784,6 +1786,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   }, []);
 
   const updateStage = useCallback((patch: Partial<StageConfig>) => {
+    const nextLanguage = patch.language;
     setSettings((prev) => ({
       ...prev,
       ...(patch.showSubtitles !== undefined ? { showSubtitles: patch.showSubtitles } : {}),
@@ -1795,6 +1798,17 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
           : {}),
       },
     }));
+    if (nextLanguage === 'en' || nextLanguage === 'zh') {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            kind: 'companion_save_config',
+            patch: { subtitleLanguage: nextLanguage },
+          }),
+        );
+      }
+    }
   }, []);
 
   const resetSettings = useCallback(() => {
@@ -2540,7 +2554,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       }
       const activeIdolId =
         companionStateRef.current?.card.idolId ?? settingsRef.current.idolId ?? 'fktn';
-      const next = pickNextZoneQuip(zone, lastQuipIdxRef.current[zone], activeIdolId);
+      const next = pickNextZoneQuip(
+        zone,
+        lastQuipIdxRef.current[zone],
+        activeIdolId,
+        Math.random,
+        settingsRef.current.stage.language,
+      );
       lastQuipIdxRef.current[zone] = next.index;
       const cue = pickCueFromPool(
         getClickZoneCuesForIdol(activeIdolId, zone),

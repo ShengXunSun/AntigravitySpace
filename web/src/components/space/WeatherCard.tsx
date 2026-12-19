@@ -8,7 +8,8 @@ import {
   type WeatherSnapshot,
 } from '@daily-space/core/browser';
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { toErrorMessage } from '../../utils/format';
+import { useI18n, type UiLanguage } from '../../i18n/index.js';
+import { toErrorMessage } from '../../utils/format.js';
 import { AlertTriangleIcon, MapPinIcon, RefreshIcon, WeatherIcon, XIcon } from './Icons';
 
 export interface WeatherCardProps {
@@ -21,6 +22,44 @@ export interface WeatherCardProps {
   readonly onGeocodeCity: (query: string) => Promise<readonly GeocodedCity[]>;
 }
 
+const WMO_WEATHER_LABELS_ZH: Readonly<Record<number, string>> = {
+  0: '晴朗',
+  1: '大致晴朗',
+  2: '多云',
+  3: '阴天',
+  45: '有雾',
+  48: '雾凇',
+  51: '小毛毛雨',
+  53: '中毛毛雨',
+  55: '浓毛毛雨',
+  56: '小冻毛毛雨',
+  57: '浓冻毛毛雨',
+  61: '小雨',
+  63: '中雨',
+  65: '大雨',
+  66: '小冻雨',
+  67: '大冻雨',
+  71: '小雪',
+  73: '中雪',
+  75: '大雪',
+  77: '雪粒',
+  80: '小阵雨',
+  81: '中阵雨',
+  82: '强阵雨',
+  85: '小阵雪',
+  86: '大阵雪',
+  95: '雷阵雨',
+  96: '雷阵雨伴小冰雹',
+  99: '雷阵雨伴大冰雹',
+};
+
+function getWeatherConditionLabel(weather: WeatherSnapshot, lang: UiLanguage): string {
+  if (lang !== 'zh') {
+    return weather.conditionLabel;
+  }
+  return WMO_WEATHER_LABELS_ZH[weather.weatherCode] ?? weather.conditionLabel;
+}
+
 export function WeatherCard({
   weather,
   settings,
@@ -30,6 +69,7 @@ export function WeatherCard({
   onRefresh,
   onGeocodeCity,
 }: WeatherCardProps): ReactElement {
+  const { lang, t, pick } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -85,7 +125,7 @@ export function WeatherCard({
       const matches = await onGeocodeCity(trimmed);
       setResults(matches);
     } catch (err: unknown) {
-      setSearchError(toErrorMessage(err, 'City search failed.'));
+      setSearchError(toErrorMessage(err, pick('City search failed.', '城市搜索失败。')));
       setResults(null);
     } finally {
       setSearching(false);
@@ -125,21 +165,24 @@ export function WeatherCard({
   const unit = settings.tempUnit;
 
   return (
-    <section className="ds-card ds-card--weather" aria-label="Weather">
+    <section className="ds-card ds-card--weather" aria-label={t('nav.weather')}>
       <div className="ds-card-head">
         <button
           type="button"
           className="ds-location-btn"
           onClick={handleToggleSearch}
           aria-expanded={searchOpen}
-          aria-label={`Change weather location, currently ${settings.locationName}`}
+          aria-label={pick(
+            `Change weather location, currently ${settings.locationName}`,
+            `更改天气城市，当前为 ${settings.locationName}`,
+          )}
         >
           <MapPinIcon size={15} className="ds-card-icon" />
           <span className="ds-location-name">{settings.locationName}</span>
         </button>
 
         <div className="ds-weather-controls">
-          <div className="ds-segmented" role="group" aria-label="Temperature unit">
+          <div className="ds-segmented" role="group" aria-label={pick('Temperature unit', '温度单位')}>
             <button
               type="button"
               className={unit === 'C' ? 'ds-segmented-btn is-active' : 'ds-segmented-btn'}
@@ -162,8 +205,8 @@ export function WeatherCard({
             className="ds-icon-btn"
             onClick={() => void onRefresh(true)}
             disabled={loading}
-            aria-label="Refresh weather"
-            title="Refresh weather"
+            aria-label={pick('Refresh weather', '刷新天气')}
+            title={pick('Refresh weather', '刷新天气')}
           >
             <RefreshIcon size={15} className={loading ? 'ds-spin' : undefined} />
           </button>
@@ -171,7 +214,7 @@ export function WeatherCard({
       </div>
 
       {searchOpen && (
-        <div className="ds-city-popover" role="dialog" aria-label="Search city">
+        <div className="ds-city-popover" role="dialog" aria-label={pick('Search city', '搜索城市')}>
           <form className="ds-city-form" noValidate onSubmit={(e) => void handleSearchSubmit(e)}>
             <input
               ref={inputRef}
@@ -179,8 +222,8 @@ export function WeatherCard({
               className="ds-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search city..."
-              aria-label="City name"
+              placeholder={pick('Search city...', '搜索城市...')}
+              aria-label={pick('City name', '城市名称')}
               disabled={savingCity}
             />
             <button
@@ -188,13 +231,13 @@ export function WeatherCard({
               className="ds-btn ds-btn--primary ds-btn--sm"
               disabled={searching || savingCity || query.trim().length === 0}
             >
-              {searching ? 'Searching…' : 'Search'}
+              {searching ? pick('Searching…', '搜索中…') : pick('Search', '搜索')}
             </button>
             <button
               type="button"
               className="ds-icon-btn ds-icon-btn--sm"
               onClick={() => setSearchOpen(false)}
-              aria-label="Close city search"
+              aria-label={pick('Close city search', '关闭城市搜索')}
             >
               <XIcon size={14} />
             </button>
@@ -207,7 +250,7 @@ export function WeatherCard({
           )}
 
           {results !== null && results.length === 0 && !searchError && (
-            <p className="ds-city-empty">No matching cities found.</p>
+            <p className="ds-city-empty">{pick('No matching cities found.', '未找到匹配的城市。')}</p>
           )}
 
           {results !== null && results.length > 0 && (
@@ -241,15 +284,23 @@ export function WeatherCard({
               </span>
               <div className="ds-weather-summary">
                 <div className="ds-weather-cond-row">
-                  <span className="ds-weather-condition">{weather.conditionLabel}</span>
+                  <span className="ds-weather-condition">
+                    {getWeatherConditionLabel(weather, lang)}
+                  </span>
                   {weather.stale && (
-                    <span className="ds-pill ds-pill--warning" title="Showing cached weather">
-                      Stale
+                    <span
+                      className="ds-pill ds-pill--warning"
+                      title={pick('Showing cached weather', '正在显示缓存的天气数据')}
+                    >
+                      {pick('Stale', '缓存')}
                     </span>
                   )}
                 </div>
                 <span className="ds-weather-range ds-tabular">
-                  H: {formatTemperature(weather.highC, unit)} · L: {formatTemperature(weather.lowC, unit)}
+                  {pick(
+                    `H: ${formatTemperature(weather.highC, unit)} · L: ${formatTemperature(weather.lowC, unit)}`,
+                    `最高 ${formatTemperature(weather.highC, unit)} · 最低 ${formatTemperature(weather.lowC, unit)}`,
+                  )}
                 </span>
               </div>
             </div>
@@ -258,17 +309,17 @@ export function WeatherCard({
 
           <dl className="ds-weather-stats">
             <div className="ds-weather-stat">
-              <dt>Feels like</dt>
+              <dt>{pick('Feels like', '体感温度')}</dt>
               <dd className="ds-tabular">{formatTemperature(weather.apparentTemperatureC, unit)}</dd>
             </div>
             {weather.humidityPercent !== null && (
               <div className="ds-weather-stat">
-                <dt>Humidity</dt>
+                <dt>{pick('Humidity', '湿度')}</dt>
                 <dd className="ds-tabular">{Math.round(weather.humidityPercent)}%</dd>
               </div>
             )}
             <div className="ds-weather-stat">
-              <dt>Wind</dt>
+              <dt>{pick('Wind', '风速')}</dt>
               <dd className="ds-tabular">{Math.round(weather.windSpeedKmh)} km/h</dd>
             </div>
           </dl>
@@ -283,16 +334,18 @@ export function WeatherCard({
       ) : (
         <div className="ds-weather-empty">
           {loading ? (
-            <p className="ds-muted-copy">Loading forecast…</p>
+            <p className="ds-muted-copy">{pick('Loading forecast…', '正在加载天气预报…')}</p>
           ) : (
             <>
-              <p className="ds-muted-copy">{error ?? 'Weather data unavailable.'}</p>
+              <p className="ds-muted-copy">
+                {error ?? pick('Weather data unavailable.', '暂无天气数据。')}
+              </p>
               <button
                 type="button"
                 className="ds-btn ds-btn--secondary ds-btn--sm"
                 onClick={() => void onRefresh(true)}
               >
-                Try again
+                {pick('Try again', '重试')}
               </button>
             </>
           )}

@@ -1,6 +1,7 @@
 import type { SpaceMutation, SpaceProfile, WidgetId, WidgetPlacement } from '@daily-space/core/browser';
 import { useEffect, useMemo, type ReactElement } from 'react';
-import { WIDGET_META, formatWeekdays } from '../../utils/format';
+import { useI18n } from '../../i18n/index.js';
+import { formatWeekdays, getWidgetMeta } from '../../utils/format.js';
 import { ArrowDownIcon, ArrowUpIcon, WidgetIcon, XIcon } from './Icons';
 
 export interface CustomizeDrawerProps {
@@ -20,6 +21,7 @@ export function CustomizeDrawer({
   onClose,
   onMutate,
 }: CustomizeDrawerProps): ReactElement | null {
+  const { lang, pick } = useI18n();
   useEffect(() => {
     if (!open) {
       return;
@@ -94,15 +96,17 @@ export function CustomizeDrawer({
         <div className="ds-drawer-head">
           <div>
             <h2 id="ds-customize-title" className="ds-drawer-title">
-              Customize Space
+              {pick('Customize Space', '自定义空间')}
             </h2>
-            <p className="ds-drawer-sub">Changes save automatically to your Space.</p>
+            <p className="ds-drawer-sub">
+              {pick('Changes save automatically to your Space.', '更改会自动保存到你的空间。')}
+            </p>
           </div>
           <button
             type="button"
             className="ds-icon-btn"
             onClick={onClose}
-            aria-label="Close customize drawer"
+            aria-label={pick('Close customize drawer', '关闭自定义抽屉')}
           >
             <XIcon size={16} />
           </button>
@@ -110,7 +114,7 @@ export function CustomizeDrawer({
 
         <div className="ds-drawer-body">
           <section className="ds-drawer-section">
-            <h3 className="ds-section-label">Space profile</h3>
+            <h3 className="ds-section-label">{pick('Space profile', '空间配置方案')}</h3>
             <div className="ds-profile-list">
               {profiles.map((profile) => {
                 const isActive = profile.id === activeProfile.id;
@@ -131,7 +135,9 @@ export function CustomizeDrawer({
                     }}
                   >
                     <span className="ds-profile-name">{profile.name}</span>
-                    <span className="ds-profile-days">{formatWeekdays(profile.activeDays)}</span>
+                    <span className="ds-profile-days">
+                      {formatWeekdays(profile.activeDays, lang)}
+                    </span>
                   </button>
                 );
               })}
@@ -140,10 +146,10 @@ export function CustomizeDrawer({
             <div className="ds-switch-row">
               <div className="ds-switch-copy">
                 <span id="ds-autoswitch-label" className="ds-switch-title">
-                  Auto-switch profile by day of week
+                  {pick('Auto-switch profile by day of week', '按星期自动切换配置方案')}
                 </span>
                 <span className="ds-switch-hint">
-                  Pick a profile above to override manually.
+                  {pick('Pick a profile above to override manually.', '点击上方方案即可手动覆盖。')}
                 </span>
               </div>
               <button
@@ -165,10 +171,12 @@ export function CustomizeDrawer({
           </section>
 
           <section className="ds-drawer-section">
-            <h3 className="ds-section-label">Widgets · {activeProfile.name}</h3>
+            <h3 className="ds-section-label">
+              {pick('Widgets', '组件')} · {activeProfile.name}
+            </h3>
             <ul className="ds-widget-config-list">
               {sortedWidgets.map((widget, index) => {
-                const meta = WIDGET_META[widget.id];
+                const meta = getWidgetMeta(widget.id, lang);
                 const isFirst = index === 0;
                 const isLast = index === sortedWidgets.length - 1;
                 return (
@@ -181,7 +189,7 @@ export function CustomizeDrawer({
                         type="button"
                         role="switch"
                         aria-checked={widget.enabled}
-                        aria-label={`Toggle ${meta.label}`}
+                        aria-label={pick(`Toggle ${meta.label}`, `开关 ${meta.label}`)}
                         className={widget.enabled ? 'ds-switch is-on' : 'ds-switch'}
                         onClick={() => handleToggleWidget(widget)}
                       >
@@ -196,18 +204,21 @@ export function CustomizeDrawer({
                         type="button"
                         className="ds-span-pill"
                         onClick={() => handleToggleSpan(widget)}
-                        aria-label={`${meta.label} width: ${widget.span}. Switch width`}
-                        title="Toggle half or full width"
+                        aria-label={pick(
+                          `${meta.label} width: ${widget.span}. Switch width`,
+                          `${meta.label} 宽度：${widget.span === 'full' ? '全宽' : '半宽'}。切换宽度`,
+                        )}
+                        title={pick('Toggle half or full width', '切换半宽或全宽')}
                       >
-                        {widget.span === 'full' ? 'Full' : 'Half'}
+                        {widget.span === 'full' ? pick('Full', '全宽') : pick('Half', '半宽')}
                       </button>
                       <button
                         type="button"
                         className="ds-icon-btn ds-icon-btn--sm"
                         disabled={isFirst}
                         onClick={() => handleMove(index, -1)}
-                        aria-label={`Move ${meta.label} up`}
-                        title="Move up"
+                        aria-label={pick(`Move ${meta.label} up`, `将 ${meta.label} 上移`)}
+                        title={pick('Move up', '上移')}
                       >
                         <ArrowUpIcon size={14} />
                       </button>
@@ -216,8 +227,8 @@ export function CustomizeDrawer({
                         className="ds-icon-btn ds-icon-btn--sm"
                         disabled={isLast}
                         onClick={() => handleMove(index, 1)}
-                        aria-label={`Move ${meta.label} down`}
-                        title="Move down"
+                        aria-label={pick(`Move ${meta.label} down`, `将 ${meta.label} 下移`)}
+                        title={pick('Move down', '下移')}
                       >
                         <ArrowDownIcon size={14} />
                       </button>

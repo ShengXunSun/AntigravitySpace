@@ -46,6 +46,13 @@ import { TitleBar, type LightingSetting } from './components/TitleBar.js';
 import { TweakPanel } from './components/TweakPanel.js';
 import { UsagePanel } from './components/UsagePanel.js';
 import { useCompanion, type UseCompanionOptions } from './hooks/useCompanion.js';
+import {
+  I18nProvider,
+  getLocalizedIdolName,
+  getLocalizedIdolShortName,
+  useI18n,
+  type I18nContextValue,
+} from './i18n/index.js';
 
 export type ActiveToolId =
   | 'goals'
@@ -76,12 +83,15 @@ function nextLighting(setting: LightingSetting): LightingSetting {
   return 'auto';
 }
 
-function formatReactionActionLabel(action: CompanionReactionAction): string {
-  if (action === 'active') return 'Started';
-  if (action === 'done') return 'Done';
-  if (action === 'skipped') return 'Skipped';
-  if (action === 'goal_done') return 'Goal Done!';
-  return 'Future';
+function formatReactionActionLabel(
+  action: CompanionReactionAction,
+  t: I18nContextValue['t'],
+): string {
+  if (action === 'active') return t('reaction.active');
+  if (action === 'done') return t('reaction.done');
+  if (action === 'skipped') return t('reaction.skipped');
+  if (action === 'goal_done') return t('reaction.goal_done');
+  return t('reaction.goal_future');
 }
 
 function HeartUserIcon() {
@@ -128,8 +138,25 @@ export interface AppProps {
   readonly create3dAdapter?: () => AvatarAdapter;
 }
 
+type CompanionHookState = ReturnType<typeof useCompanion>;
+
 export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   const c = useCompanion(companionOptions);
+  return (
+    <I18nProvider lang={c.settings.stage.language}>
+      <AppContent c={c} create3dAdapter={create3dAdapter} />
+    </I18nProvider>
+  );
+}
+
+function AppContent({
+  c,
+  create3dAdapter,
+}: {
+  readonly c: CompanionHookState;
+  readonly create3dAdapter?: () => AvatarAdapter;
+}) {
+  const { lang, t, pick } = useI18n();
   const [activeTool, setActiveTool] = useState<ActiveToolId | null>(null);
   const [geminiShowSessions, setGeminiShowSessions] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -145,7 +172,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   useLayoutEffect(() => {
     document.documentElement.dataset.lighting = resolvedLighting;
     document.documentElement.dataset.theme = resolvedLighting === 'day' ? 'light' : 'dark';
-  }, [resolvedLighting]);
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  }, [resolvedLighting, lang]);
 
   const openExternalLink = useCallback(async (url: string): Promise<void> => {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -193,7 +221,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   const leftItems: readonly LauncherItem[] = [
     {
       id: 'goals',
-      label: 'Goals',
+      label: t('nav.goals'),
       icon: <TargetIcon size={20} />,
       badgeCount: openGoalsCount,
       active: activeTool === 'goals',
@@ -201,7 +229,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'schedule',
-      label: 'Schedule',
+      label: t('nav.schedule'),
       icon: <ListBlocksIcon size={20} />,
       dot: hasActiveOrNextBlock ? 'alert' : undefined,
       active: activeTool === 'schedule',
@@ -209,7 +237,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'calendar',
-      label: 'Calendar',
+      label: t('nav.calendar'),
       icon: <CalendarIcon size={20} />,
       badgeCount: calendarCount,
       active: activeTool === 'calendar',
@@ -217,22 +245,22 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'reminders',
-      label: 'Notifications',
+      label: t('nav.notifications'),
       icon: <BellIcon size={20} />,
-      badgeText: !c.reminderSettings.enabled ? 'Off' : undefined,
+      badgeText: !c.reminderSettings.enabled ? t('nav.off') : undefined,
       active: activeTool === 'reminders',
       onClick: () => toggleTool('reminders'),
     },
     {
       id: 'weather',
-      label: 'Weather',
+      label: t('nav.weather'),
       icon: <PartlyCloudyIcon size={20} />,
       active: activeTool === 'weather',
       onClick: () => toggleTool('weather'),
     },
     {
       id: 'news',
-      label: 'News',
+      label: t('nav.news'),
       icon: <NewspaperIcon size={20} />,
       active: activeTool === 'news',
       onClick: () => toggleTool('news'),
@@ -242,23 +270,23 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   const rightItems: readonly LauncherItem[] = [
     {
       id: 'gemini',
-      label: 'Gemini',
+      label: t('nav.gemini'),
       icon: <SparklesIcon size={20} />,
-      badgeText: 'Silent',
+      badgeText: t('nav.silent'),
       dot: geminiBusy ? 'accent' : undefined,
       active: activeTool === 'gemini',
       onClick: () => toggleTool('gemini'),
     },
     {
       id: 'character',
-      label: 'Character',
+      label: t('nav.character'),
       icon: <HeartUserIcon />,
       active: activeTool === 'character',
       onClick: () => toggleTool('character'),
     },
     {
       id: 'loops',
-      label: 'Automations',
+      label: t('nav.automations'),
       icon: <RepeatClockIcon />,
       badgeCount: enabledLoopsCount,
       active: activeTool === 'loops',
@@ -266,7 +294,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'plugins',
-      label: 'Plugins',
+      label: t('nav.plugins'),
       icon: <PlugIcon />,
       badgeCount: connectedWorkspaceCount,
       active: activeTool === 'plugins',
@@ -274,14 +302,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
     },
     {
       id: 'usage',
-      label: 'Usage',
+      label: t('nav.usage'),
       icon: <GaugeIcon />,
       active: activeTool === 'usage',
       onClick: () => toggleTool('usage'),
     },
     {
       id: 'tweaks',
-      label: 'Tweaks',
+      label: t('nav.tweaks'),
       icon: <SlidersIcon size={20} />,
       active: activeTool === 'tweaks',
       onClick: () => toggleTool('tweaks'),
@@ -289,12 +317,16 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   ];
 
   const activeCard = c.companionState?.card ?? null;
-  const characterName = activeCard?.name ?? 'Fujita Kotone';
-  const activeRoster =
-    getIdolById(activeCard?.idolId) ??
-    getIdolByCardId(activeCard?.id) ??
-    getIdolById(c.settings.idolId);
-  const characterShortName = activeRoster?.shortName;
+  const cardRoster = getIdolById(activeCard?.idolId) ?? getIdolByCardId(activeCard?.id);
+  const activeRoster = cardRoster ?? getIdolById(c.settings.idolId);
+  const characterName = activeCard
+    ? cardRoster && activeCard.name === cardRoster.name
+      ? getLocalizedIdolName(cardRoster, lang)
+      : activeCard.name
+    : getLocalizedIdolName(activeRoster, lang, pick('Fujita Kotone', '藤田琴音'));
+  const characterShortName = activeRoster
+    ? getLocalizedIdolShortName(activeRoster, lang)
+    : undefined;
   const hasActiveVoiceSample = Boolean(c.ttsConfig.voice.trim());
   const companionModel = c.companionState?.config.model?.trim() || DEFAULT_AGENT_MODEL;
   const companionThoughtLevel =
@@ -346,7 +378,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       />
 
       {dragOver && (
-        <div className="drop-overlay">Drop an image to use as your stage background</div>
+        <div className="drop-overlay">{t('nav.dropWallpaper')}</div>
       )}
 
       {c.errorBanner && (
@@ -355,7 +387,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
           <button
             type="button"
             className="btn-ghost"
-            aria-label="Dismiss error"
+            aria-label={pick('Dismiss error', '关闭错误提示')}
             onClick={c.clearErrorBanner}
           >
             <XIcon size={14} />
@@ -369,7 +401,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             const remaining = r.remainingLeadMinutes ?? [];
             const hasMore = remaining.length > 0 && Boolean(r.occurrenceKey);
             const nextLabel = hasMore
-              ? `Next: ${remaining.map((m) => (m === 0 ? 'at start' : `${m}m`)).join(', ')}`
+              ? t('toast.next', {
+                  leads: remaining
+                    .map((m) => (m === 0 ? t('toast.atStart') : pick(`${m}m`, `${m}分钟`)))
+                    .join(pick(', ', '、')),
+                })
               : '';
             return (
               <div key={r.key} className="stage-toast stage-toast--reminder">
@@ -378,7 +414,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
                   <button
                     type="button"
                     className="btn-ghost"
-                    aria-label="Dismiss reminder"
+                    aria-label={t('toast.dismissReminder')}
                     onClick={() => c.dismissReminderToast(r.key)}
                   >
                     <XIcon size={13} />
@@ -387,14 +423,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
                 <p>{r.subtitle?.trim() || r.body}</p>
                 {r.mutedConfirmed ? (
                   <div className="stage-toast-muted-row">
-                    <span>Future reminders stopped.</span>
+                    <span>{t('toast.futureStopped')}</span>
                     {r.occurrenceKey && (
                       <button
                         type="button"
                         className="stage-toast-undo"
                         onClick={() => c.setReminderMuted(r.occurrenceKey!, false)}
                       >
-                        Undo
+                        {t('common.undo')}
                       </button>
                     )}
                   </div>
@@ -407,14 +443,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
                         className="stage-toast-btn stage-toast-btn--keep"
                         onClick={() => c.dismissReminderToast(r.key)}
                       >
-                        Keep reminding
+                        {t('toast.keepReminding')}
                       </button>
                       <button
                         type="button"
                         className="stage-toast-btn stage-toast-btn--stop"
                         onClick={() => c.setReminderMuted(r.occurrenceKey!, true)}
                       >
-                        Stop reminders
+                        {t('toast.stopReminders')}
                       </button>
                     </div>
                   </>
@@ -446,13 +482,13 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
                 <span
                   className={`stage-toast-action-pill stage-toast-action-pill--${c.activeReaction.action}`}
                 >
-                  {formatReactionActionLabel(c.activeReaction.action)}
+                  {formatReactionActionLabel(c.activeReaction.action, t)}
                 </span>
               </div>
               <button
                 type="button"
                 className="btn-ghost"
-                aria-label="Dismiss character reaction"
+                aria-label={t('reaction.dismiss')}
                 onClick={c.dismissActiveReaction}
               >
                 <XIcon size={13} />
@@ -525,8 +561,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
 
-          <LauncherRail side="left" ariaLabel="Daily Space tools" items={leftItems} />
-          <LauncherRail side="right" ariaLabel="Assistant and settings" items={rightItems} />
+          <LauncherRail side="left" ariaLabel={pick('Daily Space tools', 'Daily Space 工具')} items={leftItems} />
+          <LauncherRail side="right" ariaLabel={pick('Assistant and settings', '助手与设置')} items={rightItems} />
 
           <CompanionBar
             characterName={characterName}
@@ -608,7 +644,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       )}
 
       {/* Daily Space modals (hidden until rail icon clicked) */}
-      <ToolModal open={activeTool === 'goals'} title="Goals" onClose={closeTool}>
+      <ToolModal open={activeTool === 'goals'} title={t('nav.goals')} onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <GoalsCard
@@ -620,13 +656,13 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
       <ToolModal
         open={activeTool === 'schedule'}
-        title="Schedule"
+        title={t('nav.schedule')}
         size="lg"
         onClose={closeTool}
       >
@@ -639,7 +675,9 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               conflicts={snap.conflicts}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
               reminderSummary={
-                c.reminderSettings.blocksEnabled ? formatReminderSummary(c.reminderSettings) : 'Off'
+                c.reminderSettings.blocksEnabled
+                  ? formatReminderSummary(c.reminderSettings, lang)
+                  : t('nav.off')
               }
               mutedReminderKeys={c.mutedReminderKeys}
               onSetReminderMuted={c.setReminderMuted}
@@ -647,11 +685,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'calendar'} title="Calendar" onClose={closeTool}>
+      <ToolModal open={activeTool === 'calendar'} title={t('nav.calendar')} onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <CalendarCard
@@ -669,11 +707,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'reminders'} title="Notifications" onClose={closeTool}>
+      <ToolModal open={activeTool === 'reminders'} title={t('nav.notifications')} onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <RemindersCard
@@ -692,11 +730,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'weather'} title="Weather" onClose={closeTool}>
+      <ToolModal open={activeTool === 'weather'} title={t('nav.weather')} onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <WeatherCard
@@ -710,11 +748,11 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'news'} title="News and Media" size="lg" onClose={closeTool}>
+      <ToolModal open={activeTool === 'news'} title={pick('News and Media', '资讯与媒体')} size="lg" onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <NewsCard
@@ -728,14 +766,14 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             />
           </div>
         ) : (
-          <div className="space-modal-empty">Connecting to Daily Space...</div>
+          <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
       </ToolModal>
 
       {/* Companion modals */}
       <ToolModal
         open={activeTool === 'character'}
-        title="Character and Memory"
+        title={pick('Character and Memory', '角色与记忆')}
         size="lg"
         onClose={closeTool}
       >
@@ -760,7 +798,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       <ToolModal
         open={activeTool === 'history'}
-        title="Character Chat History"
+        title={t('nav.historyModalTitle')}
         size="xl"
         bareBody
         onClose={closeTool}
@@ -791,8 +829,8 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       {/* Gemini Assistant drawer (strictly silent) */}
       <ToolModal
         open={activeTool === 'gemini'}
-        title="Gemini Assistant"
-        badge="Silent"
+        title={t('nav.geminiModalTitle')}
+        badge={t('nav.silent')}
         tone="dark"
         size="drawer"
         bareBody
@@ -803,7 +841,9 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             className="btn-secondary"
             onClick={() => setGeminiShowSessions((v) => !v)}
           >
-            {geminiShowSessions ? 'Back to chat' : `Sessions (${c.sessions.length})`}
+            {geminiShowSessions
+              ? pick('Back to chat', '返回对话')
+              : pick(`Sessions (${c.sessions.length})`, `会话 (${c.sessions.length})`)}
           </button>
         }
         onClose={closeTool}
@@ -862,8 +902,12 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       {/* Automations dashboard modal */}
       <ToolModal
         open={activeTool === 'loops'}
-        title="Automations"
-        badge={enabledLoopsCount > 0 ? `${enabledLoopsCount} active` : undefined}
+        title={t('nav.automations')}
+        badge={
+          enabledLoopsCount > 0
+            ? pick(`${enabledLoopsCount} active`, `${enabledLoopsCount} 个已启用`)
+            : undefined
+        }
         tone="adaptive"
         size="xl"
         bareBody
@@ -886,7 +930,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       <ToolModal
         open={activeTool === 'plugins'}
-        title="Plugins and Workspace"
+        title={pick('Plugins and Workspace', '插件与工作区')}
         tone="dark"
         size="drawer"
         bareBody
@@ -912,7 +956,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       <ToolModal
         open={activeTool === 'usage'}
-        title="Usage and Quota"
+        title={pick('Usage and Quota', '用量与额度')}
         tone="dark"
         size="drawer"
         bareBody
@@ -932,13 +976,13 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
 
       <ToolModal
         open={activeTool === 'tweaks'}
-        title="Tweak Studio"
+        title={t('tweaks.title')}
         tone="dark"
         size="drawer"
         bareBody
         headerExtra={
           <button type="button" className="btn-ghost" onClick={c.resetSettings}>
-            Reset
+            {t('common.reset')}
           </button>
         }
         onClose={closeTool}

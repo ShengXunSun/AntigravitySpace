@@ -11,8 +11,15 @@ import {
   type CompanionSlotSummary,
   type CompanionTurn,
   type ModelOption,
+  type UiLanguage,
 } from '@antigravity-space/shared';
 import { stripMemorySummaryForUi } from '../../hooks/useCompanion.js';
+import {
+  getLocalizedIdolName,
+  getLocalizedIdolShortName,
+  getLocalizedMoodLabel,
+  useI18n,
+} from '../../i18n/index.js';
 import { formatRelativeTime } from '../../utils/format.js';
 import {
   formatModelName,
@@ -59,8 +66,65 @@ export interface CompanionHistoryModalProps {
   ) => void;
 }
 
-function slotBaseTitle(slotId: string, slotIndex: number): string {
-  return slotId === 'default' ? 'Slot 1' : `Slot ${slotIndex + 1}`;
+function slotBaseTitle(slotId: string, slotIndex: number, lang: UiLanguage): string {
+  const num = slotId === 'default' ? 1 : slotIndex + 1;
+  return lang === 'zh' ? `槽位 ${num}` : `Slot ${num}`;
+}
+
+function getLocalizedConvShortName(
+  conv: Pick<CompanionConversationSummary, 'cardId' | 'idolId' | 'shortName'>,
+  lang: UiLanguage,
+): string {
+  if (lang !== 'zh') return conv.shortName;
+  const roster = getIdolById(conv.idolId) ?? getIdolByCardId(conv.cardId);
+  return roster ? getLocalizedIdolShortName(roster, 'zh', conv.shortName) : conv.shortName;
+}
+
+function getLocalizedConvCardName(
+  conv: Pick<CompanionConversationSummary, 'cardId' | 'idolId' | 'cardName'> | null,
+  fallbackName: string,
+  lang: UiLanguage,
+): string {
+  const raw = conv?.cardName ?? fallbackName;
+  if (lang !== 'zh') return raw;
+  const roster = getIdolById(conv?.idolId) ?? getIdolByCardId(conv?.cardId);
+  if (roster && raw === roster.name) {
+    return getLocalizedIdolName(roster, 'zh', raw);
+  }
+  return raw;
+}
+
+function formatLocalizedTurnTimestamp(
+  iso: string | undefined,
+  lang: UiLanguage,
+  locale: 'en-US' | 'zh-CN',
+): string {
+  if (lang !== 'zh') return formatTurnTimestamp(iso);
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  }
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
 }
 
 export function CompanionHistoryModal({
@@ -81,6 +145,7 @@ export function CompanionHistoryModal({
   onRollback,
   onReplayVoice,
 }: CompanionHistoryModalProps) {
+  const { lang, locale, pick, t } = useI18n();
   const [selectedCardId, setSelectedCardId] = useState(activeCardId);
   const [selectedSlotId, setSelectedSlotId] = useState(activeSlotId);
   const [filterMode, setFilterMode] = useState<'with_history' | 'all'>('with_history');
@@ -200,7 +265,10 @@ export function CompanionHistoryModal({
                   {
                     slotId: activeSlotId,
                     storyKey: activeCardId,
-                    label: `Slot 1 (${activeTotalTurns} ${activeTotalTurns === 1 ? 'turn' : 'turns'})`,
+                    label:
+                      lang === 'zh'
+                        ? `槽位 1（${activeTotalTurns} 轮）`
+                        : `Slot 1 (${activeTotalTurns} ${activeTotalTurns === 1 ? 'turn' : 'turns'})`,
                     turnCount: activeTotalTurns,
                     updatedAt: '',
                   },
@@ -219,7 +287,7 @@ export function CompanionHistoryModal({
             {
               slotId: 'default',
               storyKey: card.id,
-              label: 'Slot 1 (0 turns)',
+              label: lang === 'zh' ? '槽位 1（0 轮）' : 'Slot 1 (0 turns)',
               turnCount: 0,
               updatedAt: '',
             },
@@ -235,7 +303,7 @@ export function CompanionHistoryModal({
         updatedAt: isCurrent ? (activeSlots[0]?.updatedAt ?? '') : '',
       };
     });
-  }, [activeCardId, activeCardName, activeSlotId, activeSlots, activeTotalTurns, cards]);
+  }, [activeCardId, activeCardName, activeSlotId, activeSlots, activeTotalTurns, cards, lang]);
 
   const allConversations = useMemo(() => {
     const base = conversations && conversations.length > 0 ? conversations : fallbackConversations;
@@ -300,7 +368,7 @@ export function CompanionHistoryModal({
 
   const effectiveTotalTurns = pageTurns !== null ? totalTurns : isViewingActive ? activeTotalTurns : 0;
   const effectiveMatchedTurns = pageTurns !== null ? matchedTurns : displayedTurns.length;
-  const selectedCardName = selectedConv?.cardName ?? activeCardName;
+  const selectedCardName = getLocalizedConvCardName(selectedConv, activeCardName, lang);
   const selectedHasVoice = selectedConv?.hasVoiceSample ?? false;
 
   useEffect(() => {
@@ -423,9 +491,16 @@ export function CompanionHistoryModal({
 
   return (
     <div className="ch-shell ds-scope">
-      <aside className="ch-sidebar" aria-label="Character conversations">
+      <aside
+        className="ch-sidebar"
+        aria-label={pick('Character conversations', '角色对话列表')}
+      >
         <div className="ch-sidebar-head">
-          <div className="ch-filter-group" role="tablist" aria-label="Filter characters">
+          <div
+            className="ch-filter-group"
+            role="tablist"
+            aria-label={pick('Filter characters', '筛选角色')}
+          >
             <button
               type="button"
               role="tab"
@@ -433,7 +508,7 @@ export function CompanionHistoryModal({
               className={`ch-filter-btn ${filterMode === 'with_history' ? 'is-active' : ''}`}
               onClick={() => setFilterMode('with_history')}
             >
-              With history ({withHistoryCount})
+              {pick(`With history (${withHistoryCount})`, `有记录 (${withHistoryCount})`)}
             </button>
             <button
               type="button"
@@ -442,7 +517,7 @@ export function CompanionHistoryModal({
               className={`ch-filter-btn ${filterMode === 'all' ? 'is-active' : ''}`}
               onClick={() => setFilterMode('all')}
             >
-              All ({allConversations.length})
+              {pick(`All (${allConversations.length})`, `全部 (${allConversations.length})`)}
             </button>
           </div>
         </div>
@@ -450,6 +525,7 @@ export function CompanionHistoryModal({
         <div className="ch-sidebar-list">
           {visibleConversations.map((conv) => {
             const isCurrentCard = conv.cardId === activeCardId;
+            const convShortName = getLocalizedConvShortName(conv, lang);
             return (
               <section key={conv.cardId} className="ch-card-group">
                 <div className="ch-card-group-head">
@@ -467,11 +543,16 @@ export function CompanionHistoryModal({
                       )
                     }
                   >
-                    <span className="ch-card-name">{conv.shortName}</span>
-                    {isCurrentCard && <span className="ch-pill ch-pill--active">Active</span>}
+                    <span className="ch-card-name">{convShortName}</span>
+                    {isCurrentCard && (
+                      <span className="ch-pill ch-pill--active">{pick('Active', '当前')}</span>
+                    )}
                     {!conv.hasVoiceSample && (
-                      <span className="ch-pill" title="No local voice sample bundled">
-                        no voice sample
+                      <span
+                        className="ch-pill"
+                        title={pick('No local voice sample bundled', '未内置本地语音样本')}
+                      >
+                        {pick('no voice sample', '无语音样本')}
                       </span>
                     )}
                     <span className="ch-card-count ds-tabular">{conv.totalTurns}</span>
@@ -480,8 +561,14 @@ export function CompanionHistoryModal({
                     <button
                       type="button"
                       className="ch-slot-add-btn"
-                      title={`New archive slot for ${conv.shortName}`}
-                      aria-label={`New archive slot for ${conv.shortName}`}
+                      title={pick(
+                        `New archive slot for ${convShortName}`,
+                        `为 ${convShortName} 新建存档槽位`,
+                      )}
+                      aria-label={pick(
+                        `New archive slot for ${convShortName}`,
+                        `为 ${convShortName} 新建存档槽位`,
+                      )}
                       onClick={() => handleCreateSlot(conv.cardId)}
                     >
                       <PlusIcon size={12} />
@@ -496,7 +583,8 @@ export function CompanionHistoryModal({
                     const slotIsLive =
                       conv.cardId === activeCardId && slot.slotId === activeSlotId;
                     const deleteKey = `${conv.cardId}:${slot.slotId}`;
-                    const rel = formatRelativeTime(slot.updatedAt || null);
+                    const rel = formatRelativeTime(slot.updatedAt || null, undefined, lang);
+                    const slotTitle = slotBaseTitle(slot.slotId, slotIdx, lang);
                     return (
                       <div
                         key={deleteKey}
@@ -509,11 +597,16 @@ export function CompanionHistoryModal({
                         >
                           <div className="ch-slot-meta">
                             <span className="ch-slot-name">
-                              {slotBaseTitle(slot.slotId, slotIdx)}
-                              {slotIsLive && conv.slots.length > 1 ? ' · Live' : ''}
+                              {slotTitle}
+                              {slotIsLive && conv.slots.length > 1
+                                ? pick(' · Live', ' · 当前')
+                                : ''}
                             </span>
                             <span className="ch-slot-count ds-tabular">
-                              {slot.turnCount} {slot.turnCount === 1 ? 'turn' : 'turns'}
+                              {pick(
+                                `${slot.turnCount} ${slot.turnCount === 1 ? 'turn' : 'turns'}`,
+                                `${slot.turnCount} 轮`,
+                              )}
                               {rel ? ` · ${rel}` : ''}
                             </span>
                           </div>
@@ -527,22 +620,25 @@ export function CompanionHistoryModal({
                                 className="ds-btn ds-btn--sm ds-btn--danger"
                                 onClick={() => handleDeleteSlot(conv.cardId, slot.slotId)}
                               >
-                                Delete
+                                {t('common.delete')}
                               </button>
                               <button
                                 type="button"
                                 className="ds-btn ds-btn--sm"
                                 onClick={() => setConfirmDeleteSlotKey(null)}
                               >
-                                Cancel
+                                {t('common.cancel')}
                               </button>
                             </div>
                           ) : (
                             <button
                               type="button"
                               className="ch-slot-del-btn"
-                              aria-label={`Delete ${slotBaseTitle(slot.slotId, slotIdx)} for ${conv.shortName}`}
-                              title="Delete slot"
+                              aria-label={pick(
+                                `Delete ${slotTitle} for ${convShortName}`,
+                                `删除 ${convShortName} 的${slotTitle}`,
+                              )}
+                              title={pick('Delete slot', '删除槽位')}
                               onClick={() => setConfirmDeleteSlotKey(deleteKey)}
                             >
                               <TrashIcon size={12} />
@@ -564,14 +660,24 @@ export function CompanionHistoryModal({
           <div className="ch-main-title-wrap">
             <h3 className="ch-main-title">{selectedCardName}</h3>
             <span className="ch-pill">
-              {selectedSlot ? slotBaseTitle(selectedSlot.slotId, selectedSlotIdx) : 'Slot 1'}
+              {selectedSlot
+                ? slotBaseTitle(selectedSlot.slotId, selectedSlotIdx, lang)
+                : slotBaseTitle('default', 0, lang)}
             </span>
             <span className="ch-main-count ds-tabular">
               {debouncedQuery
-                ? `${effectiveMatchedTurns} matching of ${effectiveTotalTurns} ${effectiveTotalTurns === 1 ? 'turn' : 'turns'}`
-                : `${effectiveTotalTurns} ${effectiveTotalTurns === 1 ? 'turn' : 'turns'}`}
+                ? pick(
+                    `${effectiveMatchedTurns} matching of ${effectiveTotalTurns} ${effectiveTotalTurns === 1 ? 'turn' : 'turns'}`,
+                    `共 ${effectiveTotalTurns} 轮中匹配 ${effectiveMatchedTurns} 轮`,
+                  )
+                : pick(
+                    `${effectiveTotalTurns} ${effectiveTotalTurns === 1 ? 'turn' : 'turns'}`,
+                    `${effectiveTotalTurns} 轮`,
+                  )}
             </span>
-            {!isViewingActive && <span className="ch-pill">Read-only preview</span>}
+            {!isViewingActive && (
+              <span className="ch-pill">{pick('Read-only preview', '只读预览')}</span>
+            )}
           </div>
 
           <div className="ch-main-actions">
@@ -580,8 +686,8 @@ export function CompanionHistoryModal({
               <input
                 type="search"
                 className="ds-input ch-search-input"
-                aria-label="Search conversation history"
-                placeholder="Search messages or summaries..."
+                aria-label={pick('Search conversation history', '搜索对话记录')}
+                placeholder={pick('Search messages or summaries...', '搜索消息或记忆摘要...')}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
@@ -589,7 +695,7 @@ export function CompanionHistoryModal({
                 <button
                   type="button"
                   className="ch-search-clear"
-                  aria-label="Clear search"
+                  aria-label={pick('Clear search', '清除搜索')}
                   onClick={() => setSearchInput('')}
                 >
                   <XIcon size={12} />
@@ -603,7 +709,7 @@ export function CompanionHistoryModal({
                 className="ds-btn ds-btn--sm ds-btn--primary"
                 onClick={() => onContinueInChat(selectedCardId, selectedSlotId)}
               >
-                Continue in chat
+                {pick('Continue in chat', '在对话中继续')}
               </button>
             )}
           </div>
@@ -618,18 +724,28 @@ export function CompanionHistoryModal({
                 disabled={loadingMore}
                 onClick={() => void handleLoadOlder()}
               >
-                {loadingMore ? 'Loading older turns...' : 'Load older turns'}
+                {loadingMore
+                  ? pick('Loading older turns...', '正在加载更早记录...')
+                  : pick('Load older turns', '加载更早记录')}
               </button>
             </div>
           )}
 
           {loading && displayedTurns.length === 0 ? (
-            <div className="cm-empty">Loading conversation history...</div>
+            <div className="cm-empty">
+              {pick('Loading conversation history...', '正在加载对话记录...')}
+            </div>
           ) : displayedTurns.length === 0 ? (
             <div className="cm-empty">
               {debouncedQuery
-                ? `No turns matched "${debouncedQuery}" in ${selectedCardName}'s archive.`
-                : `No saved turns yet for ${selectedCardName}. Type a message in the bottom bar to start chatting.`}
+                ? pick(
+                    `No turns matched "${debouncedQuery}" in ${selectedCardName}'s archive.`,
+                    `在 ${selectedCardName} 的归档中没有找到包含“${debouncedQuery}”的对话。`,
+                  )
+                : pick(
+                    `No saved turns yet for ${selectedCardName}. Type a message in the bottom bar to start chatting.`,
+                    `${selectedCardName} 还没有已保存的对话。请在底部输入框发送消息开始聊天。`,
+                  )}
             </div>
           ) : (
             <div className="ch-list">
@@ -643,7 +759,7 @@ export function CompanionHistoryModal({
                 const isEditing = editingTurnId === turn.turnId;
                 const draft = drafts[turn.turnId] ?? turn.memorySummary ?? '';
                 const dirty = draft.trim() !== (turn.memorySummary ?? '').trim();
-                const timestamp = formatTurnTimestamp(turn.createdAt);
+                const timestamp = formatLocalizedTurnTimestamp(turn.createdAt, lang, locale);
                 const modelShort = turn.model ? formatShortModelName(models, turn.model) : '';
                 const modelFull = turn.model ? formatModelName(models, turn.model) : '';
 
@@ -655,16 +771,18 @@ export function CompanionHistoryModal({
                   >
                     <div className="ch-turn-head">
                       <div className="ch-turn-meta ds-tabular">
-                        <strong>Turn {turn.index}</strong>
+                        <strong>{pick(`Turn ${turn.index}`, `第 ${turn.index} 轮`)}</strong>
                         {timestamp && <span>· {timestamp}</span>}
-                        <span className="ch-meta-chip">{turn.mood}</span>
+                        <span className="ch-meta-chip">
+                          {lang === 'zh' ? getLocalizedMoodLabel(turn.mood, 'zh') : turn.mood}
+                        </span>
                         {modelShort && (
                           <span className="ch-meta-chip" title={modelFull}>
                             {modelShort}
                           </span>
                         )}
                         {savedTurnId === turn.turnId && (
-                          <span className="ch-pill ch-pill--active">Saved</span>
+                          <span className="ch-pill ch-pill--active">{pick('Saved', '已保存')}</span>
                         )}
                       </div>
 
@@ -674,8 +792,11 @@ export function CompanionHistoryModal({
                             <button
                               type="button"
                               className="ds-btn ds-btn--sm"
-                              aria-label={`Replay turn ${turn.index}`}
-                              title="Replay voice line"
+                              aria-label={pick(
+                                `Replay turn ${turn.index}`,
+                                `重播第 ${turn.index} 轮语音`,
+                              )}
+                              title={pick('Replay voice line', '重播该句语音')}
                               onClick={() =>
                                 onReplayVoice(turn.spokenText || turn.displayText, {
                                   cardId: selectedCardId,
@@ -684,17 +805,17 @@ export function CompanionHistoryModal({
                               }
                             >
                               <RefreshIcon size={12} />
-                              <span>Replay</span>
+                              <span>{pick('Replay', '重播')}</span>
                             </button>
                           ) : (
                             <button
                               type="button"
                               className="ds-btn ds-btn--sm"
                               disabled
-                              title="No voice sample for this character"
-                              aria-label="No voice sample"
+                              title={pick('No voice sample for this character', '该角色暂无语音样本')}
+                              aria-label={pick('No voice sample', '无语音样本')}
                             >
-                              <span>no voice sample</span>
+                              <span>{pick('no voice sample', '无语音样本')}</span>
                             </button>
                           )
                         )}
@@ -714,7 +835,11 @@ export function CompanionHistoryModal({
                             }
                           }}
                         >
-                          {isEditing ? 'Hide summary' : turn.memorySummary ? 'Edit summary' : 'Add summary'}
+                          {isEditing
+                            ? pick('Hide summary', '收起摘要')
+                            : turn.memorySummary
+                              ? pick('Edit summary', '编辑摘要')
+                              : pick('Add summary', '添加摘要')}
                         </button>
 
                         {confirmTurnId === turn.turnId ? (
@@ -724,14 +849,16 @@ export function CompanionHistoryModal({
                               className="ds-btn ds-btn--sm"
                               onClick={() => setConfirmTurnId(null)}
                             >
-                              Cancel
+                              {t('common.cancel')}
                             </button>
                             <button
                               type="button"
                               className="ds-btn ds-btn--sm ds-btn--danger"
                               onClick={() => handleRollback(turn, !isLastOverall)}
                             >
-                              {isLastOverall ? 'Confirm delete turn' : 'Confirm roll back'}
+                              {isLastOverall
+                                ? pick('Confirm delete turn', '确认删除本轮')
+                                : pick('Confirm roll back', '确认回滚到此轮')}
                             </button>
                           </div>
                         ) : (
@@ -741,12 +868,22 @@ export function CompanionHistoryModal({
                             onClick={() => setConfirmTurnId(turn.turnId)}
                             title={
                               isLastOverall
-                                ? 'Delete this latest turn and refresh the session'
-                                : 'Keep up to this turn and discard newer turns'
+                                ? pick(
+                                    'Delete this latest turn and refresh the session',
+                                    '删除最新一轮对话并刷新会话',
+                                  )
+                                : pick(
+                                    'Keep up to this turn and discard newer turns',
+                                    '保留至本轮对话并丢弃之后的记录',
+                                  )
                             }
                           >
                             <TrashIcon size={12} />
-                            <span>{isLastOverall ? 'Delete turn' : 'Roll back here'}</span>
+                            <span>
+                              {isLastOverall
+                                ? pick('Delete turn', '删除本轮')
+                                : pick('Roll back here', '回滚到此')}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -754,7 +891,7 @@ export function CompanionHistoryModal({
 
                     <div className="ch-bubbles">
                       <div className="ch-bubble ch-bubble--user">
-                        <span className="ch-msg-label">{turn.userName || 'You'}</span>
+                        <span className="ch-msg-label">{turn.userName || pick('You', '你')}</span>
                         <p className="ch-msg-body">{turn.userMessage}</p>
                       </div>
 
@@ -770,7 +907,7 @@ export function CompanionHistoryModal({
                     {isEditing ? (
                       <div className="ch-summary-row">
                         <label className="cm-label" htmlFor={`summary-${turn.turnId}`}>
-                          Memory summary
+                          {pick('Memory summary', '记忆摘要')}
                         </label>
                         <div className="ch-summary-controls">
                           <input
@@ -778,7 +915,10 @@ export function CompanionHistoryModal({
                             type="text"
                             className="ds-input"
                             value={draft}
-                            placeholder="One-line summary remembered after session rotation..."
+                            placeholder={pick(
+                              'One-line summary remembered after session rotation...',
+                              '会话轮换后仍会记住的一句话摘要...',
+                            )}
                             onChange={(e) =>
                               setDrafts((prev) => ({ ...prev, [turn.turnId]: e.target.value }))
                             }
@@ -789,14 +929,14 @@ export function CompanionHistoryModal({
                             disabled={!dirty}
                             onClick={() => handleSaveSummary(turn)}
                           >
-                            Save summary
+                            {pick('Save summary', '保存摘要')}
                           </button>
                           <button
                             type="button"
                             className="ds-btn ds-btn--sm"
                             onClick={() => setEditingTurnId(null)}
                           >
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         </div>
                       </div>
@@ -812,9 +952,9 @@ export function CompanionHistoryModal({
                             }));
                             setEditingTurnId(turn.turnId);
                           }}
-                          title="Click to edit memory summary"
+                          title={pick('Click to edit memory summary', '点击编辑记忆摘要')}
                         >
-                          <span className="ch-summary-tag">Memory</span>
+                          <span className="ch-summary-tag">{pick('Memory', '记忆')}</span>
                           <span className="ch-summary-text">{turn.memorySummary}</span>
                         </button>
                       )

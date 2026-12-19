@@ -1,7 +1,8 @@
 import { makeCalendarOccurrenceKey } from '@antigravity-space/shared';
 import type { BlockConflict, CalendarEventItem, TimeBlock } from '@daily-space/core/browser';
 import { memo, useMemo, type ReactElement } from 'react';
-import { formatEventTimeRange, formatRelativeTime } from '../../utils/format';
+import { useI18n, type UiLanguage } from '../../i18n/index.js';
+import { formatEventTimeRange, formatRelativeTime } from '../../utils/format.js';
 import {
   AlertTriangleIcon,
   BellIcon,
@@ -29,24 +30,40 @@ export interface CalendarCardProps {
 function formatCalendarLinkLabel(
   url: string,
   summary: string,
+  lang: UiLanguage,
 ): { readonly title: string; readonly ariaLabel: string } {
   try {
     const { hostname } = new URL(url);
     if (hostname === 'calendar.google.com' || hostname === 'www.google.com') {
-      return {
-        title: 'Open in Google Calendar',
-        ariaLabel: `Open ${summary} in Google Calendar`,
-      };
+      return lang === 'zh'
+        ? {
+            title: '在 Google 日历中打开',
+            ariaLabel: `在 Google 日历中打开 ${summary}`,
+          }
+        : {
+            title: 'Open in Google Calendar',
+            ariaLabel: `Open ${summary} in Google Calendar`,
+          };
     }
-    return {
-      title: `Open link on ${hostname}`,
-      ariaLabel: `Open ${summary} on ${hostname}`,
-    };
+    return lang === 'zh'
+      ? {
+          title: `在 ${hostname} 上打开链接`,
+          ariaLabel: `在 ${hostname} 上打开 ${summary}`,
+        }
+      : {
+          title: `Open link on ${hostname}`,
+          ariaLabel: `Open ${summary} on ${hostname}`,
+        };
   } catch {
-    return {
-      title: 'Open external link',
-      ariaLabel: `Open ${summary} link`,
-    };
+    return lang === 'zh'
+      ? {
+          title: '打开外部链接',
+          ariaLabel: `打开 ${summary} 的链接`,
+        }
+      : {
+          title: 'Open external link',
+          ariaLabel: `Open ${summary} link`,
+        };
   }
 }
 
@@ -63,6 +80,7 @@ export const CalendarCard = memo(function CalendarCard({
   onOpenLink,
   onSyncCalendar,
 }: CalendarCardProps): ReactElement {
+  const { lang, t, pick } = useI18n();
   const mutedSet = useMemo<ReadonlySet<string>>(
     () => new Set(mutedReminderKeys ?? []),
     [mutedReminderKeys],
@@ -77,8 +95,12 @@ export const CalendarCard = memo(function CalendarCard({
       if (conflict.kind !== 'calendar') {
         continue;
       }
-      const blockTitle = blockTitleById.get(conflict.blockId)?.trim() || 'scheduled block';
-      const label = `Overlaps ${blockTitle} ${conflict.overlapStart}–${conflict.overlapEnd}`;
+      const blockTitle =
+        blockTitleById.get(conflict.blockId)?.trim() || pick('scheduled block', '已安排日程');
+      const label = pick(
+        `Overlaps ${blockTitle} ${conflict.overlapStart}–${conflict.overlapEnd}`,
+        `与「${blockTitle}」时间冲突 ${conflict.overlapStart}–${conflict.overlapEnd}`,
+      );
       const list = map.get(conflict.calendarEventId);
       if (list) {
         list.push(label);
@@ -87,22 +109,30 @@ export const CalendarCard = memo(function CalendarCard({
       }
     }
     return map;
-  }, [blocks, conflicts]);
+  }, [blocks, conflicts, pick]);
 
   const timeLabels = useMemo<ReadonlyMap<string, string>>(
-    () => new Map(events.map((event) => [event.id, formatEventTimeRange(event, timezone)])),
-    [events, timezone],
+    () => new Map(events.map((event) => [event.id, formatEventTimeRange(event, timezone, lang)])),
+    [events, timezone, lang],
   );
 
-  const countLabel = events.length === 1 ? '1 event' : `${events.length} events`;
-  const syncLabel = syncedAt ? `Synced ${formatRelativeTime(syncedAt)}` : 'Not synced yet';
+  const countLabel =
+    events.length === 1
+      ? pick('1 event', '1 个日程')
+      : pick(`${events.length} events`, `${events.length} 个日程`);
+  const syncLabel = syncedAt
+    ? pick(
+        `Synced ${formatRelativeTime(syncedAt, undefined, lang)}`,
+        `已同步 · ${formatRelativeTime(syncedAt, undefined, lang)}`,
+      )
+    : pick('Not synced yet', '尚未同步');
 
   return (
-    <section className="ds-card ds-card--calendar" aria-label="Calendar">
+    <section className="ds-card ds-card--calendar" aria-label={t('nav.calendar')}>
       <div className="ds-card-head">
         <div className="ds-card-title-group">
           <CalendarIcon size={16} className="ds-card-icon" />
-          <h2 className="ds-card-title">Calendar</h2>
+          <h2 className="ds-card-title">{t('nav.calendar')}</h2>
           <span className="ds-pill ds-pill--subtle ds-tabular">{countLabel}</span>
         </div>
         <div className="ds-card-actions">
@@ -112,8 +142,8 @@ export const CalendarCard = memo(function CalendarCard({
               type="button"
               className="ds-icon-btn ds-icon-btn--sm"
               onClick={onSyncCalendar}
-              aria-label="Sync calendar"
-              title="Sync calendar"
+              aria-label={pick('Sync calendar', '同步日历')}
+              title={pick('Sync calendar', '同步日历')}
             >
               <RefreshIcon size={13} />
             </button>
@@ -122,12 +152,13 @@ export const CalendarCard = memo(function CalendarCard({
       </div>
 
       {events.length > 0 ? (
-        <ul className="ds-cal-list" aria-label="Google Calendar events">
+        <ul className="ds-cal-list" aria-label={pick('Google Calendar events', 'Google 日历事件')}>
           {events.map((event) => {
-            const summary = event.summary.trim() || '(No title)';
+            const summary = event.summary.trim() || pick('(No title)', '（无标题）');
             const location = event.location.trim();
             const link = event.htmlLink.trim();
-            const linkLabel = link.length > 0 ? formatCalendarLinkLabel(link, summary) : null;
+            const linkLabel =
+              link.length > 0 ? formatCalendarLinkLabel(link, summary, lang) : null;
             const warnings = conflictsByEvent.get(event.id) ?? [];
             const timeText = timeLabels.get(event.id) ?? '';
             const occKey =
@@ -144,7 +175,7 @@ export const CalendarCard = memo(function CalendarCard({
               >
                 <div className="ds-cal-time-col">
                   {event.allDay ? (
-                    <span className="ds-pill ds-pill--subtle">All day</span>
+                    <span className="ds-pill ds-pill--subtle">{pick('All day', '全天')}</span>
                   ) : (
                     <span className="ds-tabular ds-cal-time">{timeText}</span>
                   )}
@@ -172,20 +203,24 @@ export const CalendarCard = memo(function CalendarCard({
                       onClick={() => onSetReminderMuted(occKey, !isMuted)}
                       aria-label={
                         isMuted
-                          ? `Resume reminders for ${summary}`
-                          : `Stop reminders for ${summary}`
+                          ? pick(`Resume reminders for ${summary}`, `恢复「${summary}」的提醒`)
+                          : pick(`Stop reminders for ${summary}`, `停止「${summary}」的提醒`)
                       }
-                      title={isMuted ? 'Resume reminders' : 'Stop reminders for this event'}
+                      title={
+                        isMuted
+                          ? pick('Resume reminders', '恢复提醒')
+                          : pick('Stop reminders for this event', '停止此事件的提醒')
+                      }
                     >
                       {isMuted ? (
                         <>
                           <BellOffIcon size={12} />
-                          <span>Muted · Resume</span>
+                          <span>{pick('Muted · Resume', '已静音 · 恢复')}</span>
                         </>
                       ) : (
                         <>
                           <BellIcon size={12} />
-                          <span>Mute</span>
+                          <span>{t('notif.mute')}</span>
                         </>
                       )}
                     </button>
@@ -208,9 +243,14 @@ export const CalendarCard = memo(function CalendarCard({
         </ul>
       ) : syncedAt === null ? (
         <div className="ds-card-empty">
-          <p className="ds-muted-copy">Google Calendar is not synced yet.</p>
+          <p className="ds-muted-copy">
+            {pick('Google Calendar is not synced yet.', '尚未同步 Google 日历。')}
+          </p>
           <p className="ds-card-empty-sub">
-            Sync to overlay meetings on your day and spot schedule overlaps.
+            {pick(
+              'Sync to overlay meetings on your day and spot schedule overlaps.',
+              '同步后可将会议叠加到当日日程中，及时发现时间冲突。',
+            )}
           </p>
           {canSendMessage && (
             <button
@@ -219,13 +259,15 @@ export const CalendarCard = memo(function CalendarCard({
               onClick={onSyncCalendar}
             >
               <RefreshIcon size={13} />
-              <span>Sync Calendar</span>
+              <span>{pick('Sync Calendar', '同步日历')}</span>
             </button>
           )}
         </div>
       ) : (
         <div className="ds-card-empty">
-          <p className="ds-muted-copy">No events on Google Calendar for this day.</p>
+          <p className="ds-muted-copy">
+            {pick('No events on Google Calendar for this day.', '这一天在 Google 日历中没有日程。')}
+          </p>
         </div>
       )}
     </section>

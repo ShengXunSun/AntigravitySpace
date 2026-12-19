@@ -5,6 +5,7 @@ import {
   type CompanionBubbleState,
   type CompanionTurnPhase,
 } from '../../hooks/useCompanion.js';
+import { useI18n } from '../../i18n/index.js';
 import { RefreshIcon } from '../space/Icons.js';
 
 export interface SpeechBubbleProps {
@@ -40,6 +41,8 @@ export function SpeechBubble({
   onOpenVoiceSettings,
   onHoverChange,
 }: SpeechBubbleProps) {
+  const { pick } = useI18n();
+
   useEffect(() => {
     if (!visible) {
       onHoverChange?.(false);
@@ -79,7 +82,7 @@ export function SpeechBubble({
         ) : phase === 'thinking' && !primaryLine ? (
           <p className="speech-bubble-thinking">
             <span className="spinner-dot" />
-            <span>Thinking...</span>
+            <span>{pick('Thinking...', '思考中...')}</span>
           </p>
         ) : (
           <>
@@ -88,16 +91,19 @@ export function SpeechBubble({
           </>
         )}
         {ttsProvider !== 'off' && !muted && ttsProcess?.state === 'starting' && (
-          <p className="speech-bubble-tts-note">Voice starting...</p>
+          <p className="speech-bubble-tts-note">{pick('Voice starting...', '语音服务启动中...')}</p>
         )}
         {noVoiceAssigned && !muted && ttsProcess?.state !== 'starting' && !ttsError && (
           <p className="speech-bubble-tts-note">
             {onOpenVoiceSettings ? (
               <button type="button" className="speech-bubble-tts-link" onClick={onOpenVoiceSettings}>
-                No voice sample for this character (open Voice settings)
+                {pick(
+                  'No voice sample for this character (open Voice settings)',
+                  '该角色暂无语音样本（打开语音设置）',
+                )}
               </button>
             ) : (
-              'No voice sample for this character'
+              pick('No voice sample for this character', '该角色暂无语音样本')
             )}
           </p>
         )}
@@ -105,10 +111,10 @@ export function SpeechBubble({
           <p className="speech-bubble-tts-note" title={ttsError}>
             {onOpenVoiceSettings ? (
               <button type="button" className="speech-bubble-tts-link" onClick={onOpenVoiceSettings}>
-                Voice offline (open Voice settings)
+                {pick('Voice offline (open Voice settings)', '语音服务未连接（打开语音设置）')}
               </button>
             ) : (
-              'Voice offline'
+              pick('Voice offline', '语音服务未连接')
             )}
           </p>
         )}
@@ -116,15 +122,19 @@ export function SpeechBubble({
 
       <div className="speech-bubble-actions">
         {phase === 'speaking' && (
-          <span className="speech-wave-dot" aria-label="Speaking" title="Speaking" />
+          <span
+            className="speech-wave-dot"
+            aria-label={pick('Speaking', '正在说话')}
+            title={pick('Speaking', '正在说话')}
+          />
         )}
         {canReplay && (
           <button
             type="button"
             className="speech-icon-btn"
             onClick={onReplay}
-            aria-label="Replay voice line"
-            title="Replay"
+            aria-label={pick('Replay voice line', '重播语音')}
+            title={pick('Replay', '重播')}
           >
             <RefreshIcon size={13} />
           </button>
@@ -133,8 +143,8 @@ export function SpeechBubble({
           type="button"
           className={`speech-icon-btn ${muted ? 'is-muted' : ''}`}
           onClick={onToggleMute}
-          aria-label={muted ? 'Unmute voice' : 'Mute voice'}
-          title={muted ? 'Unmute' : 'Mute'}
+          aria-label={muted ? pick('Unmute voice', '取消静音') : pick('Mute voice', '静音')}
+          title={muted ? pick('Unmute', '取消静音') : pick('Mute', '静音')}
         >
           {muted ? (
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

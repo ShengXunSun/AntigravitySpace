@@ -3,6 +3,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { TurnPhase } from '@antigravity-space/shared';
 import type { ChatMessage } from '../hooks/useCompanion.js';
+import { useI18n } from '../i18n/index.js';
 
 export interface ChatPanelProps {
   readonly messages: readonly ChatMessage[];
@@ -25,6 +26,7 @@ export function ChatTranscript({
   readonly messages: readonly ChatMessage[];
   readonly glassOpacity: number;
 }) {
+  const { pick } = useI18n();
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -47,16 +49,24 @@ export function ChatTranscript({
     >
       {rendered.length === 0 ? (
         <div className="chat-empty">
-          <p className="chat-empty-title">Gemini Assistant (Silent)</p>
+          <p className="chat-empty-title">
+            {pick('Gemini Assistant (Silent)', 'Gemini 助手（静默）')}
+          </p>
           <p className="chat-empty-sub">
-            Ask Gemini to plan your day, update goals, or inspect Google Workspace and code.
-            Replies here stay silent and never trigger companion speech.
+            {pick(
+              'Ask Gemini to plan your day, update goals, or inspect Google Workspace and code. Replies here stay silent and never trigger companion speech.',
+              '让 Gemini 帮你规划日程、更新目标，或查看 Google Workspace 与代码。此处的回复保持静默，不会触发角色语音播报。',
+            )}
           </p>
         </div>
       ) : (
         rendered.map((m) => (
           <article key={m.id} className={`msg msg-${m.role}`}>
-            {m.role === 'loop' && <div className="msg-loop-tag">Automation: {m.label}</div>}
+            {m.role === 'loop' && (
+              <div className="msg-loop-tag">
+                {pick(`Automation: ${m.label}`, `自动化：${m.label}`)}
+              </div>
+            )}
             {m.html !== null ? (
               <div
                 className="msg-markdown"
@@ -84,6 +94,7 @@ export function ComposerBar({
   onSend(text: string): void;
   onStop(): void;
 }) {
+  const { t, pick } = useI18n();
   const [draft, setDraft] = useState('');
   const busy = phase === 'thinking' || phase === 'speaking';
 
@@ -103,7 +114,10 @@ export function ComposerBar({
         className="composer-input"
         rows={1}
         value={draft}
-        placeholder="Message Gemini (silent, no voice output)..."
+        placeholder={pick(
+          'Message Gemini (silent, no voice output)...',
+          '向 Gemini 发送消息（静默，无语音输出）...',
+        )}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
@@ -114,11 +128,11 @@ export function ComposerBar({
       />
       {busy && (
         <button type="button" className="btn-stop" onClick={onStop}>
-          Stop
+          {t('common.stop')}
         </button>
       )}
       <button type="button" className="btn-send" onClick={submit} disabled={draft.trim().length === 0}>
-        Send
+        {t('common.send')}
       </button>
     </div>
   );

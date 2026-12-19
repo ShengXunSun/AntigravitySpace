@@ -10,6 +10,14 @@ import type {
 } from '../avatar/AvatarAdapter.js';
 import { Gakumas3dAvatarAdapter } from '../avatar/Gakumas3dAvatarAdapter.js';
 import { SpriteAvatarAdapter } from '../avatar/SpriteAvatarAdapter.js';
+import { useI18n } from '../i18n/index.js';
+
+function localizeStageStatusMessage(message: string, isZh: boolean): string {
+  if (!isZh) return message;
+  if (message === 'Starting 3D stage...') return '正在启动 3D 舞台...';
+  if (message.startsWith('Loading ')) return `正在加载 ${message.slice('Loading '.length)}`;
+  return message;
+}
 
 export interface CueTrigger {
   readonly id: number;
@@ -39,6 +47,7 @@ export interface StageAvatarProps {
 }
 
 export function StageAvatar(props: StageAvatarProps) {
+  const { isZh, t, pick } = useI18n();
   const mode: AvatarRendererMode = props.rendererMode ?? '2d';
   const idolId = props.idolId ?? 'fktn';
   const costume = props.costume ?? 'Default';
@@ -189,18 +198,18 @@ export function StageAvatar(props: StageAvatarProps) {
           {status.state === 'loading' && (
             <div className="stage-3d-status-pill" role="status" aria-live="polite">
               <span className="spinner-dot" />
-              <span>{status.message}</span>
+              <span>{localizeStageStatusMessage(status.message, isZh)}</span>
             </div>
           )}
           {status.state === 'error' && (
             <div className="stage-3d-status-pill stage-3d-status-pill--error" role="status">
-              <span>{status.message}</span>
+              <span>{localizeStageStatusMessage(status.message, isZh)}</span>
               <button
                 type="button"
                 className="stage-3d-status-btn"
                 onClick={() => adapterRef.current?.setCharacter?.(idolId, costume, quality)}
               >
-                Retry
+                {t('common.retry')}
               </button>
               {props.onSwitchTo2d && (
                 <button
@@ -208,7 +217,7 @@ export function StageAvatar(props: StageAvatarProps) {
                   className="stage-3d-status-btn"
                   onClick={props.onSwitchTo2d}
                 >
-                  Use 2D
+                  {pick('Use 2D', '切换为 2D')}
                 </button>
               )}
             </div>
@@ -218,7 +227,11 @@ export function StageAvatar(props: StageAvatarProps) {
       {(props.phase === 'thinking' || props.activeTool) && (
         <div className="avatar-activity-chip">
           <span className="spinner-dot" />
-          <span>{props.activeTool ? `Using ${props.activeTool}` : 'Thinking...'}</span>
+          <span>
+            {props.activeTool
+              ? pick(`Using ${props.activeTool}`, `正在使用 ${props.activeTool}`)
+              : pick('Thinking...', '思考中...')}
+          </span>
         </div>
       )}
     </div>

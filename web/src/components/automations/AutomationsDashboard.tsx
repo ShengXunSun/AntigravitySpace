@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AUTOMATION_TEMPLATES,
-  describeCron,
   type AutomationCreateInput,
   type AutomationJob,
   type AutomationRun,
@@ -9,10 +8,12 @@ import {
   type AutomationUpdateInput,
   type ModelOption,
 } from '@antigravity-space/shared';
+import { useI18n } from '../../i18n/index.js';
 import { ClockIcon, PlusIcon } from '../space/Icons.js';
 import { AutomationDetail, type AutomationDetailTab } from './AutomationDetail.js';
 import { AutomationEditor, type AutomationFormValues } from './AutomationEditor.js';
 import { AutomationList, type AutomationFilter } from './AutomationList.js';
+import { formatScheduleSummary, localizeAutomationTemplate } from './formatters.js';
 
 export interface AutomationsDashboardProps {
   readonly automations: readonly AutomationJob[];
@@ -41,6 +42,7 @@ export function AutomationsDashboard({
   onDelete,
   onFetchRuns,
 }: AutomationsDashboardProps) {
+  const { lang, pick } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(() => automations[0]?.id ?? null);
   const [creating, setCreating] = useState(false);
   const [draftTemplate, setDraftTemplate] = useState<AutomationTemplate | null>(null);
@@ -115,10 +117,12 @@ export function AutomationsDashboard({
           <div className="auto-empty-icon">
             <ClockIcon size={24} />
           </div>
-          <h3 className="auto-empty-title">No automations yet</h3>
+          <h3 className="auto-empty-title">{pick('No automations yet', '暂无自动化任务')}</h3>
           <p className="auto-empty-sub">
-            Schedule recurring prompts that run locally while AntigravitySpace is open. New
-            automations start paused until you turn them on.
+            {pick(
+              'Schedule recurring prompts that run locally while AntigravitySpace is open. New automations start paused until you turn them on.',
+              '设置在 AntigravitySpace 运行期间本地自动执行的定时任务。新建的自动化默认处于暂停状态，需手动开启。',
+            )}
           </p>
           <button
             type="button"
@@ -126,24 +130,29 @@ export function AutomationsDashboard({
             onClick={() => handleStartCreate(null)}
           >
             <PlusIcon size={15} />
-            New automation
+            {pick('New automation', '新建自动化')}
           </button>
 
           <div className="auto-empty-templates">
-            <div className="auto-section-label">Start from a template</div>
+            <div className="auto-section-label">{pick('Start from a template', '从模板快速开始')}</div>
             <div className="auto-template-grid">
-              {AUTOMATION_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className="auto-template-card"
-                  onClick={() => handleStartCreate(tpl)}
-                >
-                  <span className="auto-template-card-name">{tpl.name}</span>
-                  <span className="auto-template-card-desc">{tpl.description}</span>
-                  <span className="auto-template-card-cron">{describeCron(tpl.cron)}</span>
-                </button>
-              ))}
+              {AUTOMATION_TEMPLATES.map((rawTpl) => {
+                const tpl = localizeAutomationTemplate(rawTpl, lang);
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="auto-template-card"
+                    onClick={() => handleStartCreate(tpl)}
+                  >
+                    <span className="auto-template-card-name">{tpl.name}</span>
+                    <span className="auto-template-card-desc">{tpl.description}</span>
+                    <span className="auto-template-card-cron">
+                      {formatScheduleSummary(tpl.cron, undefined, lang)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -218,7 +227,10 @@ export function AutomationsDashboard({
           />
         ) : (
           <div className="auto-empty-note auto-empty-note--center">
-            Select an automation to inspect its schedule and run history.
+            {pick(
+              'Select an automation to inspect its schedule and run history.',
+              '选择一个自动化任务以查看其计划和运行记录。',
+            )}
           </div>
         )}
       </div>

@@ -1,6 +1,7 @@
-import { describeCron, type AutomationJob } from '@antigravity-space/shared';
+import type { AutomationJob } from '@antigravity-space/shared';
+import { useI18n } from '../../i18n/index.js';
 import { PlusIcon, XIcon } from '../space/Icons.js';
-import { formatRelativeTime, getJobVisualStatus } from './formatters.js';
+import { formatRelativeTime, formatScheduleSummary, getJobVisualStatus } from './formatters.js';
 
 export type AutomationFilter = 'all' | 'active' | 'paused';
 
@@ -36,6 +37,7 @@ export function AutomationList({
   onSelect,
   onStartCreate,
 }: AutomationListProps) {
+  const { lang, pick } = useI18n();
   const activeCount = jobs.filter((j) => j.enabled).length;
   const pausedCount = jobs.length - activeCount;
 
@@ -52,13 +54,13 @@ export function AutomationList({
   });
 
   const filters: readonly { readonly id: AutomationFilter; readonly label: string; readonly count: number }[] = [
-    { id: 'all', label: 'All', count: jobs.length },
-    { id: 'active', label: 'Active', count: activeCount },
-    { id: 'paused', label: 'Paused', count: pausedCount },
+    { id: 'all', label: pick('All', '全部'), count: jobs.length },
+    { id: 'active', label: pick('Active', '已启用'), count: activeCount },
+    { id: 'paused', label: pick('Paused', '已暂停'), count: pausedCount },
   ];
 
   return (
-    <aside className="auto-sidebar" aria-label="Automations list">
+    <aside className="auto-sidebar" aria-label={pick('Automations list', '自动化列表')}>
       <div className="auto-sidebar-top">
         <button
           type="button"
@@ -66,7 +68,7 @@ export function AutomationList({
           onClick={onStartCreate}
         >
           <PlusIcon size={14} />
-          New automation
+          {pick('New automation', '新建自动化')}
         </button>
 
         <div className="auto-search-wrap">
@@ -77,15 +79,15 @@ export function AutomationList({
             type="search"
             className="ds-input auto-search-input"
             value={search}
-            placeholder="Search automations..."
-            aria-label="Search automations"
+            placeholder={pick('Search automations...', '搜索自动化...')}
+            aria-label={pick('Search automations', '搜索自动化')}
             onChange={(e) => onSearchChange(e.target.value)}
           />
           {search.length > 0 && (
             <button
               type="button"
               className="auto-search-clear"
-              aria-label="Clear search"
+              aria-label={pick('Clear search', '清除搜索')}
               onClick={() => onSearchChange('')}
             >
               <XIcon size={12} />
@@ -93,7 +95,11 @@ export function AutomationList({
           )}
         </div>
 
-        <div className="auto-filter-row" role="group" aria-label="Filter automations">
+        <div
+          className="auto-filter-row"
+          role="group"
+          aria-label={pick('Filter automations', '筛选自动化')}
+        >
           {filters.map((item) => (
             <button
               key={item.id}
@@ -111,10 +117,12 @@ export function AutomationList({
 
       <div className="auto-list-scroll">
         {filtered.length === 0 ? (
-          <div className="auto-list-empty">No automations match your filter.</div>
+          <div className="auto-list-empty">
+            {pick('No automations match your filter.', '没有符合筛选条件的自动化。')}
+          </div>
         ) : (
           filtered.map((job) => {
-            const status = getJobVisualStatus(job);
+            const status = getJobVisualStatus(job, lang);
             const isSelected = !creating && job.id === selectedId;
             return (
               <button
@@ -133,18 +141,18 @@ export function AutomationList({
                   <span className="auto-list-item-name">{job.name}</span>
                   <span className="auto-list-item-time ds-tabular">
                     {job.lastStatus === 'running'
-                      ? 'Now'
+                      ? pick('Now', '运行中')
                       : job.lastRunAt
-                        ? formatRelativeTime(job.lastRunAt)
-                        : 'New'}
+                        ? formatRelativeTime(job.lastRunAt, undefined, lang)
+                        : pick('New', '未运行')}
                   </span>
                 </div>
                 <div className="auto-list-item-sub">
                   <span className="auto-runner-tag">
-                    {job.runner === 'character' ? 'Character' : 'Gemini'}
+                    {job.runner === 'character' ? pick('Character', '角色') : 'Gemini'}
                   </span>
                   {' · '}
-                  {describeCron(job.cron)}
+                  {formatScheduleSummary(job.cron, undefined, lang)}
                 </div>
               </button>
             );

@@ -396,31 +396,31 @@ function formatReactionSubtitle(
   const next = ctx.nextUpcomingItem;
   if (ctx.block.action === 'active') {
     return subtitleLanguage === 'zh'
-      ? `${addr}，開始「${title}」了呢！我會在旁邊幫你加油的！`
+      ? `${addr}，开始“${title}”了呢！我会在旁边给你加油的！`
       : `${addr}, starting "${title}"! You have got this, I am cheering for you!`;
   }
   if (ctx.block.action === 'done') {
     if (ctx.counts.allBlocksClosed) {
       return subtitleLanguage === 'zh'
-        ? `${addr}，「${title}」完成了！今天的排程全部結束了，辛苦了！`
+        ? `${addr}，“${title}”完成了！今天的日程全部结束了，辛苦了！`
         : `${addr}, "${title}" is done, and that wraps up your whole schedule for today! Great work!`;
     }
     if (next) {
       return subtitleLanguage === 'zh'
-        ? `${addr}，「${title}」完成了，辛苦了！下一個是 ${next.startTime} 的「${next.title}」，先喘口氣吧。`
+        ? `${addr}，“${title}”完成了，辛苦了！下一个是 ${next.startTime} 的“${next.title}”，先喘口气吧。`
         : `${addr}, nice work finishing "${title}"! You still have "${next.title}" at ${next.startTime}, so take a quick breather first.`;
     }
     return subtitleLanguage === 'zh'
-      ? `${addr}，「${title}」完成了！真的辛苦你了！`
+      ? `${addr}，“${title}”完成了！真的辛苦你了！`
       : `${addr}, awesome job finishing "${title}"!`;
   }
   if (next) {
     return subtitleLanguage === 'zh'
-      ? `${addr}，跳過「${title}」也沒關係，先好好休息一下吧。等 ${next.startTime} 的「${next.title}」前再調整節奏就好。`
+      ? `${addr}，跳过“${title}”也没关系，先好好休息一下吧。等 ${next.startTime} 的“${next.title}”前再调整节奏就好。`
       : `${addr}, it is completely fine to skip "${title}". Take a rest for now before "${next.title}" at ${next.startTime}.`;
   }
   return subtitleLanguage === 'zh'
-    ? `${addr}，跳過「${title}」也沒關係喔，累了就好好休息一下吧。`
+    ? `${addr}，跳过“${title}”也没关系哦，累了就好好休息一下吧。`
     : `${addr}, skipping "${title}" is totally okay. Please take a proper rest.`;
 }
 
@@ -896,7 +896,7 @@ export function buildScheduleReactionPrompt(params: {
     `[cue:${allowedCues.join('|')}]`,
     '[style:one short Japanese sentence describing emotion, pace, and energy, under 100 chars]',
     `[SPEAK]Strictly natural Japanese (日本語) for voice synthesis. Start with one plain-English delivery tag in square brackets (for example [cheerful, animated], [warm, gentle], [calm, thoughtful], [soft, gentle], or [excited, energetic]). Address the user strictly as ${addr}.${asciiException} ${secondPersonRule} Adapt any English or Chinese task or event title naturally into spoken Japanese or katakana (never leave raw English words outside the bracket tag).[/SPEAK]`,
-    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching [SPEAK], keeping exact original task and event titles.[/SUBTITLE]`,
+    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching [SPEAK], keeping exact original task and event titles.[/SUBTITLE]`,
   ]
     .filter(Boolean)
     .join('\n\n');

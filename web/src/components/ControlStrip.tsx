@@ -1,5 +1,23 @@
 import type { ContextUsage, ModelOption, PlanQuota } from '@antigravity-space/shared';
+import { useI18n } from '../i18n/index.js';
 import { ensureModelOptions } from '../utils/modelLabels.js';
+
+const THOUGHT_LABELS_ZH: Readonly<Record<string, string>> = {
+  off: '关',
+  none: '无',
+  auto: '自动',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最高',
+};
+
+function localizeThoughtLabel(option: ModelOption, isZh: boolean): string {
+  if (!isZh) return option.name;
+  return THOUGHT_LABELS_ZH[option.value.trim().toLowerCase()] ?? option.name;
+}
 
 export interface ControlStripProps {
   readonly currentModel: string;
@@ -53,6 +71,7 @@ function ProgressRing({ fraction, color }: { readonly fraction: number; readonly
 }
 
 export function ControlStrip(props: ControlStripProps) {
+  const { isZh, pick } = useI18n();
   const ctxFrac =
     props.contextUsage.size > 0
       ? Math.min(1, props.contextUsage.used / props.contextUsage.size)
@@ -80,7 +99,7 @@ export function ControlStrip(props: ControlStripProps) {
       <div className="control-strip-selectors">
         <select
           className="compact-select"
-          aria-label="Gemini Assistant model"
+          aria-label={pick('Gemini Assistant model', 'Gemini 助手模型')}
           value={props.currentModel}
           onChange={(e) => props.onSetModel(e.target.value)}
         >
@@ -93,13 +112,13 @@ export function ControlStrip(props: ControlStripProps) {
 
         <select
           className="compact-select thinking-select"
-          aria-label="Gemini Assistant thinking level"
+          aria-label={pick('Gemini Assistant thinking level', 'Gemini 助手思考深度')}
           value={props.currentThoughtLevel}
           onChange={(e) => props.onSetThoughtLevel(e.target.value)}
         >
-          {thoughtOptions.map((t) => (
-            <option key={t.value} value={t.value}>
-              Think: {t.name}
+          {thoughtOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {pick(`Think: ${opt.name}`, `思考：${localizeThoughtLabel(opt, isZh)}`)}
             </option>
           ))}
         </select>
@@ -110,12 +129,12 @@ export function ControlStrip(props: ControlStripProps) {
           type="button"
           className={`meter-pill ${props.usageOpen ? 'active' : ''}`}
           onClick={props.onOpenUsage}
-          title="View context window and token breakdown"
+          title={pick('View context window and token breakdown', '查看上下文窗口与 Token 明细')}
         >
           <ProgressRing fraction={ctxFrac} color={ctxColor} />
           <span>
-            ctx {formatTokens(props.contextUsage.used)}/{formatTokens(props.contextUsage.size)} (
-            {ctxPct}%)
+            {pick('ctx', '上下文')} {formatTokens(props.contextUsage.used)}/
+            {formatTokens(props.contextUsage.size)} ({ctxPct}%)
           </span>
         </button>
 
@@ -123,17 +142,27 @@ export function ControlStrip(props: ControlStripProps) {
           type="button"
           className={`meter-pill ${props.usageOpen ? 'active' : ''}`}
           onClick={props.onOpenUsage}
-          title="View plan quota limits and reset timers"
+          title={pick('View plan quota limits and reset timers', '查看方案额度限制与重置倒计时')}
         >
           <ProgressRing fraction={primaryFrac} color={quotaColor} />
           {activeGroup ? (
             <span>
-              {bucket5h ? `5h ${Math.round(bucket5h.remainingFraction * 100)}%` : ''}
+              {bucket5h
+                ? pick(
+                    `5h ${Math.round(bucket5h.remainingFraction * 100)}%`,
+                    `5小时 ${Math.round(bucket5h.remainingFraction * 100)}%`,
+                  )
+                : ''}
               {bucket5h && bucketWk ? ' · ' : ''}
-              {bucketWk ? `wk ${Math.round(bucketWk.remainingFraction * 100)}%` : ''}
+              {bucketWk
+                ? pick(
+                    `wk ${Math.round(bucketWk.remainingFraction * 100)}%`,
+                    `每周 ${Math.round(bucketWk.remainingFraction * 100)}%`,
+                  )
+                : ''}
             </span>
           ) : (
-            <span>Quota</span>
+            <span>{pick('Quota', '额度')}</span>
           )}
         </button>
       </div>

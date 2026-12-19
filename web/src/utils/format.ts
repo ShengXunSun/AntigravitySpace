@@ -1,3 +1,4 @@
+import type { UiLanguage } from '@antigravity-space/shared';
 import {
   formatLocalHHmm,
   sortBlocks,
@@ -23,8 +24,8 @@ export const WIDGET_META: Readonly<Record<WidgetId, WidgetMeta>> = {
     description: 'Current temperature, conditions, high/low, and city picker.',
   },
   goals: {
-    label: 'Daily Goals',
-    description: 'Prioritized goals for today with completion tracking and carry-over.',
+    label: 'Goals',
+    description: 'Persistent active, future, and completed goals with priorities.',
   },
   schedule: {
     label: 'Schedule',
@@ -44,10 +45,52 @@ export const WIDGET_META: Readonly<Record<WidgetId, WidgetMeta>> = {
   },
 };
 
-const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WIDGET_META_ZH: Readonly<Record<WidgetId, WidgetMeta>> = {
+  clock_now: {
+    label: '时钟与当前任务',
+    description: '显示本地实时时间以及当前和下一个日程安排。',
+  },
+  weather: {
+    label: '天气',
+    description: '显示当前温度、天气状况、最高/最低温及城市选择。',
+  },
+  goals: {
+    label: '目标',
+    description: '长期保存的进行中、未来及已完成目标，支持优先级管理。',
+  },
+  schedule: {
+    label: '日程',
+    description: '时间块任务安排、分步说明与提醒设置。',
+  },
+  calendar: {
+    label: '日历',
+    description: '同步 Google 日历日程，并提示时间冲突。',
+  },
+  reminders: {
+    label: '通知',
+    description: '统一管理日程、日历与自动化的弹窗和语音提醒。',
+  },
+  news: {
+    label: '资讯与媒体',
+    description: '自定义外部新闻网站链接与最新 RSS 头条预览。',
+  },
+};
 
-export function formatDurationMinutes(minutes: number): string {
+export function getWidgetMeta(id: WidgetId, lang: UiLanguage = 'en'): WidgetMeta {
+  return lang === 'zh' ? WIDGET_META_ZH[id] : WIDGET_META[id];
+}
+
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEKDAY_SHORT_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+export function formatDurationMinutes(minutes: number, lang: UiLanguage = 'en'): string {
   const safe = Math.max(0, Math.round(minutes));
+  if (lang === 'zh') {
+    if (safe < 60) return `${safe} 分钟`;
+    const hours = Math.floor(safe / 60);
+    const rem = safe % 60;
+    return rem === 0 ? `${hours} 小时` : `${hours} 小时 ${rem} 分钟`;
+  }
   if (safe < 60) {
     return `${safe} min`;
   }
@@ -56,7 +99,11 @@ export function formatDurationMinutes(minutes: number): string {
   return rem === 0 ? `${hours}h` : `${hours}h ${rem}m`;
 }
 
-export function formatRelativeTime(iso: string | null, nowMs: number = Date.now()): string {
+export function formatRelativeTime(
+  iso: string | null,
+  nowMs: number = Date.now(),
+  lang: UiLanguage = 'en',
+): string {
   if (!iso) {
     return '';
   }
@@ -66,41 +113,45 @@ export function formatRelativeTime(iso: string | null, nowMs: number = Date.now(
   }
   const diffSec = Math.floor((nowMs - parsed) / 1000);
   if (diffSec < 60) {
-    return 'Just now';
+    return lang === 'zh' ? '刚刚' : 'Just now';
   }
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return `${diffMin}m ago`;
+    return lang === 'zh' ? `${diffMin} 分钟前` : `${diffMin}m ago`;
   }
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) {
-    return `${diffHours}h ago`;
+    return lang === 'zh' ? `${diffHours} 小时前` : `${diffHours}h ago`;
   }
   if (diffHours < 48) {
-    return 'Yesterday';
+    return lang === 'zh' ? '昨天' : 'Yesterday';
   }
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(parsed));
+  return new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date(parsed));
 }
 
-export function formatWeekdays(days: readonly number[]): string {
+export function formatWeekdays(days: readonly number[], lang: UiLanguage = 'en'): string {
   const unique = [...new Set(days)].filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b);
   if (unique.length === 0) {
-    return 'Manual';
+    return lang === 'zh' ? '手动' : 'Manual';
   }
   if (unique.length === 7) {
-    return 'Every day';
+    return lang === 'zh' ? '每天' : 'Every day';
   }
   const joined = unique.join(',');
   if (joined === '1,2,3,4,5') {
-    return 'Mon–Fri';
+    return lang === 'zh' ? '周一至周五' : 'Mon–Fri';
   }
   if (joined === '0,6') {
-    return 'Sat–Sun';
+    return lang === 'zh' ? '周六至周日' : 'Sat–Sun';
   }
+  const labels = lang === 'zh' ? WEEKDAY_SHORT_ZH : WEEKDAY_SHORT;
   return unique
-    .map((day) => WEEKDAY_SHORT[day])
+    .map((day) => labels[day])
     .filter((label) => label !== undefined)
-    .join(', ');
+    .join(lang === 'zh' ? '、' : ', ');
 }
 
 export function formatTimezoneLabel(timezone: string): string {
@@ -125,20 +176,24 @@ export function shiftLocalDate(dateStr: string, deltaDays: number): string {
   return `${y}-${m}-${d}`;
 }
 
-export function formatPlanDateLabel(dateStr: string, todayDate: string): string {
+export function formatPlanDateLabel(
+  dateStr: string,
+  todayDate: string,
+  lang: UiLanguage = 'en',
+): string {
   if (dateStr === todayDate) {
-    return 'Today';
+    return lang === 'zh' ? '今天' : 'Today';
   }
   if (dateStr === shiftLocalDate(todayDate, -1)) {
-    return 'Yesterday';
+    return lang === 'zh' ? '昨天' : 'Yesterday';
   }
   if (dateStr === shiftLocalDate(todayDate, 1)) {
-    return 'Tomorrow';
+    return lang === 'zh' ? '明天' : 'Tomorrow';
   }
   const year = Number(dateStr.slice(0, 4));
   const month = Number(dateStr.slice(5, 7));
   const day = Number(dateStr.slice(8, 10));
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en-US', {
     timeZone: 'UTC',
     weekday: 'short',
     month: 'short',
@@ -149,9 +204,10 @@ export function formatPlanDateLabel(dateStr: string, todayDate: string): string 
 export function formatEventTimeRange(
   event: Pick<CalendarEventItem, 'allDay' | 'startIso' | 'endIso'>,
   timezone: string,
+  lang: UiLanguage = 'en',
 ): string {
   if (event.allDay) {
-    return 'All day';
+    return lang === 'zh' ? '全天' : 'All day';
   }
   const start = new Date(event.startIso);
   const end = new Date(event.endIso);

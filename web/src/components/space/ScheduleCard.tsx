@@ -12,6 +12,7 @@ import {
   type TimeBlock,
 } from '@daily-space/core/browser';
 import { memo, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
+import { useI18n } from '../../i18n/index.js';
 import {
   AlertTriangleIcon,
   BellIcon,
@@ -50,13 +51,6 @@ interface BlockDraft {
   readonly remindLeadMinutes: RemindLeadMinutes;
   readonly triggerAgentCheckIn: boolean;
 }
-
-const STATUS_LABEL: Readonly<Record<BlockStatus, string>> = {
-  planned: 'Planned',
-  active: 'Active',
-  done: 'Done',
-  skipped: 'Skipped',
-};
 
 function createNextDraft(
   sorted: readonly TimeBlock[],
@@ -102,6 +96,16 @@ export const ScheduleCard = memo(function ScheduleCard({
   onSetReminderMuted,
   onMutate,
 }: ScheduleCardProps): ReactElement {
+  const { t, pick } = useI18n();
+  const statusLabels = useMemo<Readonly<Record<BlockStatus, string>>>(
+    () => ({
+      planned: t('schedule.status.planned'),
+      active: t('schedule.status.active'),
+      done: t('schedule.status.done'),
+      skipped: t('schedule.status.skipped'),
+    }),
+    [t],
+  );
   const mutedSet = useMemo<ReadonlySet<string>>(
     () => new Set(mutedReminderKeys ?? []),
     [mutedReminderKeys],
@@ -129,15 +133,28 @@ export const ScheduleCard = memo(function ScheduleCard({
       const range = `${conflict.overlapStart}–${conflict.overlapEnd}`;
       switch (conflict.kind) {
         case 'calendar': {
-          const name = conflict.calendarSummary.trim() || '(No title)';
-          pushWarning(map, conflict.blockId, `Overlaps ${name} ${range}`);
+          const name = conflict.calendarSummary.trim() || pick('(No title)', '（无标题）');
+          pushWarning(
+            map,
+            conflict.blockId,
+            pick(`Overlaps ${name} ${range}`, `与「${name}」时间冲突 ${range}`),
+          );
           break;
         }
         case 'block': {
-          const rightName = conflict.otherBlockTitle.trim() || 'another block';
-          const leftName = titleById.get(conflict.blockId)?.trim() || 'another block';
-          pushWarning(map, conflict.blockId, `Overlaps ${rightName} ${range}`);
-          pushWarning(map, conflict.otherBlockId, `Overlaps ${leftName} ${range}`);
+          const rightName = conflict.otherBlockTitle.trim() || pick('another block', '另一个日程');
+          const leftName =
+            titleById.get(conflict.blockId)?.trim() || pick('another block', '另一个日程');
+          pushWarning(
+            map,
+            conflict.blockId,
+            pick(`Overlaps ${rightName} ${range}`, `与「${rightName}」时间冲突 ${range}`),
+          );
+          pushWarning(
+            map,
+            conflict.otherBlockId,
+            pick(`Overlaps ${leftName} ${range}`, `与「${leftName}」时间冲突 ${range}`),
+          );
           break;
         }
         default: {
@@ -147,7 +164,7 @@ export const ScheduleCard = memo(function ScheduleCard({
       }
     }
     return map;
-  }, [blocks, conflicts]);
+  }, [blocks, conflicts, pick]);
 
   const closeForm = (): void => {
     setMode({ kind: 'closed' });
@@ -185,15 +202,17 @@ export const ScheduleCard = memo(function ScheduleCard({
     const title = draft.title.trim();
 
     if (!isValidLocalTime(startTime) || !isValidLocalTime(endTime)) {
-      setFormError('Enter valid start and end times (HH:mm).');
+      setFormError(
+        pick('Enter valid start and end times (HH:mm).', '请输入有效的开始和结束时间（HH:mm）。'),
+      );
       return;
     }
     if (startTime >= endTime) {
-      setFormError('End time must be after start time.');
+      setFormError(pick('End time must be after start time.', '结束时间必须晚于开始时间。'));
       return;
     }
     if (title.length === 0) {
-      setFormError('Enter a block title.');
+      setFormError(pick('Enter a block title.', '请输入日程标题。'));
       return;
     }
 
@@ -227,14 +246,16 @@ export const ScheduleCard = memo(function ScheduleCard({
   };
 
   const countLabel =
-    sortedBlocks.length === 1 ? '1 block' : `${sortedBlocks.length} blocks`;
+    sortedBlocks.length === 1
+      ? pick('1 block', '1 个日程')
+      : pick(`${sortedBlocks.length} blocks`, `${sortedBlocks.length} 个日程`);
 
   return (
-    <section className="ds-card ds-card--schedule" aria-label="Schedule">
+    <section className="ds-card ds-card--schedule" aria-label={t('schedule.title')}>
       <div className="ds-card-head">
         <div className="ds-card-title-group">
           <ListBlocksIcon size={16} className="ds-card-icon" />
-          <h2 className="ds-card-title">Schedule</h2>
+          <h2 className="ds-card-title">{t('schedule.title')}</h2>
           <span className="ds-pill ds-pill--subtle ds-tabular">{countLabel}</span>
         </div>
         <div className="ds-card-actions">
@@ -245,7 +266,7 @@ export const ScheduleCard = memo(function ScheduleCard({
             onClick={() => (mode.kind === 'add' ? closeForm() : openAdd())}
           >
             <PlusIcon size={13} />
-            <span>Add block</span>
+            <span>{t('schedule.add')}</span>
           </button>
         </div>
       </div>
@@ -255,7 +276,7 @@ export const ScheduleCard = memo(function ScheduleCard({
           <div className="ds-form-row">
             <div className="ds-field ds-field--grow">
               <label htmlFor="ds-block-start" className="ds-label">
-                Start time
+                {pick('Start time', '开始时间')}
               </label>
               <input
                 id="ds-block-start"
@@ -268,7 +289,7 @@ export const ScheduleCard = memo(function ScheduleCard({
             </div>
             <div className="ds-field ds-field--grow">
               <label htmlFor="ds-block-end" className="ds-label">
-                End time
+                {pick('End time', '结束时间')}
               </label>
               <input
                 id="ds-block-end"
@@ -283,7 +304,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 
           <div className="ds-field">
             <label htmlFor="ds-block-title" className="ds-label">
-              Block title
+              {pick('Block title', '日程标题')}
             </label>
             <input
               id="ds-block-title"
@@ -291,7 +312,7 @@ export const ScheduleCard = memo(function ScheduleCard({
               className="ds-input"
               value={draft.title}
               onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
-              placeholder="Deep focus block"
+              placeholder={pick('Deep focus block', '深度专注时段')}
               maxLength={200}
               disabled={submitting}
               autoFocus
@@ -300,7 +321,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 
           <div className="ds-field">
             <label htmlFor="ds-block-instruction" className="ds-label">
-              Instruction
+              {pick('Instruction', '行动指引')}
             </label>
             <textarea
               id="ds-block-instruction"
@@ -308,7 +329,10 @@ export const ScheduleCard = memo(function ScheduleCard({
               rows={2}
               value={draft.instruction}
               onChange={(e) => setDraft((prev) => ({ ...prev, instruction: e.target.value }))}
-              placeholder="Exact first step to take when this block starts"
+              placeholder={pick(
+                'Exact first step to take when this block starts',
+                '该时段开始时要执行的第一步',
+              )}
               maxLength={4000}
               disabled={submitting}
             />
@@ -317,7 +341,7 @@ export const ScheduleCard = memo(function ScheduleCard({
           <div className="ds-form-row">
             <div className="ds-field ds-field--grow">
               <label htmlFor="ds-block-goal" className="ds-label">
-                Linked goal
+                {pick('Linked goal', '关联目标')}
               </label>
               <select
                 id="ds-block-goal"
@@ -326,21 +350,25 @@ export const ScheduleCard = memo(function ScheduleCard({
                 onChange={(e) => setDraft((prev) => ({ ...prev, goalId: e.target.value }))}
                 disabled={submitting}
               >
-                <option value="">None</option>
+                <option value="">{t('common.none')}</option>
                 {goals
                   .filter((goal) => goal.status !== 'done' || goal.id === draft.goalId)
                   .map((goal) => (
                     <option key={goal.id} value={goal.id}>
-                      {goal.status === 'future' ? `${goal.title} (Future)` : goal.title}
+                      {goal.status === 'future'
+                        ? pick(`${goal.title} (Future)`, `${goal.title}（未来）`)
+                        : goal.title}
                     </option>
                   ))}
               </select>
             </div>
             <div className="ds-field ds-field--grow">
-              <span className="ds-label">Notifications</span>
+              <span className="ds-label">{t('notif.title')}</span>
               <p className="ds-rem-hint">
-                Uses shared timings from the Notifications cell
-                {reminderSummary ? ` (${reminderSummary})` : ''}.
+                {pick(
+                  `Uses shared timings from the Notifications cell${reminderSummary ? ` (${reminderSummary})` : ''}.`,
+                  `使用「通知」中的统一提醒时机${reminderSummary ? `（${reminderSummary}）` : ''}。`,
+                )}
               </p>
             </div>
           </div>
@@ -354,7 +382,7 @@ export const ScheduleCard = memo(function ScheduleCard({
               }
               disabled={submitting}
             />
-            <span>Also open Antigravity check-in</span>
+            <span>{pick('Also open Antigravity check-in', '同时打开 Antigravity 签到提示')}</span>
           </label>
 
           {formError && (
@@ -365,17 +393,17 @@ export const ScheduleCard = memo(function ScheduleCard({
 
           <div className="ds-form-foot">
             <button type="button" className="ds-btn ds-btn--ghost ds-btn--sm" onClick={closeForm} disabled={submitting}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="submit" className="ds-btn ds-btn--primary ds-btn--sm" disabled={submitting}>
-              Save
+              {t('common.save')}
             </button>
           </div>
         </form>
       )}
 
       {sortedBlocks.length > 0 ? (
-        <ol className="ds-schedule-list" aria-label="Time blocks">
+        <ol className="ds-schedule-list" aria-label={pick('Time blocks', '日程时间块')}>
           {sortedBlocks.map((block) => {
             const linkedGoal = block.goalId !== null ? goalById.get(block.goalId) : undefined;
             const warnings = conflictsByBlock.get(block.id) ?? [];
@@ -388,7 +416,9 @@ export const ScheduleCard = memo(function ScheduleCard({
               .join(' ');
             const remindLabel =
               reminderSummary ??
-              (block.remindLeadMinutes === 0 ? 'At start' : `${block.remindLeadMinutes}m`);
+              (block.remindLeadMinutes === 0
+                ? pick('At start', '开始时')
+                : pick(`${block.remindLeadMinutes}m`, `${block.remindLeadMinutes}分钟`));
 
             return (
               <li key={block.id} className={itemClass} data-block-id={block.id} data-status={block.status}>
@@ -399,16 +429,19 @@ export const ScheduleCard = memo(function ScheduleCard({
                   <span className={`ds-block-status ds-block-status--${block.status}`}>
                     {block.status === 'active' && <span className="ds-status-dot" aria-hidden="true" />}
                     {block.status === 'done' && <CheckIcon size={11} />}
-                    {STATUS_LABEL[block.status]}
+                    {statusLabels[block.status]}
                   </span>
-                  <span className="ds-pill ds-pill--subtle ds-block-remind" title={`Remind ${remindLabel}`}>
+                  <span
+                    className="ds-pill ds-pill--subtle ds-block-remind"
+                    title={pick(`Remind ${remindLabel}`, `提醒：${remindLabel}`)}
+                  >
                     <ClockIcon size={11} />
                     <span>{remindLabel}</span>
                     {block.triggerAgentCheckIn && (
                       <span
                         className="ds-checkin-dot"
-                        title="Also opens Antigravity check-in"
-                        aria-label="Also opens Antigravity check-in"
+                        title={pick('Also opens Antigravity check-in', '同时打开 Antigravity 签到提示')}
+                        aria-label={pick('Also opens Antigravity check-in', '同时打开 Antigravity 签到提示')}
                       />
                     )}
                   </span>
@@ -443,7 +476,7 @@ export const ScheduleCard = memo(function ScheduleCard({
                         className="ds-btn ds-btn--secondary ds-btn--xs"
                         onClick={() => setStatus(block.id, 'active')}
                       >
-                        Start
+                        {t('schedule.start')}
                       </button>
                     )}
                     {(block.status === 'planned' || block.status === 'active') && (
@@ -453,14 +486,14 @@ export const ScheduleCard = memo(function ScheduleCard({
                           className="ds-btn ds-btn--ghost ds-btn--xs"
                           onClick={() => setStatus(block.id, 'done')}
                         >
-                          Done
+                          {t('schedule.done')}
                         </button>
                         <button
                           type="button"
                           className="ds-btn ds-btn--ghost ds-btn--xs"
                           onClick={() => setStatus(block.id, 'skipped')}
                         >
-                          Skip
+                          {t('schedule.skip')}
                         </button>
                       </>
                     )}
@@ -470,7 +503,7 @@ export const ScheduleCard = memo(function ScheduleCard({
                         className="ds-btn ds-btn--ghost ds-btn--xs"
                         onClick={() => setStatus(block.id, 'planned')}
                       >
-                        Reopen
+                        {t('schedule.reopen')}
                       </button>
                     )}
                   </div>
@@ -485,20 +518,24 @@ export const ScheduleCard = memo(function ScheduleCard({
                           onClick={() => onSetReminderMuted(occKey, !isMuted)}
                           aria-label={
                             isMuted
-                              ? `Resume reminders for ${block.title}`
-                              : `Stop reminders for ${block.title}`
+                              ? pick(`Resume reminders for ${block.title}`, `恢复「${block.title}」的提醒`)
+                              : pick(`Stop reminders for ${block.title}`, `停止「${block.title}」的提醒`)
                           }
-                          title={isMuted ? 'Resume reminders' : 'Stop reminders for this block'}
+                          title={
+                            isMuted
+                              ? pick('Resume reminders', '恢复提醒')
+                              : pick('Stop reminders for this block', '停止此日程的提醒')
+                          }
                         >
                           {isMuted ? (
                             <>
                               <BellOffIcon size={12} />
-                              <span>Resume</span>
+                              <span>{t('notif.resume')}</span>
                             </>
                           ) : (
                             <>
                               <BellIcon size={12} />
-                              <span>Mute</span>
+                              <span>{t('notif.mute')}</span>
                             </>
                           )}
                         </button>
@@ -508,16 +545,16 @@ export const ScheduleCard = memo(function ScheduleCard({
                       type="button"
                       className="ds-btn ds-btn--ghost ds-btn--xs"
                       onClick={() => openEdit(block)}
-                      aria-label={`Edit ${block.title}`}
+                      aria-label={pick(`Edit ${block.title}`, `编辑 ${block.title}`)}
                     >
-                      Edit
+                      {t('common.edit')}
                     </button>
                     <button
                       type="button"
                       className="ds-icon-btn ds-icon-btn--danger ds-icon-btn--sm"
                       onClick={() => void onMutate({ kind: 'delete_block', date, blockId: block.id })}
-                      aria-label={`Delete ${block.title}`}
-                      title={`Delete ${block.title}`}
+                      aria-label={pick(`Delete ${block.title}`, `删除 ${block.title}`)}
+                      title={pick(`Delete ${block.title}`, `删除 ${block.title}`)}
                     >
                       <TrashIcon size={14} />
                     </button>
@@ -529,8 +566,13 @@ export const ScheduleCard = memo(function ScheduleCard({
         </ol>
       ) : (
         <div className="ds-card-empty">
-          <p className="ds-muted-copy">No time blocks scheduled yet.</p>
-          <p className="ds-card-empty-sub">Add a time block or ask Antigravity to plan your day.</p>
+          <p className="ds-muted-copy">{pick('No time blocks scheduled yet.', '还没有安排日程时间块。')}</p>
+          <p className="ds-card-empty-sub">
+            {pick(
+              'Add a time block or ask Antigravity to plan your day.',
+              '添加一个时间块，或让 Antigravity 帮你规划今日日程。',
+            )}
+          </p>
         </div>
       )}
     </section>

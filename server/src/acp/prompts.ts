@@ -40,7 +40,7 @@ export function formatCompanionOutputContract(
     : '';
   const subtitleLine =
     replyLanguage === 'ja_with_subtitle'
-      ? `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching the spoken Japanese line. When referring to the user by name or title, use ${safeAddress}.[/SUBTITLE]`
+      ? `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching the spoken Japanese line. When referring to the user by name or title, use ${safeAddress}.[/SUBTITLE]`
       : '';
 
   return [

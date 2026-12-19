@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { SessionSummary } from '@antigravity-space/shared';
+import { useI18n, type I18nContextValue } from '../i18n/index.js';
 
 export interface ConversationsPanelProps {
   readonly sessions: readonly SessionSummary[];
@@ -11,19 +12,24 @@ export interface ConversationsPanelProps {
   onClose(): void;
 }
 
-function formatUpdatedAt(iso?: string): string {
+function formatUpdatedAt(
+  iso: string | undefined,
+  locale: I18nContextValue['locale'],
+  pick: I18nContextValue['pick'],
+): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return '';
   const diffMin = Math.floor((Date.now() - ts) / 60_000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return pick('just now', '刚刚');
+  if (diffMin < 60) return pick(`${diffMin}m ago`, `${diffMin} 分钟前`);
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return new Date(ts).toLocaleDateString();
+  if (diffHours < 24) return pick(`${diffHours}h ago`, `${diffHours} 小时前`);
+  return new Date(ts).toLocaleDateString(locale);
 }
 
 export function ConversationsPanel(props: ConversationsPanelProps) {
+  const { locale, t, pick } = useI18n();
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -38,15 +44,15 @@ export function ConversationsPanel(props: ConversationsPanelProps) {
   }, [props.sessions, query]);
 
   return (
-    <aside className="dock-card" aria-label="Saved Conversations">
+    <aside className="dock-card" aria-label={pick('Saved Conversations', '已保存的对话')}>
       <div className="drawer-header">
-        <h2>Conversations</h2>
+        <h2>{pick('Conversations', '对话列表')}</h2>
         <div className="drawer-header-actions">
           <button type="button" className="btn-primary" onClick={props.onNewSession}>
-            + New
+            {pick('+ New', '+ 新建')}
           </button>
           <button type="button" className="btn-ghost" onClick={props.onClose}>
-            Close
+            {t('common.close')}
           </button>
         </div>
       </div>
@@ -54,19 +60,23 @@ export function ConversationsPanel(props: ConversationsPanelProps) {
       <div className="drawer-body">
         <input
           className="text-input"
-          placeholder="Search saved agy conversations..."
+          placeholder={pick('Search saved agy conversations...', '搜索已保存的 agy 对话...')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
 
         <p className="hint-text">
-          Conversations are saved automatically by agy CLI. Click any thread to restore its chat
-          history and context.
+          {pick(
+            'Conversations are saved automatically by agy CLI. Click any thread to restore its chat history and context.',
+            '对话会由 agy CLI 自动保存。点击任意对话即可恢复聊天记录和上下文。',
+          )}
         </p>
 
         <div className="conv-list">
           {filtered.length === 0 ? (
-            <p className="hint-text">No saved conversations match your filter.</p>
+            <p className="hint-text">
+              {pick('No saved conversations match your filter.', '没有符合筛选条件的已保存对话。')}
+            </p>
           ) : (
             filtered.map((s) => {
               const isActive = s.sessionId === props.activeSessionId;
@@ -94,14 +104,14 @@ export function ConversationsPanel(props: ConversationsPanelProps) {
                         autoFocus
                       />
                       <button type="submit" className="btn-primary">
-                        Save
+                        {t('common.save')}
                       </button>
                       <button
                         type="button"
                         className="btn-ghost"
                         onClick={() => setEditingId(null)}
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </button>
                     </form>
                   ) : (
@@ -113,7 +123,7 @@ export function ConversationsPanel(props: ConversationsPanelProps) {
                       >
                         <span className="conv-title">{s.title}</span>
                         <span className="conv-meta">
-                          {formatUpdatedAt(s.updatedAt)} · {s.sessionId.slice(0, 8)}
+                          {formatUpdatedAt(s.updatedAt, locale, pick)} · {s.sessionId.slice(0, 8)}
                         </span>
                       </button>
                       <div className="conv-item-actions">
@@ -125,14 +135,14 @@ export function ConversationsPanel(props: ConversationsPanelProps) {
                             setDraftTitle(s.title);
                           }}
                         >
-                          Rename
+                          {pick('Rename', '重命名')}
                         </button>
                         <button
                           type="button"
                           className="btn-ghost danger"
                           onClick={() => props.onDeleteSession(s.sessionId)}
                         >
-                          Delete
+                          {t('common.delete')}
                         </button>
                       </div>
                     </>

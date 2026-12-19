@@ -8,6 +8,7 @@ import {
   type TtsProvider,
 } from '@antigravity-space/shared';
 import type { CompanionTurnPhase } from '../../hooks/useCompanion.js';
+import { useI18n, type I18nContextValue } from '../../i18n/index.js';
 import {
   ensureModelOptions,
   formatModelName,
@@ -40,26 +41,53 @@ export interface CompanionBarProps {
   readonly onOpenCharacter: () => void;
 }
 
+const THOUGHT_LABELS_ZH: Readonly<Record<string, string>> = {
+  off: '关',
+  none: '无',
+  auto: '自动',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最高',
+};
+
+function localizeThoughtName(value: string, fallback: string, isZh: boolean): string {
+  if (!isZh) return fallback;
+  return THOUGHT_LABELS_ZH[value.trim().toLowerCase()] ?? fallback;
+}
+
 function getVoiceDotState(
   provider: TtsProvider,
   health: TtsHealth | null,
   proc: IrodoriProcessStatus | null | undefined,
   muted: boolean,
+  pick: I18nContextValue['pick'],
   hasVoiceSample?: boolean,
 ): { readonly cls: string; readonly label: string } {
   if (muted || provider === 'off') {
-    return { cls: 'voice-dot--muted', label: muted ? 'Voice muted' : 'Voice off' };
+    return {
+      cls: 'voice-dot--muted',
+      label: muted ? pick('Voice muted', '语音已静音') : pick('Voice off', '语音已关闭'),
+    };
   }
   if (hasVoiceSample === false) {
-    return { cls: 'voice-dot--muted', label: 'No voice sample for this character' };
+    return {
+      cls: 'voice-dot--muted',
+      label: pick('No voice sample for this character', '该角色暂无语音样本'),
+    };
   }
   if (health?.ok || proc?.state === 'ready') {
-    return { cls: 'voice-dot--ok', label: 'Voice: Irodori-TTS ready' };
+    return { cls: 'voice-dot--ok', label: pick('Voice: Irodori-TTS ready', '语音：Irodori-TTS 已就绪') };
   }
   if (proc?.state === 'starting') {
-    return { cls: 'voice-dot--starting', label: 'Voice starting (loading model)...' };
+    return {
+      cls: 'voice-dot--starting',
+      label: pick('Voice starting (loading model)...', '语音启动中（正在加载模型）...'),
+    };
   }
-  return { cls: 'voice-dot--warn', label: 'Voice offline' };
+  return { cls: 'voice-dot--warn', label: pick('Voice offline', '语音服务离线') };
 }
 
 export function CompanionBar({
@@ -85,19 +113,25 @@ export function CompanionBar({
   onToggleHistory,
   onOpenCharacter,
 }: CompanionBarProps) {
+  const { isZh, t, pick } = useI18n();
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelWrapRef = useRef<HTMLDivElement | null>(null);
   const busy = phase === 'thinking' || phase === 'speaking';
-  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted, hasVoiceSample);
-  const shortName = shortNameProp?.trim() || characterName.trim().split(/\s+/).pop() || 'Kotone';
+  const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted, pick, hasVoiceSample);
+  const shortName =
+    shortNameProp?.trim() || characterName.trim().split(/\s+/).pop() || pick('Kotone', '藤田琴音');
   const activeModel = companionModel?.trim() || DEFAULT_AGENT_MODEL;
   const activeThought = companionThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL;
   const modelOptions = ensureModelOptions(models, activeModel);
   const thoughtOptions = ensureModelOptions(thoughtLevels, activeThought);
   const shortModelLabel = formatShortModelName(modelOptions, activeModel);
   const fullModelLabel = formatModelName(modelOptions, activeModel);
-  const thoughtLabel = formatThoughtName(thoughtOptions, activeThought);
+  const thoughtLabel = localizeThoughtName(
+    activeThought,
+    formatThoughtName(thoughtOptions, activeThought),
+    isZh,
+  );
 
   useEffect(() => {
     if (historyOpen) setModelMenuOpen(false);
@@ -134,9 +168,15 @@ export function CompanionBar({
   return (
     <div className="companion-bar-wrap">
       {showPetHint && !busy && !modelMenuOpen && (
-        <div className="companion-pet-hint">Click {shortName} to say hi</div>
+        <div className="companion-pet-hint">
+          {pick(`Click ${shortName} to say hi`, `点击${shortName}打个招呼`)}
+        </div>
       )}
-      <div className="companion-bar" role="region" aria-label={`Chat with ${characterName}`}>
+      <div
+        className="companion-bar"
+        role="region"
+        aria-label={pick(`Chat with ${characterName}`, `与 ${characterName} 对话`)}
+      >
         <button
           type="button"
           className="companion-name-chip"
@@ -151,8 +191,8 @@ export function CompanionBar({
           type="text"
           className="companion-input"
           value={draft}
-          placeholder={`Talk to ${shortName}...`}
-          aria-label={`Message ${characterName}`}
+          placeholder={pick(`Talk to ${shortName}...`, `和${shortName}说点什么...`)}
+          aria-label={pick(`Message ${characterName}`, `向 ${characterName} 发送消息`)}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -167,10 +207,13 @@ export function CompanionBar({
             type="button"
             className={`companion-model-tab ${modelMenuOpen ? 'is-active' : ''}`}
             onClick={() => setModelMenuOpen((v) => !v)}
-            aria-label="Character chat model and thinking level"
+            aria-label={pick('Character chat model and thinking level', '角色对话模型与思考深度')}
             aria-expanded={modelMenuOpen}
             aria-haspopup="dialog"
-            title={`Character chat model: ${fullModelLabel} (${thoughtLabel})`}
+            title={pick(
+              `Character chat model: ${fullModelLabel} (${thoughtLabel})`,
+              `角色对话模型：${fullModelLabel}（${thoughtLabel}）`,
+            )}
           >
             <SparklesIcon size={13} />
             <span className="companion-model-tab-label">{shortModelLabel}</span>
@@ -185,15 +228,15 @@ export function CompanionBar({
             <div
               className="companion-model-popover"
               role="dialog"
-              aria-label="Character chat model settings"
+              aria-label={pick('Character chat model settings', '角色对话模型设置')}
             >
               <div className="companion-model-popover-head">
-                <strong>Character chat model</strong>
-                <span>Shared across all 16 characters</span>
+                <strong>{pick('Character chat model', '角色对话模型')}</strong>
+                <span>{pick('Shared across all 16 characters', '所有 16 位角色共用')}</span>
               </div>
 
               <label className="companion-model-field" htmlFor="companion-bar-model-select">
-                <span>Model</span>
+                <span>{pick('Model', '模型')}</span>
                 <select
                   id="companion-bar-model-select"
                   className="companion-model-select"
@@ -209,39 +252,39 @@ export function CompanionBar({
               </label>
 
               <div className="companion-model-field">
-                <span>Thinking level</span>
+                <span>{pick('Thinking level', '思考深度')}</span>
                 {thoughtOptions.length <= 6 ? (
                   <div
                     className="companion-thought-pills"
                     role="radiogroup"
-                    aria-label="Character chat thinking level"
+                    aria-label={pick('Character chat thinking level', '角色对话思考深度')}
                   >
-                    {thoughtOptions.map((t) => {
-                      const selected = t.value === activeThought;
+                    {thoughtOptions.map((opt) => {
+                      const selected = opt.value === activeThought;
                       return (
                         <button
-                          key={t.value}
+                          key={opt.value}
                           type="button"
                           role="radio"
                           aria-checked={selected}
                           className={`companion-thought-pill ${selected ? 'is-selected' : ''}`}
-                          onClick={() => onSetCompanionThoughtLevel?.(t.value)}
+                          onClick={() => onSetCompanionThoughtLevel?.(opt.value)}
                         >
-                          {t.name}
+                          {localizeThoughtName(opt.value, opt.name, isZh)}
                         </button>
                       );
                     })}
                   </div>
                 ) : (
                   <select
-                    aria-label="Character chat thinking level"
+                    aria-label={pick('Character chat thinking level', '角色对话思考深度')}
                     className="companion-model-select"
                     value={activeThought}
                     onChange={(e) => onSetCompanionThoughtLevel?.(e.target.value)}
                   >
-                    {thoughtOptions.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.name}
+                    {thoughtOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {localizeThoughtName(opt.value, opt.name, isZh)}
                       </option>
                     ))}
                   </select>
@@ -255,18 +298,21 @@ export function CompanionBar({
           type="button"
           className={`companion-icon-btn companion-history-btn ${historyOpen ? 'is-active' : ''}`}
           onClick={onToggleHistory}
-          aria-label="Toggle companion history"
+          aria-label={pick('Toggle companion history', '切换角色聊天记录')}
           aria-pressed={historyOpen}
-          title={`Character chat history (${turnCount} ${turnCount === 1 ? 'turn' : 'turns'})`}
+          title={pick(
+            `Character chat history (${turnCount} ${turnCount === 1 ? 'turn' : 'turns'})`,
+            `角色聊天记录（共 ${turnCount} 轮）`,
+          )}
         >
           <ClockIcon size={15} />
-          <span>History</span>
+          <span>{t('nav.history')}</span>
           {turnCount > 0 && <span className="companion-count ds-tabular">{turnCount}</span>}
         </button>
 
         {busy ? (
           <button type="button" className="companion-stop-btn" onClick={onCancel}>
-            Stop
+            {t('common.stop')}
           </button>
         ) : (
           <button
@@ -275,7 +321,7 @@ export function CompanionBar({
             onClick={submit}
             disabled={draft.trim().length === 0}
           >
-            Send
+            {t('common.send')}
           </button>
         )}
       </div>

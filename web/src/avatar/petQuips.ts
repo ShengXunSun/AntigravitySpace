@@ -1,4 +1,5 @@
-import type { AvatarClickZone, VoiceEmotionSuffix } from '@antigravity-space/shared';
+import type { AvatarClickZone, UiLanguage, VoiceEmotionSuffix } from '@antigravity-space/shared';
+import { FALLBACK_ZONE_QUIPS_ZH, IDOL_ZONE_QUIPS_ZH } from './petQuipsZh.js';
 
 export interface ZoneQuip {
   readonly spoken: string;
@@ -793,6 +794,7 @@ export function pickNextZoneQuip(
   lastIndex: number,
   idolId = 'fktn',
   random: () => number = Math.random,
+  subtitleLang: UiLanguage = 'en',
 ): {
   readonly index: number;
   readonly spoken: string;
@@ -804,13 +806,25 @@ export function pickNextZoneQuip(
   const key = idolId.trim().toLowerCase();
   const idolPool = Object.hasOwn(IDOL_ZONE_QUIPS, key) ? IDOL_ZONE_QUIPS[key]?.[zone] : undefined;
   const fallback = FALLBACK_ZONE_QUIPS[zone];
-  const pool = idolPool && idolPool.length > 0 ? idolPool : fallback;
+  const useIdolPool = Boolean(idolPool && idolPool.length > 0);
+  const pool = useIdolPool && idolPool ? idolPool : fallback;
   const idx = pickIndex(pool.length, lastIndex, random);
   const item = pool[idx] ?? fallback[0];
+  let subtitle = item.subtitle;
+  if (subtitleLang === 'zh') {
+    const zhSubtitle = useIdolPool
+      ? Object.hasOwn(IDOL_ZONE_QUIPS_ZH, key)
+        ? IDOL_ZONE_QUIPS_ZH[key]?.[zone][idx]
+        : undefined
+      : (FALLBACK_ZONE_QUIPS_ZH[zone][idx] ?? FALLBACK_ZONE_QUIPS_ZH[zone][0]);
+    if (zhSubtitle) {
+      subtitle = zhSubtitle;
+    }
+  }
   return {
     index: idx,
     spoken: item.spoken,
-    subtitle: item.subtitle,
+    subtitle,
     styleCaption: item.styleCaption,
     emotion: item.emotion,
     text: item.spoken,

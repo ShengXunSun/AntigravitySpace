@@ -6,6 +6,7 @@ import type {
   SpaceSnapshot,
   WidgetId,
 } from '@daily-space/core/browser';
+import { useI18n } from '../../i18n/index.js';
 import { formatPlanDateLabel, shiftLocalDate } from '../../utils/format.js';
 import { CalendarCard } from '../space/CalendarCard.js';
 import { ClockNowCard } from '../space/ClockNowCard.js';
@@ -74,6 +75,7 @@ export function GridModeView({
   onImportLegacy,
   onOpenLink,
 }: GridModeViewProps) {
+  const { lang, pick } = useI18n();
   const [customizeOpen, setCustomizeOpen] = useState(false);
 
   const visibleWidgets = useMemo(() => {
@@ -90,7 +92,9 @@ export function GridModeView({
   if (!snapshot) {
     return (
       <div className="grid-mode-scroll ds-scope">
-        <div className="ds-container grid-mode-empty">Loading Daily Space...</div>
+        <div className="ds-container grid-mode-empty">
+          {pick('Loading Daily Space...', '正在加载 Daily Space...')}
+        </div>
       </div>
     );
   }
@@ -138,8 +142,8 @@ export function GridModeView({
             reminderSummary={
               reminderSettings
                 ? reminderSettings.blocksEnabled
-                  ? formatReminderSummary(reminderSettings)
-                  : 'Off'
+                  ? formatReminderSummary(reminderSettings, lang)
+                  : pick('Off', '关闭')
                 : undefined
             }
             mutedReminderKeys={mutedReminderKeys}
@@ -213,7 +217,7 @@ export function GridModeView({
                 <button
                   type="button"
                   className="ds-icon-btn"
-                  aria-label="Previous day"
+                  aria-label={pick('Previous day', '前一天')}
                   onClick={() => onLoadDate(shiftLocalDate(snapshot.date, -1))}
                 >
                   <ChevronLeftIcon size={15} />
@@ -223,12 +227,12 @@ export function GridModeView({
                   className={`ds-date-btn ${snapshot.date === snapshot.todayDate ? 'is-today' : ''}`}
                   onClick={() => onLoadDate(snapshot.todayDate)}
                 >
-                  {formatPlanDateLabel(snapshot.date, snapshot.todayDate)}
+                  {formatPlanDateLabel(snapshot.date, snapshot.todayDate, lang)}
                 </button>
                 <button
                   type="button"
                   className="ds-icon-btn"
-                  aria-label="Next day"
+                  aria-label={pick('Next day', '后一天')}
                   onClick={() => onLoadDate(shiftLocalDate(snapshot.date, 1))}
                 >
                   <ChevronRightIcon size={15} />
@@ -240,7 +244,7 @@ export function GridModeView({
                 onClick={() => setCustomizeOpen(true)}
               >
                 <SlidersIcon size={14} />
-                <span>Customize</span>
+                <span>{pick('Customize', '自定义')}</span>
               </button>
             </div>
           </div>
@@ -250,11 +254,14 @@ export function GridModeView({
           <div className="grid-import-banner">
             <span>
               {importMessage ??
-                'Found an existing Daily Space plugin spaces.json file. Import a copy into AntigravitySpace?'}
+                pick(
+                  'Found an existing Daily Space plugin spaces.json file. Import a copy into AntigravitySpace?',
+                  '检测到现有的 Daily Space 插件 spaces.json 文件。是否导入一份副本到 AntigravitySpace？',
+                )}
             </span>
             {hasLegacyData && (
               <button type="button" className="ds-btn ds-btn--primary" onClick={onImportLegacy}>
-                Import legacy data
+                {pick('Import legacy data', '导入旧版数据')}
               </button>
             )}
           </div>

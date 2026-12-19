@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useI18n } from '../../i18n/index.js';
 import { XIcon } from '../space/Icons.js';
 
 export interface ToolModalProps {
@@ -26,6 +27,7 @@ export function ToolModal({
   onClose,
   children,
 }: ToolModalProps) {
+  const { t, pick } = useI18n();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -95,8 +97,8 @@ export function ToolModal({
               ref={closeBtnRef}
               type="button"
               className="tool-modal-close"
-              aria-label="Close"
-              title="Close (Esc)"
+              aria-label={t('common.close')}
+              title={pick('Close (Esc)', '关闭 (Esc)')}
               onClick={onClose}
             >
               <XIcon size={16} />

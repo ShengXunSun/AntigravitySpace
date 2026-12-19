@@ -4,6 +4,7 @@ import type {
   WorkspaceServiceId,
   WorkspaceStatus,
 } from '@antigravity-space/shared';
+import { useI18n } from '../i18n/index.js';
 
 export interface PluginsPanelProps {
   readonly workspace: WorkspaceStatus;
@@ -29,7 +30,33 @@ const ALL_SERVICES: readonly WorkspaceServiceId[] = [
   'gsheets',
 ];
 
+const WORKSPACE_SERVICE_ZH: Readonly<
+  Record<WorkspaceServiceId, { readonly name: string; readonly description: string }>
+> = {
+  gmail: {
+    name: 'Gmail',
+    description: '搜索与阅读邮件、管理标签与草稿，并在你批准后发送回复。',
+  },
+  gcalendar: {
+    name: 'Google 日历',
+    description: '查看日程、检查空闲时间，以及创建、编辑或删除日历事件。',
+  },
+  gdrive: {
+    name: 'Google 云端硬盘',
+    description: '搜索文件夹、上传本地文件、原地更新文件、导出、重命名与移动。',
+  },
+  gdocs: {
+    name: 'Google 文档',
+    description: '创建原生 Google 文档、读取正文、追加段落以及查找替换。',
+  },
+  gsheets: {
+    name: 'Google 表格',
+    description: '创建电子表格、读取单元格区域、更新数值与追加行。',
+  },
+};
+
 export function PluginsPanel(props: PluginsPanelProps) {
+  const { isZh, t, pick } = useI18n();
   const [tab, setTab] = useState<'connections' | 'plugins'>('connections');
   const [showSetupForm, setShowSetupForm] = useState(!props.workspace.hasOAuthClient);
   const [clientId, setClientId] = useState('');
@@ -43,7 +70,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const handleSaveManual = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientId.trim() || !clientSecret.trim()) {
-      setLocalError('Enter both Client ID and Client Secret, or import the JSON file.');
+      setLocalError(
+        pick(
+          'Enter both Client ID and Client Secret, or import the JSON file.',
+          '请同时填写 Client ID 和 Client Secret，或直接导入 JSON 文件。',
+        ),
+      );
       return;
     }
     setLocalError(null);
@@ -61,7 +93,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
       props.onImportOAuthJson(text);
       setShowSetupForm(false);
     } catch {
-      setLocalError('Could not read the selected JSON file.');
+      setLocalError(pick('Could not read the selected JSON file.', '无法读取所选 JSON 文件。'));
     }
   };
 
@@ -73,11 +105,11 @@ export function PluginsPanel(props: PluginsPanelProps) {
   };
 
   return (
-    <aside className="dock-card" aria-label="Plugins and Connections">
+    <aside className="dock-card" aria-label={pick('Plugins and Connections', '插件与连接')}>
       <div className="drawer-header">
-        <h2>Plugins &amp; Connections</h2>
+        <h2>{pick('Plugins & Connections', '插件与连接')}</h2>
         <button type="button" className="btn-ghost" onClick={props.onClose}>
-          Close
+          {t('common.close')}
         </button>
       </div>
 
@@ -94,7 +126,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
           className={`tab-btn ${tab === 'plugins' ? 'active' : ''}`}
           onClick={() => setTab('plugins')}
         >
-          CLI Plugins ({props.cliPlugins.length})
+          {pick(`CLI Plugins (${props.cliPlugins.length})`, `CLI 插件 (${props.cliPlugins.length})`)}
         </button>
       </div>
 
@@ -107,10 +139,19 @@ export function PluginsPanel(props: PluginsPanelProps) {
                   <strong>Google Workspace</strong>
                   <div className="loop-meta">
                     {props.workspace.accountEmail
-                      ? `Signed in as ${props.workspace.accountEmail}`
+                      ? pick(
+                          `Signed in as ${props.workspace.accountEmail}`,
+                          `已登录：${props.workspace.accountEmail}`,
+                        )
                       : props.workspace.hasOAuthClient
-                        ? `OAuth client ready (${props.workspace.clientIdPreview})`
-                        : 'Add your free Google Cloud Desktop OAuth client once'}
+                        ? pick(
+                            `OAuth client ready (${props.workspace.clientIdPreview})`,
+                            `OAuth 客户端已就绪 (${props.workspace.clientIdPreview})`,
+                          )
+                        : pick(
+                            'Add your free Google Cloud Desktop OAuth client once',
+                            '添加一次免费的 Google Cloud 桌面端 OAuth 客户端即可',
+                          )}
                   </div>
                 </div>
                 {props.workspace.hasOAuthClient && (
@@ -119,7 +160,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     className="btn-ghost"
                     onClick={() => setShowSetupForm((v) => !v)}
                   >
-                    {setupVisible ? 'Hide setup' : 'OAuth client'}
+                    {setupVisible
+                      ? pick('Hide setup', '隐藏配置')
+                      : pick('OAuth client', 'OAuth 客户端')}
                   </button>
                 )}
               </div>
@@ -133,8 +176,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     onClick={() => props.onConnectServices(ALL_SERVICES)}
                   >
                     {connectedCount === ALL_SERVICES.length
-                      ? 'Reconnect all 5'
-                      : 'Connect all 5 services'}
+                      ? pick('Reconnect all 5', '重新连接全部 5 项')
+                      : pick('Connect all 5 services', '一键连接全部 5 项服务')}
                   </button>
                   {connectedCount > 0 && (
                     <button
@@ -142,7 +185,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                       className="btn-ghost danger"
                       onClick={() => props.onDisconnect()}
                     >
-                      Disconnect all
+                      {pick('Disconnect all', '断开全部连接')}
                     </button>
                   )}
                 </div>
@@ -150,7 +193,12 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
               {props.workspace.oauthInProgress && (
                 <div className="conn-waiting-banner">
-                  <span>Finish Google sign-in in your browser tab...</span>
+                  <span>
+                    {pick(
+                      'Finish Google sign-in in your browser tab...',
+                      '请在浏览器标签页中完成 Google 登录...',
+                    )}
+                  </span>
                   {props.workspace.authUrl && (
                     <a
                       href={props.workspace.authUrl}
@@ -158,7 +206,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                       rel="noreferrer"
                       className="conn-link"
                     >
-                      Open sign-in link
+                      {pick('Open sign-in link', '打开登录链接')}
                     </a>
                   )}
                 </div>
@@ -171,40 +219,77 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
             {setupVisible && (
               <div className="conn-setup-card">
-                <div className="field-label">One-time Google Cloud Desktop OAuth setup</div>
-                <ol className="conn-steps">
-                  <li>
-                    Open{' '}
-                    <a
-                      href="https://console.cloud.google.com/projectcreate"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="conn-link"
-                    >
-                      Google Cloud Console
-                    </a>{' '}
-                    and create a free project.
-                  </li>
-                  <li>
-                    In <strong>APIs &amp; Services -&gt; Library</strong>, enable{' '}
-                    <strong>Gmail API</strong>, <strong>Google Calendar API</strong>,{' '}
-                    <strong>Google Drive API</strong>, <strong>Google Docs API</strong>, and{' '}
-                    <strong>Google Sheets API</strong>.
-                  </li>
-                  <li>
-                    In <strong>Google Auth Platform -&gt; Audience</strong>, choose{' '}
-                    <strong>External</strong>, keep status on <strong>Testing</strong>, and add your
-                    Gmail under <strong>Test users</strong>.
-                  </li>
-                  <li>
-                    In <strong>Clients</strong>, click <strong>Create client -&gt; Desktop app</strong>
-                    , then click <strong>Download JSON</strong> and import it below.
-                  </li>
-                </ol>
+                <div className="field-label">
+                  {pick(
+                    'One-time Google Cloud Desktop OAuth setup',
+                    '一次性 Google Cloud 桌面端 OAuth 配置',
+                  )}
+                </div>
+                {isZh ? (
+                  <ol className="conn-steps">
+                    <li>
+                      打开{' '}
+                      <a
+                        href="https://console.cloud.google.com/projectcreate"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="conn-link"
+                      >
+                        Google Cloud Console
+                      </a>{' '}
+                      并创建一个免费项目。
+                    </li>
+                    <li>
+                      在 <strong>API 和服务 -&gt; 库（APIs &amp; Services -&gt; Library）</strong> 中，启用{' '}
+                      <strong>Gmail API</strong>、<strong>Google Calendar API</strong>、
+                      <strong>Google Drive API</strong>、<strong>Google Docs API</strong> 和{' '}
+                      <strong>Google Sheets API</strong>。
+                    </li>
+                    <li>
+                      在 <strong>Google Auth Platform -&gt; Audience</strong> 中选择{' '}
+                      <strong>External</strong>，保持状态为 <strong>Testing</strong>，并在{' '}
+                      <strong>Test users</strong> 中添加你的 Gmail 地址。
+                    </li>
+                    <li>
+                      在 <strong>Clients</strong> 中点击 <strong>Create client -&gt; Desktop app</strong>，
+                      然后点击 <strong>Download JSON</strong> 并在下方导入。
+                    </li>
+                  </ol>
+                ) : (
+                  <ol className="conn-steps">
+                    <li>
+                      Open{' '}
+                      <a
+                        href="https://console.cloud.google.com/projectcreate"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="conn-link"
+                      >
+                        Google Cloud Console
+                      </a>{' '}
+                      and create a free project.
+                    </li>
+                    <li>
+                      In <strong>APIs &amp; Services -&gt; Library</strong>, enable{' '}
+                      <strong>Gmail API</strong>, <strong>Google Calendar API</strong>,{' '}
+                      <strong>Google Drive API</strong>, <strong>Google Docs API</strong>, and{' '}
+                      <strong>Google Sheets API</strong>.
+                    </li>
+                    <li>
+                      In <strong>Google Auth Platform -&gt; Audience</strong>, choose{' '}
+                      <strong>External</strong>, keep status on <strong>Testing</strong>, and add your
+                      Gmail under <strong>Test users</strong>.
+                    </li>
+                    <li>
+                      In <strong>Clients</strong>, click <strong>Create client -&gt; Desktop app</strong>
+                      , then click <strong>Download JSON</strong> and import it below.
+                    </li>
+                  </ol>
+                )}
 
                 <div className="row-actions">
                   <label className="btn-secondary file-btn">
-                    Import client_secret.json
+                    {pick('Import client_secret.json', '导入 client_secret.json')}
                     <input
                       type="file"
                       accept=".json,application/json"
@@ -220,7 +305,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                         setShowSetupForm(true);
                       }}
                     >
-                      Remove OAuth client
+                      {pick('Remove OAuth client', '移除 OAuth 客户端')}
                     </button>
                   )}
                 </div>
@@ -228,7 +313,10 @@ export function PluginsPanel(props: PluginsPanelProps) {
                 <form className="loop-form" onSubmit={handleSaveManual}>
                   <input
                     className="text-input"
-                    placeholder="Or paste OAuth Client ID (...apps.googleusercontent.com)"
+                    placeholder={pick(
+                      'Or paste OAuth Client ID (...apps.googleusercontent.com)',
+                      '或粘贴 OAuth Client ID (...apps.googleusercontent.com)',
+                    )}
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
                   />
@@ -240,7 +328,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     onChange={(e) => setClientSecret(e.target.value)}
                   />
                   <button type="submit" className="btn-secondary">
-                    Save OAuth Client
+                    {pick('Save OAuth Client', '保存 OAuth 客户端')}
                   </button>
                 </form>
               </div>
@@ -251,13 +339,15 @@ export function PluginsPanel(props: PluginsPanelProps) {
                 <div key={svc.id} className="loop-card">
                   <div className="loop-card-top">
                     <div>
-                      <strong>{svc.name}</strong>
-                      <div className="loop-meta">{svc.description}</div>
+                      <strong>{isZh ? WORKSPACE_SERVICE_ZH[svc.id].name : svc.name}</strong>
+                      <div className="loop-meta">
+                        {isZh ? WORKSPACE_SERVICE_ZH[svc.id].description : svc.description}
+                      </div>
                     </div>
                     <span
                       className={`conn-status-pill ${svc.connected ? 'is-connected' : 'is-disconnected'}`}
                     >
-                      {svc.connected ? 'Connected' : 'Not connected'}
+                      {svc.connected ? pick('Connected', '已连接') : pick('Not connected', '未连接')}
                     </span>
                   </div>
 
@@ -276,7 +366,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                       disabled={!props.workspace.hasOAuthClient || props.workspace.oauthInProgress}
                       onClick={() => props.onConnectServices([svc.id])}
                     >
-                      {svc.connected ? 'Reconnect' : 'Connect'}
+                      {svc.connected ? pick('Reconnect', '重新连接') : pick('Connect', '连接')}
                     </button>
                     {svc.connected && (
                       <>
@@ -285,14 +375,14 @@ export function PluginsPanel(props: PluginsPanelProps) {
                           className="btn-secondary"
                           onClick={() => props.onTestService(svc.id)}
                         >
-                          Test
+                          {pick('Test', '测试')}
                         </button>
                         <button
                           type="button"
                           className="btn-ghost danger"
                           onClick={() => props.onDisconnect(svc.id)}
                         >
-                          Disconnect
+                          {pick('Disconnect', '断开')}
                         </button>
                       </>
                     )}
@@ -306,30 +396,43 @@ export function PluginsPanel(props: PluginsPanelProps) {
         {tab === 'plugins' && (
           <>
             <p className="hint-text">
-              Manage plugins installed in your local Antigravity CLI (<code>agy plugin</code>).
+              {isZh ? (
+                <>
+                  管理本地 Antigravity CLI（<code>agy plugin</code>）中已安装的插件。
+                </>
+              ) : (
+                <>
+                  Manage plugins installed in your local Antigravity CLI (<code>agy plugin</code>).
+                </>
+              )}
             </p>
             <form className="api-key-form" onSubmit={handleInstallPlugin}>
               <input
                 className="text-input"
-                placeholder="Install plugin (e.g. plugin@marketplace)"
+                placeholder={pick(
+                  'Install plugin (e.g. plugin@marketplace)',
+                  '安装插件（例如 plugin@marketplace）',
+                )}
                 value={installTarget}
                 onChange={(e) => setInstallTarget(e.target.value)}
               />
               <button type="submit" className="btn-primary">
-                Install
+                {pick('Install', '安装')}
               </button>
             </form>
 
             <div className="row-actions">
               <button type="button" className="btn-secondary" onClick={props.onRefreshPlugins}>
-                Refresh list
+                {pick('Refresh list', '刷新列表')}
               </button>
               {props.pluginsBusy && <span className="hint-text">{props.pluginsBusy}</span>}
             </div>
 
             <div className="loop-list">
               {props.cliPlugins.length === 0 ? (
-                <p className="hint-text">No Antigravity CLI plugins detected.</p>
+                <p className="hint-text">
+                  {pick('No Antigravity CLI plugins detected.', '未检测到 Antigravity CLI 插件。')}
+                </p>
               ) : (
                 props.cliPlugins.map((plg) => (
                   <div key={plg.name} className="loop-card">
@@ -337,7 +440,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
                       <div>
                         <strong>{plg.name}</strong>
                         <div className="loop-meta">
-                          {plg.version ? `v${plg.version}` : 'local'} · {plg.skillCount} skill(s)
+                          {plg.version ? `v${plg.version}` : pick('local', '本地')} ·{' '}
+                          {pick(`${plg.skillCount} skill(s)`, `${plg.skillCount} 个技能`)}
                           {plg.mcpCount > 0 ? ` · ${plg.mcpCount} MCP` : ''}
                           {plg.source ? ` · ${plg.source}` : ''}
                         </div>
@@ -346,7 +450,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                         type="checkbox"
                         checked={plg.enabled}
                         onChange={(e) => props.onTogglePlugin(plg.name, e.target.checked)}
-                        aria-label={`Toggle ${plg.name}`}
+                        aria-label={pick(`Toggle ${plg.name}`, `切换 ${plg.name}`)}
                       />
                     </div>
                   </div>

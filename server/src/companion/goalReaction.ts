@@ -347,25 +347,25 @@ function formatGoalSubtitle(
   if (ctx.goal.action === 'goal_done') {
     if (ctx.counts.allActiveCleared) {
       return subtitleLanguage === 'zh'
-        ? `${addr}，太棒了！「${title}」達成，現在所有進行中的目標都全部完成了！好好慶祝一下吧！`
+        ? `${addr}，太棒了！“${title}”达成，现在所有进行中的目标都全部完成了！好好庆祝一下吧！`
         : `${addr}, congratulations! "${title}" is done, and you just cleared every active goal! Time to celebrate!`;
     }
     if (nextGoal) {
       return subtitleLanguage === 'zh'
-        ? `${addr}，恭喜完成「${title}」！慶祝一下再慢慢推進下一個「${nextGoal.title}」吧！`
+        ? `${addr}，恭喜完成“${title}”！庆祝一下再慢慢推进下一个“${nextGoal.title}”吧！`
         : `${addr}, huge congrats on finishing "${title}"! Take a moment to celebrate before tackling "${nextGoal.title}" next!`;
     }
     return subtitleLanguage === 'zh'
-      ? `${addr}，恭喜你完成了「${title}」！真的超厲害的！`
+      ? `${addr}，恭喜你完成了“${title}”！真的超厉害的！`
       : `${addr}, congratulations on accomplishing "${title}"! Amazing work!`;
   }
   if (nextGoal) {
     return subtitleLanguage === 'zh'
-      ? `${addr}，我已經把「${title}」先存到未來目標裡了，隨時都能再撿回來。先專心看「${nextGoal.title}」就好！`
+      ? `${addr}，我已经把“${title}”先存到未来目标里了，随时都能再捡回来。先专心看“${nextGoal.title}”就好！`
       : `${addr}, "${title}" is safely saved in Future whenever you are ready. Focus on "${nextGoal.title}" at your own pace.`;
   }
   return subtitleLanguage === 'zh'
-    ? `${addr}，「${title}」已經先放進未來目標保存好了，等準備好的時候再一起開始吧。`
+    ? `${addr}，“${title}”已经先放进未来目标保存好了，等准备好的时候再一起开始吧。`
     : `${addr}, "${title}" is tucked safely in Future for later. Pick it back up whenever the timing feels right.`;
 }
 
@@ -719,7 +719,7 @@ export function buildGoalReactionPrompt(params: {
     `[cue:${allowedCues.join('|')}]`,
     '[style:one short Japanese sentence describing emotion, pace, and energy, under 100 chars]',
     `[SPEAK]Strictly natural Japanese (日本語) for voice synthesis. Start with one plain-English delivery tag in square brackets (for example [excited, energetic], [cheerful, animated], [warm, gentle], [soft, gentle], or [calm, thoughtful]). Address the user strictly as ${addr}.${asciiException} ${secondPersonRule} Adapt any English or Chinese goal or event title naturally into spoken Japanese or katakana (never leave raw English words outside the bracket tag).[/SPEAK]`,
-    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching [SPEAK], keeping exact original goal and event titles.[/SUBTITLE]`,
+    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching [SPEAK], keeping exact original goal and event titles.[/SUBTITLE]`,
   ]
     .filter(Boolean)
     .join('\n\n');

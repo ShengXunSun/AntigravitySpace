@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   COMPANION_CUE_IDS,
-  CUE_LABELS,
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
   IDOL_ROSTER,
@@ -27,6 +26,7 @@ import {
   type TtsBackend,
   type TtsHealth,
   type TtsProvider,
+  type UiLanguage,
 } from '@antigravity-space/shared';
 import type { GakumasIdolOption } from '../avatar/AvatarAdapter.js';
 import { DEFAULT_KOTONE_AVATAR_URL } from '../avatar/SpriteAvatarAdapter.js';
@@ -35,6 +35,13 @@ import type {
   GakumasCacheStats,
   TtsConfigPatch,
 } from '../hooks/useCompanion.js';
+import {
+  getLocalizedCueLabel,
+  getLocalizedIdolName,
+  getLocalizedIdolShortName,
+  getLocalizedMoodLabel,
+  useI18n,
+} from '../i18n/index.js';
 import { ensureModelOptions } from '../utils/modelLabels.js';
 
 export interface TweakPanelProps {
@@ -102,13 +109,19 @@ type TweakTab = 'stage' | 'avatar' | 'voice' | 'agent';
 
 const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'thinking', 'surprised', 'apologetic'];
 
-function formatBubbleDelayPreview(ms: number): string {
-  if (ms <= 0) return 'Immediate';
+function formatBubbleDelayPreview(
+  ms: number,
+  immediateLabel: string,
+  secUnit: string,
+): string {
+  if (ms <= 0) return immediateLabel;
   const secs = ms / 1000;
-  return Number.isInteger(secs) ? `${secs.toFixed(1)}s` : `${Number(secs.toFixed(3))}s`;
+  const value = Number.isInteger(secs) ? secs.toFixed(1) : String(Number(secs.toFixed(3)));
+  return `${value}${secUnit}`;
 }
 
 export function TweakPanel(props: TweakPanelProps) {
+  const { lang, t, pick } = useI18n();
   const [tab, setTab] = useState<TweakTab>('voice');
   const [showAllCues, setShowAllCues] = useState(false);
   const { settings, ttsConfig, ttsHealth, ttsProcess } = props;
@@ -170,10 +183,9 @@ export function TweakPanel(props: TweakPanelProps) {
     getIdolById(settings.idolId);
   const allowedCues = getAllowedCuesForIdol(activeRoster?.idolId ?? settings.idolId);
   const visibleCues = showAllCues ? COMPANION_CUE_IDS : allowedCues;
-  const activeShortName =
-    activeRoster?.shortName ??
-    props.activeCharacterName?.trim().split(/\s+/).pop() ??
-    'Kotone';
+  const fallbackShortName =
+    props.activeCharacterName?.trim().split(/\s+/).pop() ?? pick('Kotone', '琴音');
+  const activeShortName = getLocalizedIdolShortName(activeRoster, lang, fallbackShortName);
   const activeVoiceBase = getIdolVoiceBase(props.activeCharacterCard, settings.idolId);
   const effectiveVoice = (voiceDraft || ttsConfig.voice).trim();
   const activeVoicePresets = getVoicesForBase(
@@ -187,14 +199,17 @@ export function TweakPanel(props: TweakPanelProps) {
     (activeVoicePresets.length > 0 ||
       Boolean(props.ttsVoices.length === 0 && ttsProcess?.hasKotoneVoice && effectiveVoice === 'kotone'));
   const voiceBadgeLabel = isUnvoicedCharacter
-    ? `No voice sample for ${activeShortName}`
+    ? pick(`No voice sample for ${activeShortName}`, `${activeShortName} 暂无语音样本`)
     : activeVoicePresets.length > 0
-      ? `${activeShortName} voice ready (${activeVoicePresets.length} presets)`
+      ? pick(
+          `${activeShortName} voice ready (${activeVoicePresets.length} presets)`,
+          `${activeShortName} 语音已就绪（${activeVoicePresets.length} 个预设）`,
+        )
       : props.ttsVoices.length === 0 && ttsProcess?.hasKotoneVoice && effectiveVoice === 'kotone'
-        ? `${activeShortName} voice pack detected`
+        ? pick(`${activeShortName} voice pack detected`, `已检测到 ${activeShortName} 语音包`)
         : effectiveVoice
-          ? `Voice "${effectiveVoice}" not loaded`
-          : 'No voice selected';
+          ? pick(`Voice "${effectiveVoice}" not loaded`, `未加载语音“${effectiveVoice}”`)
+          : pick('No voice selected', '未选择语音');
   const formatMb = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
   const saveIrodoriConnection = async () => {
@@ -217,16 +232,16 @@ export function TweakPanel(props: TweakPanelProps) {
   const procState = ttsProcess?.state ?? (ttsHealth?.ok ? 'ready' : 'stopped');
   const procLabel =
     procState === 'ready'
-      ? 'Ready'
+      ? pick('Ready', '就绪')
       : procState === 'starting'
-        ? 'Starting...'
+        ? pick('Starting...', '启动中...')
         : procState === 'stopping'
-          ? 'Stopping...'
+          ? pick('Stopping...', '停止中...')
           : procState === 'not_installed'
-            ? 'Not installed'
+            ? pick('Not installed', '未安装')
             : procState === 'error'
-              ? 'Error'
-              : 'Stopped';
+              ? pick('Error', '错误')
+              : pick('Stopped', '已停止');
   const procPillClass =
     procState === 'ready'
       ? 'is-ok'
@@ -236,37 +251,42 @@ export function TweakPanel(props: TweakPanelProps) {
           ? 'is-error'
           : 'is-offline';
 
+  const currentLanguage: UiLanguage = settings.stage.language === 'zh' ? 'zh' : 'en';
+
   return (
-    <aside className={`dock-card ${props.embedded ? 'dock-card--embedded' : ''}`} aria-label="Tweak Studio">
+    <aside
+      className={`dock-card ${props.embedded ? 'dock-card--embedded' : ''}`}
+      aria-label={t('tweaks.title')}
+    >
       {!props.embedded && (
         <div className="drawer-header">
-          <h2>Tweak Studio</h2>
+          <h2>{t('tweaks.title')}</h2>
           <div className="drawer-header-actions">
             <button type="button" className="btn-ghost" onClick={props.onReset}>
-              Reset
+              {t('common.reset')}
             </button>
             <button type="button" className="btn-ghost" onClick={props.onClose}>
-              Close
+              {t('common.close')}
             </button>
           </div>
         </div>
       )}
 
       <div className="tab-strip">
-        {(['stage', 'avatar', 'voice', 'agent'] as const).map((t) => (
+        {(['stage', 'avatar', 'voice', 'agent'] as const).map((tabId) => (
           <button
-            key={t}
+            key={tabId}
             type="button"
-            className={`tab-btn ${tab === t ? 'active' : ''}`}
-            onClick={() => setTab(t)}
+            className={`tab-btn ${tab === tabId ? 'active' : ''}`}
+            onClick={() => setTab(tabId)}
           >
-            {t === 'stage'
-              ? 'Stage'
-              : t === 'avatar'
-                ? 'Avatar'
-                : t === 'voice'
-                  ? 'Voice'
-                  : 'Agent'}
+            {tabId === 'stage'
+              ? t('tweaks.tab.stage')
+              : tabId === 'avatar'
+                ? t('tweaks.tab.avatar')
+                : tabId === 'voice'
+                  ? t('tweaks.tab.voice')
+                  : t('tweaks.tab.agent')}
           </button>
         ))}
       </div>
@@ -274,7 +294,28 @@ export function TweakPanel(props: TweakPanelProps) {
       <div className="drawer-body">
         {tab === 'stage' && (
           <div className="control-group">
-            <label className="field-label">Dorm lighting</label>
+            <label className="field-label">{t('tweaks.language')}</label>
+            <div className="segmented segmented--two" role="group" aria-label={t('tweaks.language')}>
+              {(
+                [
+                  ['en', 'English'],
+                  ['zh', '简体中文'],
+                ] as readonly (readonly [UiLanguage, string])[]
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={currentLanguage === mode ? 'active' : ''}
+                  aria-pressed={currentLanguage === mode}
+                  onClick={() => props.onUpdateStage({ language: mode })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="hint-text">{t('tweaks.languageHint')}</p>
+
+            <label className="field-label">{pick('Dorm lighting', '宿舍光照')}</label>
             <div className="segmented">
               {(['auto', 'day', 'night'] as StageConfig['lighting'][]).map((mode) => (
                 <button
@@ -283,19 +324,25 @@ export function TweakPanel(props: TweakPanelProps) {
                   className={settings.stage.lighting === mode ? 'active' : ''}
                   onClick={() => props.onUpdateStage({ lighting: mode })}
                 >
-                  {mode}
+                  {mode === 'auto'
+                    ? pick('auto', t('titlebar.auto'))
+                    : mode === 'day'
+                      ? pick('day', t('titlebar.day'))
+                      : pick('night', t('titlebar.night'))}
                 </button>
               ))}
             </div>
             <p className="hint-text">
-              Auto uses the daytime dorm room from 06:00 to 18:59 and the nighttime room from
-              19:00 to 05:59.
+              {pick(
+                'Auto uses the daytime dorm room from 06:00 to 18:59 and the nighttime room from 19:00 to 05:59.',
+                '自动模式在 06:00–18:59 使用白天宿舍，在 19:00–05:59 使用夜晚宿舍。',
+              )}
             </p>
 
-            <label className="field-label">Background image</label>
+            <label className="field-label">{pick('Background image', '背景图片')}</label>
             <div className="row-actions">
               <label className="btn-primary file-btn">
-                Upload image
+                {pick('Upload image', '上传图片')}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -312,12 +359,17 @@ export function TweakPanel(props: TweakPanelProps) {
                   props.onUpdate({ wallpaper: { ...settings.wallpaper, imageUrl: null } })
                 }
               >
-                Dorm room default
+                {pick('Dorm room default', '恢复默认宿舍')}
               </button>
             </div>
 
             <label className="slider-row">
-              <span>Background blur ({settings.wallpaper.blurPx}px)</span>
+              <span>
+                {pick(
+                  `Background blur (${settings.wallpaper.blurPx}px)`,
+                  `背景模糊（${settings.wallpaper.blurPx}px）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -333,7 +385,12 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="slider-row">
-              <span>Background dimming ({Math.round(settings.wallpaper.dimOpacity * 100)}%)</span>
+              <span>
+                {pick(
+                  `Background dimming (${Math.round(settings.wallpaper.dimOpacity * 100)}%)`,
+                  `背景压暗（${Math.round(settings.wallpaper.dimOpacity * 100)}%）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -349,7 +406,7 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="toggle-row">
-              <span>Show seconds in clock pill</span>
+              <span>{pick('Show seconds in clock pill', '时钟胶囊显示秒数')}</span>
               <input
                 type="checkbox"
                 checked={settings.stage.showClockSeconds}
@@ -358,7 +415,7 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="toggle-row">
-              <span>Show speech bubble subtitle</span>
+              <span>{pick('Show speech bubble subtitle', '显示对话框字幕')}</span>
               <input
                 type="checkbox"
                 checked={settings.stage.showSubtitles}
@@ -368,13 +425,16 @@ export function TweakPanel(props: TweakPanelProps) {
 
             <label className="number-row">
               <span>
-                Speech bubble hide delay ({formatBubbleDelayPreview(settings.stage.bubbleAutoHideMs)})
+                {pick(
+                  `Speech bubble hide delay (${formatBubbleDelayPreview(settings.stage.bubbleAutoHideMs, t('tweaks.immediate'), 's')})`,
+                  `对话框自动隐藏延迟（${formatBubbleDelayPreview(settings.stage.bubbleAutoHideMs, t('tweaks.immediate'), '秒')}）`,
+                )}
               </span>
               <span className="number-input-wrap">
                 <input
                   type="number"
                   className="number-input"
-                  aria-label="Speech bubble hide delay (ms)"
+                  aria-label={pick('Speech bubble hide delay (ms)', '对话框自动隐藏延迟（毫秒）')}
                   min={MIN_BUBBLE_AUTO_HIDE_MS}
                   max={MAX_BUBBLE_AUTO_HIDE_MS}
                   step={100}
@@ -399,12 +459,12 @@ export function TweakPanel(props: TweakPanelProps) {
                     setBubbleDelayDraft(String(clamped));
                   }}
                 />
-                <span className="number-input-unit">ms</span>
+                <span className="number-input-unit">{pick('ms', '毫秒')}</span>
               </span>
             </label>
 
             <label className="toggle-row">
-              <span>Show tap hint above input bar</span>
+              <span>{pick('Show tap hint above input bar', '在输入框上方显示轻触提示')}</span>
               <input
                 type="checkbox"
                 checked={settings.stage.showPetHint}
@@ -416,7 +476,7 @@ export function TweakPanel(props: TweakPanelProps) {
 
         {tab === 'avatar' && (
           <div className="control-group">
-            <label className="field-label">Character renderer</label>
+            <label className="field-label">{pick('Character renderer', '角色渲染器')}</label>
             <div className="segmented segmented--two">
               <button
                 type="button"
@@ -426,14 +486,14 @@ export function TweakPanel(props: TweakPanelProps) {
                   props.onUpdate({ avatarRenderer: '3d' });
                 }}
               >
-                3D (Gakumas)
+                {pick('3D (Gakumas)', '3D（Gakumas）')}
               </button>
               <button
                 type="button"
                 className={settings.avatarRenderer === '2d' ? 'active' : ''}
                 onClick={() => props.onUpdate({ avatarRenderer: '2d' })}
               >
-                2D (Sprite)
+                {pick('2D (Sprite)', '2D（立绘）')}
               </button>
             </div>
 
@@ -446,7 +506,10 @@ export function TweakPanel(props: TweakPanelProps) {
             {settings.avatarRenderer === '3d' && (
               <>
                 <label className="field-label" htmlFor="gakumas-idol-select">
-                  Idol ({props.gakumasCatalog.length || 16} available)
+                  {pick(
+                    `Idol (${props.gakumasCatalog.length || 16} available)`,
+                    `偶像（共 ${props.gakumasCatalog.length || 16} 位）`,
+                  )}
                 </label>
                 <select
                   id="gakumas-idol-select"
@@ -461,46 +524,70 @@ export function TweakPanel(props: TweakPanelProps) {
                   {props.gakumasCatalog.length > 0
                     ? props.gakumasCatalog.map((idol) => {
                         const roster = getIdolById(idol.id);
-                        const labelName = roster ? roster.name : idol.name;
+                        const labelName = roster
+                          ? getLocalizedIdolName(roster, lang, idol.name)
+                          : idol.name;
                         const voiceTag =
                           roster?.voiceId === null
-                            ? 'no voice sample'
+                            ? pick('no voice sample', '无语音样本')
                             : roster?.voiceId
-                              ? 'voice ready'
-                              : 'custom';
+                              ? pick('voice ready', '语音就绪')
+                              : pick('custom', '自定义');
                         return (
                           <option key={idol.id} value={idol.id}>
-                            {labelName} ({idol.id}) - {idol.costumes.length} outfits · {voiceTag}
+                            {pick(
+                              `${labelName} (${idol.id}) - ${idol.costumes.length} outfits · ${voiceTag}`,
+                              `${labelName} (${idol.id}) - ${idol.costumes.length} 套服装 · ${voiceTag}`,
+                            )}
                           </option>
                         );
                       })
                     : IDOL_ROSTER.map((roster) => (
                         <option key={roster.idolId} value={roster.idolId}>
-                          {roster.name} ({roster.idolId}) ·{' '}
-                          {roster.voiceId ? 'voice ready' : 'no voice sample'}
+                          {getLocalizedIdolName(roster, lang)} ({roster.idolId}) ·{' '}
+                          {roster.voiceId
+                            ? pick('voice ready', '语音就绪')
+                            : pick('no voice sample', '无语音样本')}
                         </option>
                       ))}
                 </select>
                 <p className="hint-text">
-                  Switching idol also switches the character card, chat history, and TTS voice.
+                  {pick(
+                    'Switching idol also switches the character card, chat history, and TTS voice.',
+                    '切换偶像会同步切换角色卡、聊天记录与 TTS 语音。',
+                  )}
                 </p>
                 {activeVoiceBase === null && (
                   <p className="hint-text">
-                    No local voice sample is bundled for {activeShortName}. Speech stays paused
-                    until you add a <code>.voice.gguf</code> preset or pick a voice in the Voice
-                    tab.
+                    {lang === 'zh' ? (
+                      <>
+                        未内置 {activeShortName} 的本地语音样本。请先添加{' '}
+                        <code>.voice.gguf</code> 预设或在“语音”标签页中选择语音，此前语音播报将保持暂停。
+                      </>
+                    ) : (
+                      <>
+                        No local voice sample is bundled for {activeShortName}. Speech stays paused
+                        until you add a <code>.voice.gguf</code> preset or pick a voice in the Voice
+                        tab.
+                      </>
+                    )}
                   </p>
                 )}
 
                 {selectedIdol && !selectedIdol.hasDedicatedVisemes && (
                   <p className="hint-text">
-                    Lip-sync uses fallback mouth morph profiles for this idol. Only Fujita Kotone
-                    has explicit A/I/U/E/O visemes in the upstream catalog.
+                    {pick(
+                      'Lip-sync uses fallback mouth morph profiles for this idol. Only Fujita Kotone has explicit A/I/U/E/O visemes in the upstream catalog.',
+                      '该偶像使用通用口型同步方案。上游模型目录中仅藤田琴音带有专属 A/I/U/E/O 口型预设。',
+                    )}
                   </p>
                 )}
 
                 <label className="field-label" htmlFor="gakumas-costume-select">
-                  Outfit ({selectedIdol?.costumes.length ?? 1})
+                  {pick(
+                    `Outfit (${selectedIdol?.costumes.length ?? 1})`,
+                    `服装（${selectedIdol?.costumes.length ?? 1}）`,
+                  )}
                 </label>
                 <select
                   id="gakumas-costume-select"
@@ -519,27 +606,30 @@ export function TweakPanel(props: TweakPanelProps) {
                   )}
                 </select>
 
-                <label className="field-label">3D texture quality</label>
+                <label className="field-label">{pick('3D texture quality', '3D 贴图画质')}</label>
                 <div className="segmented segmented--two">
                   <button
                     type="button"
                     className={settings.rendererQuality === 'high' ? 'active' : ''}
                     onClick={() => props.onUpdate({ rendererQuality: 'high' })}
                   >
-                    High (2K)
+                    {pick('High (2K)', '高画质 (2K)')}
                   </button>
                   <button
                     type="button"
                     className={settings.rendererQuality === 'balanced' ? 'active' : ''}
                     onClick={() => props.onUpdate({ rendererQuality: 'balanced' })}
                   >
-                    Balanced (1K)
+                    {pick('Balanced (1K)', '均衡 (1K)')}
                   </button>
                 </div>
 
                 <div className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <label className="field-label" style={{ margin: 0 }}>
-                    Preview motion cue ({allowedCues.length} in-character)
+                    {pick(
+                      `Preview motion cue (${allowedCues.length} in-character)`,
+                      `预览动作（${allowedCues.length} 个符合人设）`,
+                    )}
                   </label>
                   <button
                     type="button"
@@ -547,7 +637,12 @@ export function TweakPanel(props: TweakPanelProps) {
                     style={{ fontSize: '12px', padding: '2px 8px' }}
                     onClick={() => setShowAllCues((v) => !v)}
                   >
-                    {showAllCues ? 'In-character only' : `Show all (${COMPANION_CUE_IDS.length})`}
+                    {showAllCues
+                      ? pick('In-character only', '仅显示人设动作')
+                      : pick(
+                          `Show all (${COMPANION_CUE_IDS.length})`,
+                          `显示全部（${COMPANION_CUE_IDS.length}）`,
+                        )}
                   </button>
                 </div>
                 <div className="cue-preview-grid">
@@ -558,24 +653,28 @@ export function TweakPanel(props: TweakPanelProps) {
                       className="btn-secondary cue-preview-btn"
                       onClick={() => props.onTriggerCue(cue)}
                     >
-                      {CUE_LABELS[cue]}
+                      {getLocalizedCueLabel(cue, lang)}
                     </button>
                   ))}
                 </div>
 
-                <label className="field-label">3D asset cache</label>
+                <label className="field-label">{pick('3D asset cache', '3D 资源缓存')}</label>
                 <div className="gakumas-cache-box">
                   {props.gakumasCache ? (
                     <>
                       <div className="gakumas-cache-row">
-                        <span>Stored on disk</span>
+                        <span>{pick('Stored on disk', '本地已缓存')}</span>
                         <strong>
-                          {formatMb(props.gakumasCache.totalBytes)} ({props.gakumasCache.fileCount}{' '}
-                          files)
+                          {pick(
+                            `${formatMb(props.gakumasCache.totalBytes)} (${props.gakumasCache.fileCount} files)`,
+                            `${formatMb(props.gakumasCache.totalBytes)}（${props.gakumasCache.fileCount} 个文件）`,
+                          )}
                         </strong>
                       </div>
                       <div className="gakumas-cache-row">
-                        <span>Starter pack ({activeShortName})</span>
+                        <span>
+                          {pick(`Starter pack (${activeShortName})`, `初始资源包（${activeShortName}）`)}
+                        </span>
                         <span>
                           {props.gakumasCache.starterCachedFiles}/
                           {props.gakumasCache.starterTotalFiles} (
@@ -604,8 +703,10 @@ export function TweakPanel(props: TweakPanelProps) {
                       </div>
                       {props.gakumasCache.prefetching && (
                         <p className="hint-text">
-                          Downloading starter pack ({props.gakumasCache.prefetchDone}/
-                          {props.gakumasCache.prefetchTotal})...
+                          {pick(
+                            `Downloading starter pack (${props.gakumasCache.prefetchDone}/${props.gakumasCache.prefetchTotal})...`,
+                            `正在下载初始资源包（${props.gakumasCache.prefetchDone}/${props.gakumasCache.prefetchTotal}）...`,
+                          )}
                         </p>
                       )}
                       {props.gakumasCache.prefetchError && (
@@ -613,7 +714,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       )}
                     </>
                   ) : (
-                    <p className="hint-text">Cache status unavailable.</p>
+                    <p className="hint-text">{pick('Cache status unavailable.', '无法获取缓存状态。')}</p>
                   )}
                   <div className="row-actions">
                     <button
@@ -627,10 +728,10 @@ export function TweakPanel(props: TweakPanelProps) {
                       onClick={() => void props.onPrefetchGakumasStarter()}
                     >
                       {props.gakumasCache?.starterReady
-                        ? 'Starter cached'
+                        ? pick('Starter cached', '已缓存初始包')
                         : props.gakumasCache?.prefetching
-                          ? 'Downloading...'
-                          : 'Download starter pack'}
+                          ? pick('Downloading...', '下载中...')
+                          : pick('Download starter pack', '下载初始资源包')}
                     </button>
                     <button
                       type="button"
@@ -638,7 +739,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       disabled={props.gakumasCacheBusy || Boolean(props.gakumasCache?.prefetching)}
                       onClick={() => void props.onClearGakumasCache()}
                     >
-                      Clear cache
+                      {pick('Clear cache', '清除缓存')}
                     </button>
                   </div>
                 </div>
@@ -647,12 +748,12 @@ export function TweakPanel(props: TweakPanelProps) {
 
             <label className="field-label">
               {settings.avatarRenderer === '3d'
-                ? '2D fallback cutout (PNG or WebP)'
-                : 'Character cutout (transparent PNG or WebP)'}
+                ? pick('2D fallback cutout (PNG or WebP)', '2D 备用立绘（PNG 或 WebP）')
+                : pick('Character cutout (transparent PNG or WebP)', '角色立绘（透明 PNG 或 WebP）')}
             </label>
             <div className="row-actions">
               <label className="btn-primary file-btn">
-                Replace PNG
+                {pick('Replace PNG', '替换图片')}
                 <input
                   type="file"
                   accept="image/png,image/webp"
@@ -667,12 +768,17 @@ export function TweakPanel(props: TweakPanelProps) {
                 className="btn-secondary"
                 onClick={() => props.onUpdate({ avatarUrl: DEFAULT_KOTONE_AVATAR_URL })}
               >
-                Kotone default
+                {pick('Kotone default', '琴音默认立绘')}
               </button>
             </div>
 
             <label className="slider-row">
-              <span>Scale ({settings.avatarTransform.scale.toFixed(2)}x)</span>
+              <span>
+                {pick(
+                  `Scale (${settings.avatarTransform.scale.toFixed(2)}x)`,
+                  `缩放（${settings.avatarTransform.scale.toFixed(2)}x）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0.6}
@@ -691,7 +797,12 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="slider-row">
-              <span>Horizontal offset ({settings.avatarTransform.offsetX}px)</span>
+              <span>
+                {pick(
+                  `Horizontal offset (${settings.avatarTransform.offsetX}px)`,
+                  `水平偏移（${settings.avatarTransform.offsetX}px）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={-260}
@@ -710,7 +821,12 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="slider-row">
-              <span>Vertical offset ({settings.avatarTransform.offsetY}px)</span>
+              <span>
+                {pick(
+                  `Vertical offset (${settings.avatarTransform.offsetY}px)`,
+                  `垂直偏移（${settings.avatarTransform.offsetY}px）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={-160}
@@ -729,7 +845,12 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="slider-row">
-              <span>Talk bounce ({settings.avatarTransform.bounceIntensity.toFixed(2)}x)</span>
+              <span>
+                {pick(
+                  `Talk bounce (${settings.avatarTransform.bounceIntensity.toFixed(2)}x)`,
+                  `说话弹跳幅度（${settings.avatarTransform.bounceIntensity.toFixed(2)}x）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -748,7 +869,12 @@ export function TweakPanel(props: TweakPanelProps) {
             </label>
 
             <label className="slider-row">
-              <span>Aura glow ({Math.round(settings.avatarTransform.auraIntensity * 100)}%)</span>
+              <span>
+                {pick(
+                  `Aura glow (${Math.round(settings.avatarTransform.auraIntensity * 100)}%)`,
+                  `角色光晕强度（${Math.round(settings.avatarTransform.auraIntensity * 100)}%）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -766,7 +892,7 @@ export function TweakPanel(props: TweakPanelProps) {
               />
             </label>
 
-            <label className="field-label">Preview mood</label>
+            <label className="field-label">{pick('Preview mood', '预览表情')}</label>
             <div className="chip-grid">
               {MOODS.map((mood) => (
                 <button
@@ -775,7 +901,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="btn-secondary"
                   onClick={() => props.onPreviewMood(mood)}
                 >
-                  {mood}
+                  {getLocalizedMoodLabel(mood, lang)}
                 </button>
               ))}
             </div>
@@ -784,12 +910,12 @@ export function TweakPanel(props: TweakPanelProps) {
 
         {tab === 'voice' && (
           <div className="control-group">
-            <label className="field-label">Companion voice engine</label>
+            <label className="field-label">{pick('Companion voice engine', '角色语音引擎')}</label>
             <div className="segmented segmented--two">
               {(
                 [
                   ['irodori_http', 'Irodori-TTS'],
-                  ['off', 'Off'],
+                  ['off', pick('Off', '关闭')],
                 ] as readonly (readonly [TtsProvider, string])[]
               ).map(([provider, label]) => (
                 <button
@@ -803,7 +929,10 @@ export function TweakPanel(props: TweakPanelProps) {
               ))}
             </div>
             <p className="hint-text">
-              Voice applies only to the active character. Gemini Assistant always stays silent.
+              {pick(
+                'Voice applies only to the active character. Gemini Assistant always stays silent.',
+                '语音仅用于当前角色，Gemini 助手始终保持静默。',
+              )}
             </p>
 
             {props.ttsError && <div className="tts-error-box">{props.ttsError}</div>}
@@ -814,8 +943,15 @@ export function TweakPanel(props: TweakPanelProps) {
                   <span className={`tts-health-pill ${procPillClass}`}>{procLabel}</span>
                   <span className="hint-text tts-health-detail">
                     {ttsProcess?.servedModelId
-                      ? `${ttsProcess.servedModelId}${totalVoiceCount > 0 ? ` · ${totalVoiceCount} voice presets loaded` : ''}`
-                      : ttsProcess?.lastError ?? ttsHealth?.detail ?? 'Not checked yet.'}
+                      ? totalVoiceCount > 0
+                        ? pick(
+                            `${ttsProcess.servedModelId} · ${totalVoiceCount} voice presets loaded`,
+                            `${ttsProcess.servedModelId} · 已加载 ${totalVoiceCount} 个语音预设`,
+                          )
+                        : ttsProcess.servedModelId
+                      : ttsProcess?.lastError ??
+                        ttsHealth?.detail ??
+                        pick('Not checked yet.', '尚未检查。')}
                   </span>
                   <button
                     type="button"
@@ -826,7 +962,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       void props.onRefreshTtsHealth();
                     }}
                   >
-                    Check
+                    {pick('Check', '检查')}
                   </button>
                 </div>
 
@@ -841,7 +977,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       disabled={props.ttsBusy || !ttsProcess.installed || procState === 'starting' || procState === 'ready'}
                       onClick={() => void props.onStartTtsServer?.()}
                     >
-                      Start
+                      {pick('Start', '启动')}
                     </button>
                     <button
                       type="button"
@@ -849,7 +985,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       disabled={props.ttsBusy || procState === 'stopped' || procState === 'not_installed'}
                       onClick={() => void props.onStopTtsServer?.()}
                     >
-                      Stop
+                      {t('common.stop')}
                     </button>
                     <button
                       type="button"
@@ -857,17 +993,17 @@ export function TweakPanel(props: TweakPanelProps) {
                       disabled={props.ttsBusy || !ttsProcess.installed}
                       onClick={() => void props.onRestartTtsServer?.()}
                     >
-                      Restart
+                      {pick('Restart', '重启')}
                     </button>
                   </div>
                 )}
 
-                <label className="field-label">Local runtime backend</label>
+                <label className="field-label">{pick('Local runtime backend', '本地运行后端')}</label>
                 <div className="segmented segmented--two">
                   {(
                     [
                       ['speech_cpp', 'speech.cpp (GGUF)'],
-                      ['irodori_server', 'Python server'],
+                      ['irodori_server', pick('Python server', 'Python 服务')],
                     ] as readonly (readonly [TtsBackend, string])[]
                   ).map(([backend, label]) => (
                     <button
@@ -888,9 +1024,12 @@ export function TweakPanel(props: TweakPanelProps) {
 
                 <label className="toggle-row">
                   <div>
-                    <strong>Auto-start with AntigravitySpace</strong>
+                    <strong>{pick('Auto-start with AntigravitySpace', '随 AntigravitySpace 自动启动')}</strong>
                     <span className="toggle-sub">
-                      Launch the bundled local engine on startup and stop it on exit
+                      {pick(
+                        'Launch the bundled local engine on startup and stop it on exit',
+                        '启动时自动运行内置本地语音引擎，退出时自动停止',
+                      )}
                     </span>
                   </div>
                   <input
@@ -902,12 +1041,15 @@ export function TweakPanel(props: TweakPanelProps) {
                   />
                 </label>
 
-                <label className="field-label">Engine folder</label>
+                <label className="field-label">{pick('Engine folder', '引擎目录')}</label>
                 <input
                   type="text"
                   className="text-input"
                   value={serverDirDraft}
-                  placeholder="resources\\speech-cpp or D:\\AI Projects\\speech-cpp"
+                  placeholder={pick(
+                    'resources\\speech-cpp or D:\\AI Projects\\speech-cpp',
+                    'resources\\speech-cpp 或 D:\\AI Projects\\speech-cpp',
+                  )}
                   onChange={(e) => setServerDirDraft(e.target.value)}
                 />
 
@@ -915,7 +1057,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   <>
                     <div className="two-col">
                       <div>
-                        <label className="field-label">GGUF model file</label>
+                        <label className="field-label">{pick('GGUF model file', 'GGUF 模型文件')}</label>
                         {ttsProcess && ttsProcess.availableModels.length > 0 ? (
                           <select
                             className="select-input"
@@ -942,22 +1084,27 @@ export function TweakPanel(props: TweakPanelProps) {
                         )}
                       </div>
                       <div>
-                        <label className="field-label">Compute device</label>
+                        <label className="field-label">{pick('Compute device', '计算设备')}</label>
                         <select
                           className="select-input"
                           value={deviceDraft}
                           onChange={(e) => setDeviceDraft(e.target.value)}
                         >
-                          <option value="auto">Auto (first GPU)</option>
+                          <option value="auto">{pick('Auto (first GPU)', '自动（首个 GPU）')}</option>
                           <option value="Vulkan0">Vulkan0 (RTX 5080)</option>
                           <option value="Vulkan1">Vulkan1 (AMD iGPU)</option>
-                          <option value="cpu">CPU only (0 VRAM)</option>
+                          <option value="cpu">{pick('CPU only (0 VRAM)', '仅 CPU（0 显存占用）')}</option>
                         </select>
                       </div>
                     </div>
 
                     <label className="slider-row">
-                      <span>Sampling steps ({ttsConfig.steps}, RF v5 only)</span>
+                      <span>
+                        {pick(
+                          `Sampling steps (${ttsConfig.steps}, RF v5 only)`,
+                          `采样步数（${ttsConfig.steps}，仅 RF v5 有效）`,
+                        )}
+                      </span>
                       <input
                         type="range"
                         min={8}
@@ -970,13 +1117,15 @@ export function TweakPanel(props: TweakPanelProps) {
                       />
                     </label>
                     <p className="hint-text">
-                      Drop any Irodori-TTS v5 GGUF into the folder's models directory and restart to
-                      switch quality or speed. Lower steps (such as 16) respond faster.
+                      {pick(
+                        "Drop any Irodori-TTS v5 GGUF into the folder's models directory and restart to switch quality or speed. Lower steps (such as 16) respond faster.",
+                        '将任意 Irodori-TTS v5 GGUF 模型放入目录的 models 文件夹并重启即可切换音质或速度。较低步数（如 16）响应更快。',
+                      )}
                     </p>
                   </>
                 )}
 
-                <label className="field-label">Loopback server URL</label>
+                <label className="field-label">{pick('Loopback server URL', '本地回环服务地址')}</label>
                 <input
                   type="url"
                   className="text-input"
@@ -985,14 +1134,16 @@ export function TweakPanel(props: TweakPanelProps) {
                   onChange={(e) => setEndpointDraft(e.target.value)}
                 />
                 <p className="hint-text">
-                  Only 127.0.0.1, localhost, or [::1] http:// URLs are allowed. See
-                  docs/irodori-tts-setup.md.
+                  {pick(
+                    'Only 127.0.0.1, localhost, or [::1] http:// URLs are allowed. See docs/irodori-tts-setup.md.',
+                    '仅允许 127.0.0.1、localhost 或 [::1] 的 http:// 地址。详见 docs/irodori-tts-setup.md。',
+                  )}
                 </p>
 
                 <div className="two-col">
                   <div>
                     <label className="field-label" htmlFor="tts-voice-id-input">
-                      Voice ID
+                      {pick('Voice ID', '语音 ID')}
                     </label>
                     {props.ttsVoices.length > 0 ? (
                       <select
@@ -1001,12 +1152,14 @@ export function TweakPanel(props: TweakPanelProps) {
                         value={voiceDraft}
                         onChange={(e) => setVoiceDraft(e.target.value)}
                       >
-                        <option value="">No voice (silent for this character)</option>
+                        <option value="">
+                          {pick('No voice (silent for this character)', '无语音（该角色静默）')}
+                        </option>
                         {props.ttsVoices.map((v) => {
                           const isBase = getIdolByVoiceId(v)?.voiceId === v;
                           return (
                             <option key={v} value={v}>
-                              {isBase ? `${v} (auto emotion)` : v}
+                              {isBase ? pick(`${v} (auto emotion)`, `${v}（自动情感）`) : v}
                             </option>
                           );
                         })}
@@ -1020,13 +1173,15 @@ export function TweakPanel(props: TweakPanelProps) {
                         type="text"
                         className="text-input"
                         value={voiceDraft}
-                        placeholder={isUnvoicedCharacter ? 'No voice assigned' : 'kotone'}
+                        placeholder={
+                          isUnvoicedCharacter ? pick('No voice assigned', '未分配语音') : 'kotone'
+                        }
                         onChange={(e) => setVoiceDraft(e.target.value)}
                       />
                     )}
                   </div>
                   <div>
-                    <label className="field-label">Model</label>
+                    <label className="field-label">{pick('Model', '模型')}</label>
                     <input
                       type="text"
                       className="text-input"
@@ -1044,7 +1199,7 @@ export function TweakPanel(props: TweakPanelProps) {
                     disabled={props.ttsBusy}
                     onClick={() => void props.onRefreshTtsVoices()}
                   >
-                    Refresh voices
+                    {pick('Refresh voices', '刷新语音')}
                   </button>
                   <button
                     type="button"
@@ -1052,12 +1207,14 @@ export function TweakPanel(props: TweakPanelProps) {
                     disabled={props.ttsBusy}
                     onClick={() => void saveIrodoriConnection()}
                   >
-                    Save TTS settings
+                    {pick('Save TTS settings', '保存语音设置')}
                   </button>
                 </div>
 
                 <label className="slider-row">
-                  <span>Speed ({ttsConfig.speed.toFixed(2)}x)</span>
+                  <span>
+                    {pick(`Speed (${ttsConfig.speed.toFixed(2)}x)`, `语速（${ttsConfig.speed.toFixed(2)}x）`)}
+                  </span>
                   <input
                     type="range"
                     min={0.5}
@@ -1072,9 +1229,12 @@ export function TweakPanel(props: TweakPanelProps) {
 
                 <label className="toggle-row">
                   <div>
-                    <strong>Stream SSE audio chunks</strong>
+                    <strong>{pick('Stream SSE audio chunks', '流式 SSE 音频分块')}</strong>
                     <span className="toggle-sub">
-                      Play each synthesized sentence as soon as it arrives
+                      {pick(
+                        'Play each synthesized sentence as soon as it arrives',
+                        '每合成一句即刻播放，降低等待延迟',
+                      )}
                     </span>
                   </div>
                   <input
@@ -1087,14 +1247,21 @@ export function TweakPanel(props: TweakPanelProps) {
                 </label>
 
                 <label className="field-label">
-                  Optional API key {ttsConfig.hasApiKey ? '(saved encrypted)' : '(none)'}
+                  {pick('Optional API key', '可选 API 密钥')}{' '}
+                  {ttsConfig.hasApiKey
+                    ? pick('(saved encrypted)', '（已加密保存）')
+                    : pick('(none)', '（未设置）')}
                 </label>
                 <div className="row-actions">
                   <input
                     type="password"
                     className="text-input tts-key-input"
                     value={apiKeyDraft}
-                    placeholder={ttsConfig.hasApiKey ? 'Enter new key to replace' : 'Optional bearer key'}
+                    placeholder={
+                      ttsConfig.hasApiKey
+                        ? pick('Enter new key to replace', '输入新密钥以替换')
+                        : pick('Optional bearer key', '可选 Bearer 密钥')
+                    }
                     onChange={(e) => setApiKeyDraft(e.target.value)}
                   />
                   {ttsConfig.hasApiKey && (
@@ -1103,7 +1270,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       className="btn-secondary"
                       onClick={() => void props.onUpdateTtsConfig({ clearApiKey: true })}
                     >
-                      Clear
+                      {pick('Clear', '清除')}
                     </button>
                   )}
                 </div>
@@ -1128,20 +1295,29 @@ export function TweakPanel(props: TweakPanelProps) {
                         const sample = greeting
                           ? `[cheerful]${greeting}`
                           : `[cheerful, animated]おはよう、${address}！今日もよろしくね！`;
-                        props.onTestVoice(sample, `${activeShortName} voice test`, {
-                          styleCaption: '明るく自然なあいさつの話し方。',
-                          voice: resolveVoiceForEmotion(targetVoice, 'happy', 'glad', props.ttsVoices),
-                        });
+                        props.onTestVoice(
+                          sample,
+                          pick(`${activeShortName} voice test`, `${activeShortName} 语音测试`),
+                          {
+                            styleCaption: '明るく自然なあいさつの話し方。',
+                            voice: resolveVoiceForEmotion(targetVoice, 'happy', 'glad', props.ttsVoices),
+                          },
+                        );
                       })();
                     }}
                   >
-                    Test Japanese voice
+                    {pick('Test Japanese voice', '测试日语语音')}
                   </button>
                 </div>
 
                 {ttsProcess && ttsProcess.logs.length > 0 && (
                   <details className="tts-logs-details">
-                    <summary>Engine logs ({ttsProcess.logs.length} lines)</summary>
+                    <summary>
+                      {pick(
+                        `Engine logs (${ttsProcess.logs.length} lines)`,
+                        `引擎日志（${ttsProcess.logs.length} 行）`,
+                      )}
+                    </summary>
                     <pre className="tts-logs-pre">{ttsProcess.logs.join('\n')}</pre>
                   </details>
                 )}
@@ -1149,7 +1325,12 @@ export function TweakPanel(props: TweakPanelProps) {
             )}
 
             <label className="slider-row">
-              <span>Volume ({Math.round(settings.voice.volume * 100)}%)</span>
+              <span>
+                {pick(
+                  `Volume (${Math.round(settings.voice.volume * 100)}%)`,
+                  `音量（${Math.round(settings.voice.volume * 100)}%）`,
+                )}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -1170,11 +1351,11 @@ export function TweakPanel(props: TweakPanelProps) {
           <div className="control-group">
             <div className="tts-section">
               <label className="field-label" htmlFor="gemini-model-select">
-                Gemini Assistant (silent)
+                {pick('Gemini Assistant (silent)', 'Gemini 助手（静默）')}
               </label>
               <select
                 id="gemini-model-select"
-                aria-label="Gemini Assistant model"
+                aria-label={pick('Gemini Assistant model', 'Gemini 助手模型')}
                 className="select-input"
                 value={props.currentModel}
                 onChange={(e) => props.onSetModel(e.target.value)}
@@ -1187,18 +1368,18 @@ export function TweakPanel(props: TweakPanelProps) {
               </select>
 
               <label className="field-label" htmlFor="gemini-thought-select">
-                Thinking level
+                {pick('Thinking level', '思考深度')}
               </label>
               <select
                 id="gemini-thought-select"
-                aria-label="Gemini Assistant thinking level"
+                aria-label={pick('Gemini Assistant thinking level', 'Gemini 助手思考深度')}
                 className="select-input"
                 value={props.currentThoughtLevel}
                 onChange={(e) => props.onSetThoughtLevel(e.target.value)}
               >
-                {ensureModelOptions(props.thoughtLevels, props.currentThoughtLevel).map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.name}
+                {ensureModelOptions(props.thoughtLevels, props.currentThoughtLevel).map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.name}
                   </option>
                 ))}
               </select>
@@ -1206,11 +1387,11 @@ export function TweakPanel(props: TweakPanelProps) {
 
             <div className="tts-section">
               <label className="field-label" htmlFor="companion-model-select">
-                Character chat (all characters)
+                {pick('Character chat (all characters)', '角色聊天（全部角色）')}
               </label>
               <select
                 id="companion-model-select"
-                aria-label="Character chat model"
+                aria-label={pick('Character chat model', '角色聊天模型')}
                 className="select-input"
                 value={props.companionModel?.trim() || DEFAULT_AGENT_MODEL}
                 onChange={(e) => props.onSetCompanionModel?.(e.target.value)}
@@ -1226,11 +1407,11 @@ export function TweakPanel(props: TweakPanelProps) {
               </select>
 
               <label className="field-label" htmlFor="companion-thought-select">
-                Thinking level
+                {pick('Thinking level', '思考深度')}
               </label>
               <select
                 id="companion-thought-select"
-                aria-label="Character chat thinking level"
+                aria-label={pick('Character chat thinking level', '角色聊天思考深度')}
                 className="select-input"
                 value={props.companionThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL}
                 onChange={(e) => props.onSetCompanionThoughtLevel?.(e.target.value)}
@@ -1238,24 +1419,30 @@ export function TweakPanel(props: TweakPanelProps) {
                 {ensureModelOptions(
                   props.thoughtLevels,
                   props.companionThoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL,
-                ).map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.name}
+                ).map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.name}
                   </option>
                 ))}
               </select>
               <p className="hint-text">
-                Both model choices are saved across restarts and session rotations.
+                {pick(
+                  'Both model choices are saved across restarts and session rotations.',
+                  '两项模型设置都会在重启与会话轮换后持久保留。',
+                )}
               </p>
             </div>
 
             <div className="tts-section">
-              <label className="field-label">Local permissions</label>
+              <label className="field-label">{pick('Local permissions', '本地权限')}</label>
               <label className="toggle-row">
                 <div>
-                  <strong>Gemini turbo local permissions</strong>
+                  <strong>{pick('Gemini turbo local permissions', 'Gemini 极速本地权限')}</strong>
                   <span className="toggle-sub">
-                    Auto-approve all local tools, files, commands, and Workspace requests for Gemini
+                    {pick(
+                      'Auto-approve all local tools, files, commands, and Workspace requests for Gemini',
+                      '自动批准 Gemini 的所有本地工具、文件、命令及 Workspace 请求',
+                    )}
                   </span>
                 </div>
                 <input
@@ -1269,10 +1456,14 @@ export function TweakPanel(props: TweakPanelProps) {
 
               <label className="toggle-row">
                 <div>
-                  <strong>Character chat turbo local permissions</strong>
+                  <strong>
+                    {pick('Character chat turbo local permissions', '角色聊天极速本地权限')}
+                  </strong>
                   <span className="toggle-sub">
-                    Auto-approve all local tools, files, commands, and Workspace requests for the
-                    active character chat
+                    {pick(
+                      'Auto-approve all local tools, files, commands, and Workspace requests for the active character chat',
+                      '自动批准当前角色聊天的所有本地工具、文件、命令及 Workspace 请求',
+                    )}
                   </span>
                 </div>
                 <input
@@ -1286,19 +1477,23 @@ export function TweakPanel(props: TweakPanelProps) {
 
               {(props.channelPermissions.geminiTurbo || props.channelPermissions.companionTurbo) && (
                 <p className="permission-turbo-warn">
-                  Turbo mode skips confirmation prompts for the enabled channel. Turn it off anytime
-                  to return to per-action prompts.
+                  {pick(
+                    'Turbo mode skips confirmation prompts for the enabled channel. Turn it off anytime to return to per-action prompts.',
+                    '极速模式会跳过已开启频道的确认弹窗。随时关闭即可恢复逐项确认。',
+                  )}
                 </p>
               )}
               <p className="hint-text">
-                When off, Daily Space, Automations, and read-only Workspace lookups are approved
-                automatically and other actions ask first.
+                {pick(
+                  'When off, Daily Space, Automations, and read-only Workspace lookups are approved automatically and other actions ask first.',
+                  '关闭时，Daily Space、自动化及只读 Workspace 查询会自动批准，其他操作将先询问确认。',
+                )}
               </p>
             </div>
 
             <div className="row-actions">
               <button type="button" className="btn-primary" onClick={props.onNewSession}>
-                New conversation
+                {pick('New conversation', '新对话')}
               </button>
               {props.onOpenCompanionHistory && (
                 <button
@@ -1306,7 +1501,7 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="btn-secondary"
                   onClick={props.onOpenCompanionHistory}
                 >
-                  Character chat history
+                  {pick('Character chat history', '角色聊天记录')}
                 </button>
               )}
               {props.onOpenReminders && (
@@ -1315,20 +1510,25 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="btn-secondary"
                   onClick={props.onOpenReminders}
                 >
-                  Notifications
+                  {t('notif.title')}
                 </button>
               )}
               {props.canLogout && (
                 <button type="button" className="btn-secondary" onClick={props.onLogout}>
-                  Sign out
+                  {pick('Sign out', '退出登录')}
                 </button>
               )}
             </div>
 
-            <label className="field-label">Recent Gemini sessions</label>
+            <label className="field-label">{pick('Recent Gemini sessions', '最近的 Gemini 会话')}</label>
             <div className="session-list">
               {props.sessions.length === 0 ? (
-                <p className="hint-text">No previous CLI sessions found in this folder.</p>
+                <p className="hint-text">
+                  {pick(
+                    'No previous CLI sessions found in this folder.',
+                    '此目录下未找到历史 CLI 会话。',
+                  )}
+                </p>
               ) : (
                 props.sessions.map((s) => (
                   <button

@@ -10,8 +10,10 @@ import {
   type CompanionStateSnapshot,
   type MemoryEntry,
   type ModelOption,
+  type UiLanguage,
   type UserPersona,
 } from '@antigravity-space/shared';
+import { getLocalizedIdolName, useI18n } from '../../i18n/index.js';
 import { ensureModelOptions } from '../../utils/modelLabels.js';
 import { ClockIcon, PlusIcon, RefreshIcon, TrashIcon } from '../space/Icons.js';
 
@@ -67,8 +69,28 @@ function parseKeys(raw: string): string[] {
     .slice(0, 40);
 }
 
+function getLocalizedCardName(
+  card: Pick<CharacterProfile, 'id' | 'idolId' | 'name'>,
+  lang: UiLanguage,
+): string {
+  if (lang !== 'zh') return card.name;
+  const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+  if (roster && card.name === roster.name) {
+    return getLocalizedIdolName(roster, lang, card.name);
+  }
+  return card.name;
+}
+
+function formatSlotLabel(label: string, lang: UiLanguage): string {
+  if (lang !== 'zh') return label;
+  const match = /^Slot\s+(\d+)\s*\((\d+)\s+turns?\)$/i.exec(label.trim());
+  if (!match) return label;
+  return `槽位 ${match[1]}（${match[2]} 轮）`;
+}
+
 export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
   const { state } = props;
+  const { lang, locale, pick, t } = useI18n();
   const [tab, setTab] = useState<MemoryTab>('character');
   const [cardDraft, setCardDraft] = useState<CharacterProfile | null>(state?.card ?? null);
   const [personaDraft, setPersonaDraft] = useState<UserPersona | null>(state?.persona ?? null);
@@ -95,12 +117,16 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 2600);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setNotice(null), 2600);
+    return () => window.clearTimeout(timer);
   }, [notice]);
 
   if (!state || !cardDraft || !personaDraft) {
-    return <div className="cm-empty">Loading companion profile and memory...</div>;
+    return (
+      <div className="cm-empty">
+        {pick('Loading companion profile and memory...', '正在加载角色档案与记忆...')}
+      </div>
+    );
   }
 
   const flash = (msg: string) => setNotice(msg);
@@ -113,7 +139,12 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
       authorsNote: noteText,
       updatedAt: new Date().toISOString(),
     });
-    flash('Character saved. Next turn refreshes the session anchor.');
+    flash(
+      pick(
+        'Character saved. Next turn refreshes the session anchor.',
+        '已保存角色设定。下一轮对话将刷新会话锚点。',
+      ),
+    );
   };
 
   const handleSaveNote = () => {
@@ -123,7 +154,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
       authorsNote: noteText,
       updatedAt: new Date().toISOString(),
     });
-    flash("Author's Note saved.");
+    flash(pick("Author's Note saved.", '已保存作者注释。'));
   };
 
   const handleSavePersona = () => {
@@ -132,7 +163,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
       name: personaDraft.name.trim() || 'プロデューサー',
       updatedAt: new Date().toISOString(),
     });
-    flash('Persona saved.');
+    flash(pick('Persona saved.', '已保存个人设定。'));
   };
 
   const handleSaveMemory = () => {
@@ -153,7 +184,11 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
     });
     setMemoryDraft(EMPTY_MEMORY_DRAFT);
     setMemoryFormOpen(false);
-    flash(memoryDraft.id ? 'Memory updated.' : 'Memory added.');
+    flash(
+      memoryDraft.id
+        ? pick('Memory updated.', '记忆已更新。')
+        : pick('Memory added.', '已添加记忆。'),
+    );
   };
 
   const handleImportFile = (file: File) => {
@@ -164,7 +199,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
       reader.onload = () => {
         if (typeof reader.result === 'string') {
           props.onImportCard('json', reader.result, fallbackName);
-          flash('Imported JSON card.');
+          flash(pick('Imported JSON card.', '已导入 JSON 角色卡。'));
         }
       };
       reader.readAsText(file);
@@ -174,7 +209,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           const comma = reader.result.indexOf(',');
           const b64 = comma === -1 ? reader.result : reader.result.slice(comma + 1);
           props.onImportCard('png_base64', b64, fallbackName);
-          flash('Imported PNG card.');
+          flash(pick('Imported PNG card.', '已导入 PNG 角色卡。'));
         }
       };
       reader.readAsDataURL(file);
@@ -185,16 +220,21 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
   const rotatePct = Math.round(state.config.rotateAtContextRatio * 100);
   const linkedRoster = getIdolById(state.card.idolId) ?? getIdolByCardId(state.card.id);
   const linkedVoice = getIdolVoiceBase(state.card);
+  const activeCardDisplayName = getLocalizedCardName(state.card, lang);
 
   return (
     <div className="cm-root ds-scope">
-      <div className="cm-tabs" role="tablist" aria-label="Character and memory sections">
+      <div
+        className="cm-tabs"
+        role="tablist"
+        aria-label={pick('Character and memory sections', '角色与记忆分区')}
+      >
         {(
           [
-            ['character', 'Character'],
-            ['you', 'You'],
-            ['memories', `Memories (${state.memories.length})`],
-            ['context', 'Context'],
+            ['character', pick('Character', '角色')],
+            ['you', pick('You', '关于你')],
+            ['memories', pick(`Memories (${state.memories.length})`, `记忆 (${state.memories.length})`)],
+            ['context', pick('Context', '上下文')],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -213,10 +253,13 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
             type="button"
             className="cm-tab cm-tab--history"
             onClick={props.onOpenHistory}
-            title="Open character conversation history"
+            title={pick('Open character conversation history', '打开角色聊天记录')}
           >
             <ClockIcon size={13} />
-            <span>History{state.totalTurns > 0 ? ` (${state.totalTurns})` : ''}</span>
+            <span>
+              {pick('History', '记录')}
+              {state.totalTurns > 0 ? ` (${state.totalTurns})` : ''}
+            </span>
           </button>
         )}
       </div>
@@ -231,25 +274,28 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
         <div className="cm-panel" role="tabpanel">
           <div className="cm-row-between">
             <label className="cm-field cm-field--grow">
-              <span className="cm-label">Active card</span>
+              <span className="cm-label">{pick('Active card', '当前角色卡')}</span>
               <select
                 className="ds-input"
-                aria-label="Active character card"
+                aria-label={pick('Active character card', '当前角色卡')}
                 value={state.card.id}
                 onChange={(e) => props.onSelectCard(e.target.value)}
               >
                 {state.cards.map((c) => {
                   const voice = getIdolVoiceBase(c);
+                  const displayName = getLocalizedCardName(c, lang);
                   return (
                     <option key={c.id} value={c.id}>
-                      {voice === null ? `${c.name} (no voice sample)` : c.name}
+                      {voice === null
+                        ? pick(`${displayName} (no voice sample)`, `${displayName}（无语音样本）`)
+                        : displayName}
                     </option>
                   );
                 })}
               </select>
             </label>
             <label className="ds-btn cm-import-btn">
-              Import V2/V3 JSON or PNG
+              {pick('Import V2/V3 JSON or PNG', '导入 V2/V3 JSON 或 PNG')}
               <input
                 type="file"
                 accept=".json,.png,application/json,image/png"
@@ -264,16 +310,24 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </div>
           <p className="cm-hint">
             {linkedRoster
-              ? `Linked 3D avatar: ${linkedRoster.name} (${linkedRoster.idolId}) · Linked voice: ${linkedVoice ?? 'none (silent)'}. Switching cards updates both.`
-              : 'Custom card. Switching keeps your current 3D avatar and TTS voice.'}
+              ? pick(
+                  `Linked 3D avatar: ${linkedRoster.name} (${linkedRoster.idolId}) · Linked voice: ${linkedVoice ?? 'none (silent)'}. Switching cards updates both.`,
+                  `关联 3D 形象：${getLocalizedIdolName(linkedRoster, lang)} (${linkedRoster.idolId}) · 关联语音：${linkedVoice ?? '无（静音）'}。切换角色卡会同时更新两者。`,
+                )
+              : pick(
+                  'Custom card. Switching keeps your current 3D avatar and TTS voice.',
+                  '自定义角色卡。切换时会保留当前的 3D 形象与语音设置。',
+                )}
           </p>
           <p className="cm-hint">
-            Imported cards keep text fields and lorebook entries only. Scripts, regex rules, and
-            extensions are stripped automatically.
+            {pick(
+              'Imported cards keep text fields and lorebook entries only. Scripts, regex rules, and extensions are stripped automatically.',
+              '导入的角色卡仅保留文本字段与世界书条目，脚本、正则规则和扩展数据会自动移除。',
+            )}
           </p>
 
           <label className="cm-field">
-            <span className="cm-label">Name</span>
+            <span className="cm-label">{pick('Name', '名称')}</span>
             <input
               type="text"
               className="ds-input"
@@ -283,7 +337,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Description</span>
+            <span className="cm-label">{pick('Description', '角色简介')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={3}
@@ -293,7 +347,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Personality</span>
+            <span className="cm-label">{pick('Personality', '性格特征')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={2}
@@ -303,7 +357,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Scenario</span>
+            <span className="cm-label">{pick('Scenario', '情景设定')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={2}
@@ -313,7 +367,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Opening greeting</span>
+            <span className="cm-label">{pick('Opening greeting', '开场白')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={2}
@@ -323,7 +377,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Example dialogue</span>
+            <span className="cm-label">{pick('Example dialogue', '示例对话')}</span>
             <textarea
               className="ds-input cm-textarea cm-mono"
               rows={3}
@@ -333,7 +387,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">System prompt</span>
+            <span className="cm-label">{pick('System prompt', '系统提示词')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={2}
@@ -343,7 +397,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
 
           <label className="cm-field">
-            <span className="cm-label">Post-history reply rules</span>
+            <span className="cm-label">{pick('Post-history reply rules', '对话后回复规则')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={2}
@@ -356,7 +410,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
 
           <div className="cm-footer-actions">
             <button type="button" className="ds-btn ds-btn--primary" onClick={handleSaveCard}>
-              Save character
+              {pick('Save character', '保存角色')}
             </button>
           </div>
         </div>
@@ -365,10 +419,13 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
       {tab === 'you' && (
         <div className="cm-panel" role="tabpanel">
           <p className="cm-hint">
-            Used whenever {'{{user}}'} or {'{{persona}}'} appears in the character prompt.
+            {pick(
+              'Used whenever {{user}} or {{persona}} appears in the character prompt.',
+              '当角色提示词中出现 {{user}} 或 {{persona}} 时会自动替换。',
+            )}
           </p>
           <label className="cm-field">
-            <span className="cm-label">Your name</span>
+            <span className="cm-label">{pick('Your name', '你的称呼')}</span>
             <input
               type="text"
               className="ds-input"
@@ -377,7 +434,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
             />
           </label>
           <label className="cm-field">
-            <span className="cm-label">About you</span>
+            <span className="cm-label">{pick('About you', '个人简介')}</span>
             <textarea
               className="ds-input cm-textarea"
               rows={5}
@@ -387,7 +444,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           </label>
           <div className="cm-footer-actions">
             <button type="button" className="ds-btn ds-btn--primary" onClick={handleSavePersona}>
-              Save persona
+              {pick('Save persona', '保存个人设定')}
             </button>
           </div>
         </div>
@@ -397,33 +454,38 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
         <div className="cm-panel" role="tabpanel">
           <div className="cm-card">
             <div className="cm-row-between">
-              <strong className="cm-section-title">Author&apos;s Note</strong>
+              <strong className="cm-section-title">{pick("Author's Note", '作者注释')}</strong>
               <label className="cm-check">
                 <input
                   type="checkbox"
                   checked={noteEnabled}
                   onChange={(e) => setNoteEnabled(e.target.checked)}
                 />
-                <span>Inject every turn</span>
+                <span>{pick('Inject every turn', '每轮对话注入')}</span>
               </label>
             </div>
             <textarea
               className="ds-input cm-textarea"
-              aria-label="Author's Note"
+              aria-label={pick("Author's Note", '作者注释')}
               rows={2}
-              placeholder="Optional tone reminder placed right before the latest message..."
+              placeholder={pick(
+                'Optional tone reminder placed right before the latest message...',
+                '可选的语气或情景提醒，会插入在最新一条消息之前...',
+              )}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
             />
             <div className="cm-footer-actions">
               <button type="button" className="ds-btn ds-btn--primary" onClick={handleSaveNote}>
-                Save Author&apos;s Note
+                {pick("Save Author's Note", '保存作者注释')}
               </button>
             </div>
           </div>
 
           <div className="cm-row-between">
-            <strong className="cm-section-title">Pinned and keyword memories</strong>
+            <strong className="cm-section-title">
+              {pick('Pinned and keyword memories', '常驻与关键词记忆')}
+            </strong>
             <button
               type="button"
               className="ds-btn"
@@ -433,14 +495,14 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
               }}
             >
               <PlusIcon size={14} />
-              <span>Add memory</span>
+              <span>{pick('Add memory', '添加记忆')}</span>
             </button>
           </div>
 
           {memoryFormOpen && (
             <div className="cm-card cm-card--accent">
               <label className="cm-field">
-                <span className="cm-label">Title</span>
+                <span className="cm-label">{pick('Title', '标题')}</span>
                 <input
                   type="text"
                   className="ds-input"
@@ -449,7 +511,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                 />
               </label>
               <label className="cm-field">
-                <span className="cm-label">Fact or note</span>
+                <span className="cm-label">{pick('Fact or note', '记忆内容')}</span>
                 <textarea
                   className="ds-input cm-textarea"
                   rows={2}
@@ -459,17 +521,19 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
               </label>
               <div className="cm-row-between cm-wrap">
                 <label className="cm-field cm-field--grow">
-                  <span className="cm-label">Keywords (comma-separated)</span>
+                  <span className="cm-label">
+                    {pick('Keywords (comma-separated)', '触发关键词（用逗号分隔）')}
+                  </span>
                   <input
                     type="text"
                     className="ds-input"
-                    placeholder="tea, hojicha, favorite drink"
+                    placeholder={pick('tea, hojicha, favorite drink', '茶, 焙茶, 喜欢的饮品')}
                     value={memoryDraft.keysText}
                     onChange={(e) => setMemoryDraft({ ...memoryDraft, keysText: e.target.value })}
                   />
                 </label>
                 <label className="cm-field cm-field--narrow">
-                  <span className="cm-label">Priority</span>
+                  <span className="cm-label">{pick('Priority', '优先级')}</span>
                   <input
                     type="number"
                     className="ds-input"
@@ -486,7 +550,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                   checked={memoryDraft.constant}
                   onChange={(e) => setMemoryDraft({ ...memoryDraft, constant: e.target.checked })}
                 />
-                <span>Pin always (ignore keywords)</span>
+                <span>{pick('Pin always (ignore keywords)', '始终常驻（忽略关键词）')}</span>
               </label>
               <div className="cm-footer-actions">
                 <button
@@ -497,7 +561,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                     setMemoryDraft(EMPTY_MEMORY_DRAFT);
                   }}
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -505,7 +569,9 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                   disabled={!memoryDraft.title.trim() || !memoryDraft.content.trim()}
                   onClick={handleSaveMemory}
                 >
-                  {memoryDraft.id ? 'Update memory' : 'Save memory'}
+                  {memoryDraft.id
+                    ? pick('Update memory', '更新记忆')
+                    : pick('Save memory', '保存记忆')}
                 </button>
               </div>
             </div>
@@ -513,8 +579,10 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
 
           {state.memories.length === 0 ? (
             <p className="cm-hint">
-              No memory entries yet. Add pinned facts {state.card.name} should always remember or
-              keyword notes recalled when a topic comes up.
+              {pick(
+                `No memory entries yet. Add pinned facts ${state.card.name} should always remember or keyword notes recalled when a topic comes up.`,
+                `还没有记忆条目。添加需要 ${activeCardDisplayName} 始终记住的常驻设定，或在聊到相关话题时唤起的关键词笔记。`,
+              )}
             </p>
           ) : (
             <div className="cm-list">
@@ -527,7 +595,10 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                     <div className="cm-mem-title-row">
                       <strong>{entry.title}</strong>
                       <span className={`cm-pill ${entry.constant ? 'cm-pill--pin' : ''}`}>
-                        {entry.constant ? 'Pinned' : entry.keys.join(', ') || 'No keywords'}
+                        {entry.constant
+                          ? pick('Pinned', '常驻')
+                          : entry.keys.join(lang === 'zh' ? '、' : ', ') ||
+                            pick('No keywords', '无关键词')}
                       </span>
                     </div>
                     <div className="cm-mem-actions">
@@ -542,7 +613,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                           })
                         }
                       >
-                        {entry.constant ? 'Unpin' : 'Pin'}
+                        {entry.constant ? pick('Unpin', '取消常驻') : pick('Pin', '设为常驻')}
                       </button>
                       <button
                         type="button"
@@ -555,7 +626,7 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                           })
                         }
                       >
-                        {entry.enabled ? 'Disable' : 'Enable'}
+                        {entry.enabled ? pick('Disable', '停用') : pick('Enable', '启用')}
                       </button>
                       <button
                         type="button"
@@ -573,12 +644,12 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                           setMemoryFormOpen(true);
                         }}
                       >
-                        Edit
+                        {t('common.edit')}
                       </button>
                       <button
                         type="button"
                         className="ds-icon-btn"
-                        aria-label={`Delete ${entry.title}`}
+                        aria-label={pick(`Delete ${entry.title}`, `删除 ${entry.title}`)}
                         onClick={() => props.onDeleteMemory(entry.id)}
                       >
                         <TrashIcon size={14} />
@@ -597,12 +668,20 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
         <div className="cm-panel" role="tabpanel">
           <div className="cm-card">
             <div className="cm-row-between">
-              <strong className="cm-section-title">Active session context</strong>
+              <strong className="cm-section-title">
+                {pick('Active session context', '当前会话上下文')}
+              </strong>
               <span className="ds-tabular cm-hint">
-                {ratioPct}% of window (rotates at {rotatePct}%)
+                {pick(
+                  `${ratioPct}% of window (rotates at ${rotatePct}%)`,
+                  `窗口占用 ${ratioPct}%（达到 ${rotatePct}% 自动轮换）`,
+                )}
               </span>
             </div>
-            <div className="cm-meter" aria-label={`Context usage ${ratioPct} percent`}>
+            <div
+              className="cm-meter"
+              aria-label={pick(`Context usage ${ratioPct} percent`, `上下文占用 ${ratioPct}%`)}
+            >
               <div
                 className={`cm-meter-fill ${ratioPct >= rotatePct ? 'is-high' : ''}`}
                 style={{ width: `${Math.min(100, ratioPct)}%` }}
@@ -610,31 +689,32 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
               <div
                 className="cm-meter-marker"
                 style={{ left: `${rotatePct}%` }}
-                title={`Auto-rotation threshold: ${rotatePct}%`}
+                title={pick(`Auto-rotation threshold: ${rotatePct}%`, `自动轮换阈值：${rotatePct}%`)}
               />
             </div>
             <div className="cm-stats-grid ds-tabular">
               <div>
-                <span className="cm-stat-label">Saved turns</span>
+                <span className="cm-stat-label">{pick('Saved turns', '已保存轮次')}</span>
                 <strong>{state.totalTurns}</strong>
               </div>
               <div>
-                <span className="cm-stat-label">Since rotation</span>
+                <span className="cm-stat-label">{pick('Since rotation', '距上次轮换')}</span>
                 <strong>
                   {state.turnsSinceRotation} / {state.config.rotateEveryTurns}
                 </strong>
               </div>
               <div>
-                <span className="cm-stat-label">Tokens used</span>
+                <span className="cm-stat-label">{pick('Tokens used', '已用 Token')}</span>
                 <strong>
-                  {state.contextUsed.toLocaleString()} / {state.contextSize.toLocaleString()}
+                  {state.contextUsed.toLocaleString(locale)} /{' '}
+                  {state.contextSize.toLocaleString(locale)}
                 </strong>
               </div>
             </div>
             <div className="cm-footer-actions">
               {props.onOpenHistory && (
                 <button type="button" className="ds-btn" onClick={props.onOpenHistory}>
-                  Open turn history
+                  {pick('Open turn history', '打开对话记录')}
                 </button>
               )}
               <button
@@ -642,11 +722,16 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                 className="ds-btn ds-btn--primary"
                 onClick={() => {
                   props.onRotateSession();
-                  flash('Queued fresh memory session for next reply.');
+                  flash(
+                    pick(
+                      'Queued fresh memory session for next reply.',
+                      '已排程刷新记忆会话，将在下一条回复生效。',
+                    ),
+                  );
                 }}
               >
                 <RefreshIcon size={14} />
-                <span>Refresh Memory Session</span>
+                <span>{pick('Refresh Memory Session', '刷新记忆会话')}</span>
               </button>
             </div>
           </div>
@@ -654,7 +739,10 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
           <div className="cm-card">
             <label className="cm-field">
               <span className="cm-label">
-                Recent verbatim floors ({state.config.recentFullFloors})
+                {pick(
+                  `Recent verbatim floors (${state.config.recentFullFloors})`,
+                  `保留最近完整轮次 (${state.config.recentFullFloors})`,
+                )}
               </span>
               <input
                 type="range"
@@ -667,13 +755,16 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                 }
               />
               <span className="cm-hint">
-                Older turns stay in the JSONL archive and are rehydrated as concise summaries.
+                {pick(
+                  'Older turns stay in the JSONL archive and are rehydrated as concise summaries.',
+                  '更早的对话保存在 JSONL 归档中，并以精简摘要形式重新注入上下文。',
+                )}
               </span>
             </label>
 
             <div className="cm-two-col">
               <label className="cm-field">
-                <span className="cm-label">Reply language</span>
+                <span className="cm-label">{pick('Reply language', '回复语言')}</span>
                 <select
                   className="ds-input"
                   value={state.config.replyLanguage}
@@ -683,13 +774,15 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                     })
                   }
                 >
-                  <option value="ja_with_subtitle">Japanese speech + subtitle</option>
-                  <option value="ja_only">Japanese only</option>
+                  <option value="ja_with_subtitle">
+                    {pick('Japanese speech + subtitle', '日语语音 + 字幕')}
+                  </option>
+                  <option value="ja_only">{pick('Japanese only', '仅日语')}</option>
                 </select>
               </label>
 
               <label className="cm-field">
-                <span className="cm-label">Subtitle language</span>
+                <span className="cm-label">{pick('Subtitle language', '字幕语言')}</span>
                 <select
                   className="ds-input"
                   value={state.config.subtitleLanguage}
@@ -700,18 +793,18 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                     })
                   }
                 >
-                  <option value="en">English</option>
-                  <option value="zh">Chinese</option>
+                  <option value="en">{pick('English', '英语')}</option>
+                  <option value="zh">{pick('Chinese', '简体中文')}</option>
                 </select>
               </label>
             </div>
 
             <div className="cm-two-col">
               <label className="cm-field">
-                <span className="cm-label">Character chat model</span>
+                <span className="cm-label">{pick('Character chat model', '角色对话模型')}</span>
                 <select
                   className="ds-input"
-                  aria-label="Character chat model"
+                  aria-label={pick('Character chat model', '角色对话模型')}
                   value={state.config.model?.trim() || DEFAULT_AGENT_MODEL}
                   onChange={(e) => props.onSaveConfig({ model: e.target.value })}
                 >
@@ -727,45 +820,48 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
               </label>
 
               <label className="cm-field">
-                <span className="cm-label">Thinking level</span>
+                <span className="cm-label">{pick('Thinking level', '思考深度')}</span>
                 <select
                   className="ds-input"
-                  aria-label="Character chat thinking level"
+                  aria-label={pick('Character chat thinking level', '角色对话思考深度')}
                   value={state.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL}
                   onChange={(e) => props.onSaveConfig({ thoughtLevel: e.target.value })}
                 >
                   {ensureModelOptions(
                     props.thoughtLevels ?? [],
                     state.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL,
-                  ).map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.name}
+                  ).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.name}
                     </option>
                   ))}
                 </select>
               </label>
             </div>
             <span className="cm-hint">
-              Shared across all 16 characters and saved across restarts (also selectable next to the
-              chat box and in Tweaks).
+              {pick(
+                'Shared across all 16 characters and saved across restarts (also selectable next to the chat box and in Tweaks).',
+                '所有 16 位角色共用并在重启后保留（也可在输入框旁及设置中切换）。',
+              )}
             </span>
           </div>
 
           <div className="cm-card">
             <div className="cm-row-between">
-              <strong className="cm-section-title">Archive slots</strong>
+              <strong className="cm-section-title">{pick('Archive slots', '存档槽位')}</strong>
               <button type="button" className="ds-btn ds-btn--sm" onClick={props.onCreateSlot}>
                 <PlusIcon size={13} />
-                <span>New slot</span>
+                <span>{pick('New slot', '新建槽位')}</span>
               </button>
             </div>
             <div className="cm-list">
               {state.slots.map((slot) => {
                 const active = slot.slotId === state.activeSlotId;
+                const slotLabel = formatSlotLabel(slot.label, lang);
                 return (
                   <div key={slot.slotId} className={`cm-slot-row ${active ? 'is-active' : ''}`}>
                     <div>
-                      <strong>{slot.label}</strong>
+                      <strong>{slotLabel}</strong>
                     </div>
                     <div className="cm-mem-actions">
                       {!active && (
@@ -774,15 +870,15 @@ export function CharacterMemoryModal(props: CharacterMemoryModalProps) {
                           className="ds-btn ds-btn--sm"
                           onClick={() => props.onSwitchSlot(slot.slotId)}
                         >
-                          Switch
+                          {pick('Switch', '切换')}
                         </button>
                       )}
-                      {active && <span className="cm-pill cm-pill--pin">Active</span>}
+                      {active && <span className="cm-pill cm-pill--pin">{pick('Active', '当前')}</span>}
                       {slot.slotId !== 'default' && (
                         <button
                           type="button"
                           className="ds-icon-btn"
-                          aria-label={`Delete slot ${slot.label}`}
+                          aria-label={pick(`Delete slot ${slot.label}`, `删除槽位 ${slotLabel}`)}
                           onClick={() => props.onDeleteSlot(slot.slotId)}
                         >
                           <TrashIcon size={13} />

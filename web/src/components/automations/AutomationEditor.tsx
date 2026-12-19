@@ -4,7 +4,6 @@ import {
   buildSidecarJson,
   cadenceToCron,
   cronToCadence,
-  describeCron,
   type AutomationCadence,
   type AutomationJob,
   type AutomationRunner,
@@ -12,12 +11,15 @@ import {
   type CadenceKind,
   type ModelOption,
 } from '@antigravity-space/shared';
+import { useI18n } from '../../i18n/index.js';
 import { CheckIcon, ClockIcon } from '../space/Icons.js';
 import {
   COMMON_TIMEZONES,
   copyTextToClipboard,
   formatDateTime,
+  formatScheduleSummary,
   getHostTimezone,
+  localizeAutomationTemplate,
   pad2,
 } from './formatters.js';
 
@@ -43,22 +45,32 @@ export interface AutomationEditorProps {
   readonly onCancel?: () => void;
 }
 
-const CADENCE_OPTIONS: readonly { readonly id: CadenceKind; readonly label: string }[] = [
-  { id: 'hourly', label: 'Hourly' },
-  { id: 'daily', label: 'Daily' },
-  { id: 'weekdays', label: 'Weekdays' },
-  { id: 'weekly', label: 'Weekly' },
-  { id: 'custom', label: 'Custom' },
+const CADENCE_OPTIONS: readonly {
+  readonly id: CadenceKind;
+  readonly labelEn: string;
+  readonly labelZh: string;
+}[] = [
+  { id: 'hourly', labelEn: 'Hourly', labelZh: '每小时' },
+  { id: 'daily', labelEn: 'Daily', labelZh: '每天' },
+  { id: 'weekdays', labelEn: 'Weekdays', labelZh: '工作日' },
+  { id: 'weekly', labelEn: 'Weekly', labelZh: '每周' },
+  { id: 'custom', labelEn: 'Custom', labelZh: '自定义' },
 ];
 
-const WEEKDAYS: readonly { readonly day: number; readonly short: string; readonly full: string }[] = [
-  { day: 0, short: 'Sun', full: 'Sunday' },
-  { day: 1, short: 'Mon', full: 'Monday' },
-  { day: 2, short: 'Tue', full: 'Tuesday' },
-  { day: 3, short: 'Wed', full: 'Wednesday' },
-  { day: 4, short: 'Thu', full: 'Thursday' },
-  { day: 5, short: 'Fri', full: 'Friday' },
-  { day: 6, short: 'Sat', full: 'Saturday' },
+const WEEKDAYS: readonly {
+  readonly day: number;
+  readonly shortEn: string;
+  readonly fullEn: string;
+  readonly shortZh: string;
+  readonly fullZh: string;
+}[] = [
+  { day: 0, shortEn: 'Sun', fullEn: 'Sunday', shortZh: '日', fullZh: '星期日' },
+  { day: 1, shortEn: 'Mon', fullEn: 'Monday', shortZh: '一', fullZh: '星期一' },
+  { day: 2, shortEn: 'Tue', fullEn: 'Tuesday', shortZh: '二', fullZh: '星期二' },
+  { day: 3, shortEn: 'Wed', fullEn: 'Wednesday', shortZh: '三', fullZh: '星期三' },
+  { day: 4, shortEn: 'Thu', fullEn: 'Thursday', shortZh: '四', fullZh: '星期四' },
+  { day: 5, shortEn: 'Fri', fullEn: 'Friday', shortZh: '五', fullZh: '星期五' },
+  { day: 6, shortEn: 'Sat', fullEn: 'Saturday', shortZh: '六', fullZh: '星期六' },
 ];
 
 const HOURLY_INTERVALS: readonly number[] = [1, 2, 3, 4, 6, 8, 12];
@@ -133,6 +145,7 @@ export function AutomationEditor({
   onSubmit,
   onCancel,
 }: AutomationEditorProps) {
+  const { lang, t, pick } = useI18n();
   const fallbackTz = useMemo(() => defaultTimezone?.trim() || getHostTimezone(), [defaultTimezone]);
   const seed = useMemo(
     () => buildInitial(mode, job, initialTemplate, fallbackTz),
@@ -165,8 +178,11 @@ export function AutomationEditor({
 
   const modelOptions = useMemo(() => {
     if (!model || models.some((m) => m.value === model)) return models;
-    return [{ value: model, name: `${model} (saved)` }, ...models];
-  }, [model, models]);
+    return [
+      { value: model, name: lang === 'zh' ? `${model}（已保存）` : `${model} (saved)` },
+      ...models,
+    ];
+  }, [model, models, lang]);
 
   useEffect(() => {
     setName(seed.name);
@@ -198,14 +214,21 @@ export function AutomationEditor({
   ]);
 
   const cron = useMemo(() => cadenceToCron(cadence), [cadence]);
-  const summaryText = useMemo(() => describeCron(cron, timezone.trim() || undefined), [cron, timezone]);
+  const summaryText = useMemo(
+    () => formatScheduleSummary(cron, timezone.trim() || undefined, lang),
+    [cron, timezone, lang],
+  );
 
   useEffect(() => {
     if (typeof fetch !== 'function') return;
     const cleanCron = cron.trim();
     const cleanTz = timezone.trim();
     if (!cleanCron || !cleanTz) {
-      setPreview({ loading: false, runs: [], error: 'Enter a schedule and timezone.' });
+      setPreview({
+        loading: false,
+        runs: [],
+        error: lang === 'zh' ? '请输入计划和时区。' : 'Enter a schedule and timezone.',
+      });
       return;
     }
 
@@ -250,9 +273,10 @@ export function AutomationEditor({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [cron, timezone]);
+  }, [cron, timezone, lang]);
 
-  const applyTemplate = (tpl: AutomationTemplate) => {
+  const applyTemplate = (rawTpl: AutomationTemplate) => {
+    const tpl = localizeAutomationTemplate(rawTpl, lang);
     setSelectedTemplateId(tpl.id);
     setName(tpl.name);
     setDescription(tpl.description);
@@ -383,14 +407,17 @@ export function AutomationEditor({
       {mode === 'create' && (
         <div className="auto-editor-head">
           <div>
-            <h3 className="auto-editor-title">New automation</h3>
+            <h3 className="auto-editor-title">{pick('New automation', '新建自动化')}</h3>
             <p className="auto-editor-sub">
-              New automations start paused unless you choose Create and enable.
+              {pick(
+                'New automations start paused unless you choose Create and enable.',
+                '新建的自动化默认处于暂停状态，除非选择“创建并启用”。',
+              )}
             </p>
           </div>
           {onCancel && (
             <button type="button" className="ds-btn ds-btn--ghost ds-btn--sm" onClick={onCancel}>
-              Cancel
+              {t('common.cancel')}
             </button>
           )}
         </div>
@@ -399,27 +426,36 @@ export function AutomationEditor({
       <div className="auto-editor-scroll">
         {mode === 'create' && (
           <section className="auto-section">
-            <div className="auto-section-label">Starter templates</div>
+            <div className="auto-section-label">{pick('Starter templates', '快速模板')}</div>
             <div className="auto-template-chips">
-              {AUTOMATION_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className={`auto-template-chip ${selectedTemplateId === tpl.id ? 'is-active' : ''}`}
-                  onClick={() => applyTemplate(tpl)}
-                >
-                  <span className="auto-template-chip-name">{tpl.name}</span>
-                  <span className="auto-template-chip-desc">{describeCron(tpl.cron)}</span>
-                </button>
-              ))}
+              {AUTOMATION_TEMPLATES.map((rawTpl) => {
+                const tpl = localizeAutomationTemplate(rawTpl, lang);
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className={`auto-template-chip ${selectedTemplateId === tpl.id ? 'is-active' : ''}`}
+                    onClick={() => applyTemplate(rawTpl)}
+                  >
+                    <span className="auto-template-chip-name">{tpl.name}</span>
+                    <span className="auto-template-chip-desc">
+                      {formatScheduleSummary(tpl.cron, undefined, lang)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </section>
         )}
 
         <section className="auto-section">
           <div className="auto-field">
-            <span className="auto-field-label">Run as</span>
-            <div className="auto-scope-grid" role="group" aria-label="Automation runner">
+            <span className="auto-field-label">{pick('Run as', '执行方式')}</span>
+            <div
+              className="auto-scope-grid"
+              role="group"
+              aria-label={pick('Automation runner', '自动化执行方式')}
+            >
               <button
                 type="button"
                 className={`auto-scope-card ${runner === 'gemini' ? 'is-active' : ''}`}
@@ -428,7 +464,10 @@ export function AutomationEditor({
               >
                 <span className="auto-scope-title">Gemini</span>
                 <span className="auto-scope-sub">
-                  Runs tasks in Gemini; character speaks only a short check-it-out notice.
+                  {pick(
+                    'Runs tasks in Gemini; character speaks only a short check-it-out notice.',
+                    '由 Gemini 执行任务；角色仅用语音播报简短的查看提醒。',
+                  )}
                 </span>
               </button>
               <button
@@ -437,9 +476,12 @@ export function AutomationEditor({
                 aria-pressed={runner === 'character'}
                 onClick={() => setRunner('character')}
               >
-                <span className="auto-scope-title">Character</span>
+                <span className="auto-scope-title">{pick('Character', '角色')}</span>
                 <span className="auto-scope-sub">
-                  Runs as the active character in an isolated slot; speaks the full reply.
+                  {pick(
+                    'Runs as the active character in an isolated slot; speaks the full reply.',
+                    '由当前角色在独立槽位中执行，并完整朗读回复内容。',
+                  )}
                 </span>
               </button>
             </div>
@@ -447,25 +489,32 @@ export function AutomationEditor({
 
           <div className="auto-field-grid">
             <label className="auto-field">
-              <span className="auto-field-label">Name</span>
+              <span className="auto-field-label">{pick('Name', '名称')}</span>
               <input
                 type="text"
                 className="ds-input"
                 value={name}
                 maxLength={80}
-                placeholder={runner === 'character' ? 'Two-Hour Check-In' : 'Morning Calendar Brief'}
+                placeholder={
+                  runner === 'character'
+                    ? pick('Two-Hour Check-In', '两小时角色问候')
+                    : pick('Morning Calendar Brief', '每日晨间日程简报')
+                }
                 onChange={(e) => setName(e.target.value)}
                 required
               />
             </label>
             <label className="auto-field">
-              <span className="auto-field-label">Description (optional)</span>
+              <span className="auto-field-label">{pick('Description (optional)', '描述（可选）')}</span>
               <input
                 type="text"
                 className="ds-input"
                 value={description}
                 maxLength={400}
-                placeholder="Short note about what this automation checks"
+                placeholder={pick(
+                  'Short note about what this automation checks',
+                  '简短说明此自动化要检查或执行的内容',
+                )}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
@@ -473,7 +522,7 @@ export function AutomationEditor({
 
           {mode === 'create' && (
             <label className="auto-field">
-              <span className="auto-field-label">Instructions</span>
+              <span className="auto-field-label">{pick('Instructions', '执行指令')}</span>
               <textarea
                 className="auto-textarea auto-textarea--compact"
                 rows={3}
@@ -481,8 +530,14 @@ export function AutomationEditor({
                 value={prompt}
                 placeholder={
                   runner === 'character'
-                    ? 'Describe what the active character should say or do on each run...'
-                    : 'Describe what Gemini should inspect and summarize on each run...'
+                    ? pick(
+                        'Describe what the active character should say or do on each run...',
+                        '描述当前角色在每次运行时要说的话或要做的事...',
+                      )
+                    : pick(
+                        'Describe what Gemini should inspect and summarize on each run...',
+                        '描述 Gemini 在每次运行时需要检查和汇总的内容...',
+                      )
                 }
                 onChange={(e) => setPrompt(e.target.value)}
                 required
@@ -492,8 +547,12 @@ export function AutomationEditor({
         </section>
 
         <section className="auto-section">
-          <div className="auto-section-label">Schedule</div>
-          <div className="auto-cadence-bar" role="group" aria-label="Schedule cadence">
+          <div className="auto-section-label">{pick('Schedule', '执行计划')}</div>
+          <div
+            className="auto-cadence-bar"
+            role="group"
+            aria-label={pick('Schedule cadence', '执行频率')}
+          >
             {CADENCE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -502,7 +561,7 @@ export function AutomationEditor({
                 aria-pressed={cadence.kind === opt.id}
                 onClick={() => setKind(opt.id)}
               >
-                {opt.label}
+                {pick(opt.labelEn, opt.labelZh)}
               </button>
             ))}
           </div>
@@ -511,7 +570,7 @@ export function AutomationEditor({
             {cadence.kind === 'hourly' && (
               <>
                 <label className="auto-field">
-                  <span className="auto-field-label">Repeat every</span>
+                  <span className="auto-field-label">{pick('Repeat every', '重复间隔')}</span>
                   <select
                     className="ds-input"
                     value={cadence.intervalHours}
@@ -521,13 +580,15 @@ export function AutomationEditor({
                   >
                     {intervalChoices.map((h) => (
                       <option key={h} value={h}>
-                        {h === 1 ? '1 hour' : `${h} hours`}
+                        {h === 1
+                          ? pick('1 hour', '每 1 小时')
+                          : pick(`${h} hours`, `每 ${h} 小时`)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="auto-field">
-                  <span className="auto-field-label">At minute</span>
+                  <span className="auto-field-label">{pick('At minute', '运行分钟')}</span>
                   <input
                     type="number"
                     className="ds-input ds-tabular"
@@ -550,7 +611,7 @@ export function AutomationEditor({
 
             {(cadence.kind === 'daily' || cadence.kind === 'weekdays' || cadence.kind === 'weekly') && (
               <label className="auto-field">
-                <span className="auto-field-label">Time</span>
+                <span className="auto-field-label">{pick('Time', '时间')}</span>
                 <input
                   type="time"
                   className="ds-input ds-tabular"
@@ -562,7 +623,9 @@ export function AutomationEditor({
 
             {cadence.kind === 'custom' && (
               <label className="auto-field auto-field--wide">
-                <span className="auto-field-label">Cron expression (5 fields)</span>
+                <span className="auto-field-label">
+                  {pick('Cron expression (5 fields)', 'Cron 表达式（5 段）')}
+                </span>
                 <input
                   type="text"
                   className="ds-input auto-mono"
@@ -576,7 +639,7 @@ export function AutomationEditor({
             )}
 
             <label className="auto-field">
-              <span className="auto-field-label">Timezone</span>
+              <span className="auto-field-label">{pick('Timezone', '时区')}</span>
               <select
                 className="ds-input"
                 value={tzSelectValue}
@@ -592,17 +655,19 @@ export function AutomationEditor({
               >
                 {tzOptions.map((tz) => (
                   <option key={tz} value={tz}>
-                    {tz === fallbackTz ? `${tz} (Local)` : tz}
+                    {tz === fallbackTz ? pick(`${tz} (Local)`, `${tz}（本地）`) : tz}
                   </option>
                 ))}
-                <option value={CUSTOM_TZ_SENTINEL}>Custom IANA timezone...</option>
+                <option value={CUSTOM_TZ_SENTINEL}>
+                  {pick('Custom IANA timezone...', '自定义 IANA 时区...')}
+                </option>
               </select>
             </label>
           </div>
 
           {(customTzMode || !tzOptions.includes(timezone)) && (
             <label className="auto-field">
-              <span className="auto-field-label">IANA timezone name</span>
+              <span className="auto-field-label">{pick('IANA timezone name', 'IANA 时区名称')}</span>
               <input
                 type="text"
                 className="ds-input auto-mono"
@@ -615,8 +680,12 @@ export function AutomationEditor({
 
           {cadence.kind === 'weekly' && (
             <div className="auto-field">
-              <span className="auto-field-label">Days of week</span>
-              <div className="auto-weekday-row" role="group" aria-label="Days of week">
+              <span className="auto-field-label">{pick('Days of week', '重复日期')}</span>
+              <div
+                className="auto-weekday-row"
+                role="group"
+                aria-label={pick('Days of week', '重复日期')}
+              >
                 {WEEKDAYS.map((d) => {
                   const active = cadence.daysOfWeek.includes(d.day);
                   return (
@@ -625,10 +694,10 @@ export function AutomationEditor({
                       type="button"
                       className={`auto-weekday-pill ${active ? 'is-active' : ''}`}
                       aria-pressed={active}
-                      aria-label={d.full}
+                      aria-label={pick(d.fullEn, d.fullZh)}
                       onClick={() => toggleWeekday(d.day)}
                     >
-                      {d.short}
+                      {pick(d.shortEn, d.shortZh)}
                     </button>
                   );
                 })}
@@ -642,38 +711,51 @@ export function AutomationEditor({
                 <ClockIcon size={14} />
                 {summaryText}
               </span>
-              <code className="auto-cron-code">{cron || 'empty'}</code>
+              <code className="auto-cron-code">{cron || pick('empty', '空')}</code>
             </div>
             {preview.error ? (
               <p className="auto-preview-error" role="alert">
                 {preview.error}
               </p>
             ) : preview.runs.length > 0 ? (
-              <ul className="auto-preview-runs ds-tabular" aria-label="Next scheduled runs">
+              <ul
+                className="auto-preview-runs ds-tabular"
+                aria-label={pick('Next scheduled runs', '后续计划运行时间')}
+              >
                 {preview.runs.map((iso) => (
-                  <li key={iso}>{formatDateTime(iso, timezone)}</li>
+                  <li key={iso}>{formatDateTime(iso, timezone, { lang })}</li>
                 ))}
               </ul>
             ) : preview.loading ? (
-              <p className="auto-preview-muted">Checking upcoming runs...</p>
+              <p className="auto-preview-muted">
+                {pick('Checking upcoming runs...', '正在计算下次运行时间...')}
+              </p>
             ) : null}
           </div>
         </section>
 
         <section className="auto-section">
-          <div className="auto-section-label">Execution</div>
+          <div className="auto-section-label">{pick('Execution', '运行配置')}</div>
           {runner === 'gemini' ? (
             <div className="auto-field">
-              <span className="auto-field-label">Conversation scope</span>
-              <div className="auto-scope-grid" role="group" aria-label="Conversation scope">
+              <span className="auto-field-label">{pick('Conversation scope', '对话上下文范围')}</span>
+              <div
+                className="auto-scope-grid"
+                role="group"
+                aria-label={pick('Conversation scope', '对话上下文范围')}
+              >
                 <button
                   type="button"
                   className={`auto-scope-card ${!reuseConversation ? 'is-active' : ''}`}
                   aria-pressed={!reuseConversation}
                   onClick={() => setReuseConversation(false)}
                 >
-                  <span className="auto-scope-title">New conversation each run</span>
-                  <span className="auto-scope-sub">Starts with a clean context every time.</span>
+                  <span className="auto-scope-title">
+                    {pick('New conversation each run', '每次新建对话')}
+                  </span>
+                  <span className="auto-scope-sub">
+                    {pick('Starts with a clean context every time.', '每次都从空白上下文开始。')}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -681,21 +763,26 @@ export function AutomationEditor({
                   aria-pressed={reuseConversation}
                   onClick={() => setReuseConversation(true)}
                 >
-                  <span className="auto-scope-title">Same conversation each run</span>
-                  <span className="auto-scope-sub">Carries prior run context forward.</span>
+                  <span className="auto-scope-title">
+                    {pick('Same conversation each run', '每次复用同一对话')}
+                  </span>
+                  <span className="auto-scope-sub">
+                    {pick('Carries prior run context forward.', '保留并延续上次运行的上下文。')}
+                  </span>
                 </button>
               </div>
             </div>
           ) : (
             <p className="auto-slot-note">
-              Uses its own independent character slot (reads the active character card, persona,
-              pinned memories, today&apos;s summary, and only prior runs of this automation). Uses
-              the same MCP tools and Turbo permission setting as Character chat.
+              {pick(
+                "Uses its own independent character slot (reads the active character card, persona, pinned memories, today's summary, and only prior runs of this automation). Uses the same MCP tools and Turbo permission setting as Character chat.",
+                '使用独立的角色槽位（读取当前角色卡、用户设定、置顶记忆、今日摘要以及本自动化的历史运行记录），并与角色聊天共用相同的 MCP 工具与极速权限设置。',
+              )}
             </p>
           )}
 
           <label className="auto-field">
-            <span className="auto-field-label">Model</span>
+            <span className="auto-field-label">{pick('Model', '模型')}</span>
             <select
               className="ds-input"
               value={model}
@@ -703,8 +790,8 @@ export function AutomationEditor({
             >
               <option value="">
                 {runner === 'character'
-                  ? 'Default (active character model)'
-                  : 'Default (active Gemini model)'}
+                  ? pick('Default (active character model)', '默认（当前角色模型）')
+                  : pick('Default (active Gemini model)', '默认（当前 Gemini 模型）')}
               </option>
               {modelOptions.map((m) => (
                 <option key={m.value} value={m.value}>
@@ -718,13 +805,19 @@ export function AutomationEditor({
             <div className="auto-switch-copy">
               <span className="auto-switch-title">
                 {runner === 'character'
-                  ? 'Speak full reply in Japanese via TTS'
-                  : 'Speak short character notice via TTS'}
+                  ? pick('Speak full reply in Japanese via TTS', '使用 TTS 日语语音朗读完整回复')
+                  : pick('Speak short character notice via TTS', '使用 TTS 播报简短角色提醒')}
               </span>
               <span className="auto-switch-sub">
                 {runner === 'character'
-                  ? 'Reads the entire character dialogue output aloud when each run finishes.'
-                  : 'Plays a brief in-character reminder to check the result instead of reading the full output.'}
+                  ? pick(
+                      'Reads the entire character dialogue output aloud when each run finishes.',
+                      '每次运行完成后，自动朗读角色的全部对话内容。',
+                    )
+                  : pick(
+                      'Plays a brief in-character reminder to check the result instead of reading the full output.',
+                      '仅播放简短的角色提醒提示你查看结果，不朗读完整输出。',
+                    )}
               </span>
             </div>
             <button
@@ -733,8 +826,8 @@ export function AutomationEditor({
               aria-checked={announceAudio}
               aria-label={
                 runner === 'character'
-                  ? 'Speak full reply in Japanese via TTS'
-                  : 'Speak short character notice via TTS'
+                  ? pick('Speak full reply in Japanese via TTS', '使用 TTS 日语语音朗读完整回复')
+                  : pick('Speak short character notice via TTS', '使用 TTS 播报简短角色提醒')
               }
               className={`auto-switch ${announceAudio ? 'is-on' : ''}`}
               onClick={() => setAnnounceAudio((prev) => !prev)}
@@ -746,11 +839,19 @@ export function AutomationEditor({
 
         {mode === 'settings' && runner === 'gemini' && (
           <section className="auto-section">
-            <div className="auto-section-label">Export</div>
+            <div className="auto-section-label">{pick('Export', '导出')}</div>
             <div className="auto-export-row">
               <p className="auto-export-copy">
-                Copy an Antigravity Desktop <code>sidecar.json</code> schedule definition for this
-                automation.
+                {lang === 'zh' ? (
+                  <>
+                    复制此自动化的 Antigravity Desktop <code>sidecar.json</code> 定时配置。
+                  </>
+                ) : (
+                  <>
+                    Copy an Antigravity Desktop <code>sidecar.json</code> schedule definition for
+                    this automation.
+                  </>
+                )}
               </p>
               <button
                 type="button"
@@ -758,7 +859,7 @@ export function AutomationEditor({
                 onClick={() => void handleCopySidecar()}
               >
                 {copiedSidecar ? <CheckIcon size={14} /> : <CopyIcon />}
-                {copiedSidecar ? 'Copied' : 'Copy sidecar.json'}
+                {copiedSidecar ? pick('Copied', '已复制') : pick('Copy sidecar.json', '复制 sidecar.json')}
               </button>
             </div>
           </section>
@@ -774,7 +875,7 @@ export function AutomationEditor({
               disabled={!isValid}
               onClick={() => submitWith(false)}
             >
-              Create (Paused)
+              {pick('Create (Paused)', '创建（暂不启用）')}
             </button>
             <button
               type="button"
@@ -782,15 +883,15 @@ export function AutomationEditor({
               disabled={!isValid}
               onClick={() => submitWith(true)}
             >
-              Create and enable
+              {pick('Create and enable', '创建并启用')}
             </button>
           </>
         ) : (
           <>
-            {savedNotice && <span className="auto-saved-note">Saved</span>}
+            {savedNotice && <span className="auto-saved-note">{pick('Saved', '已保存')}</span>}
             {isDirty && (
               <button type="button" className="ds-btn ds-btn--ghost ds-btn--sm" onClick={handleReset}>
-                Discard
+                {pick('Discard', '放弃更改')}
               </button>
             )}
             <button
@@ -798,7 +899,7 @@ export function AutomationEditor({
               className="ds-btn ds-btn--primary ds-btn--sm"
               disabled={!isDirty || !isValid}
             >
-              Save changes
+              {pick('Save changes', '保存更改')}
             </button>
           </>
         )}

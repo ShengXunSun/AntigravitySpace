@@ -115,12 +115,12 @@ function formatSubtitleFallback(
   const timeSuffix = reminder.startHHmm ? ` (${reminder.startHHmm})` : '';
   if (reminder.phase === 'start' || reminder.minutesUntilStart <= 0) {
     return subtitleLanguage === 'zh'
-      ? `${address}，${title}${timeSuffix} 現在開始了。`
+      ? `${address}，“${title}”${timeSuffix}现在开始了。`
       : `${address}, "${title}"${timeSuffix} is starting now.`;
   }
   const mins = Math.max(1, Math.round(reminder.minutesUntilStart));
   return subtitleLanguage === 'zh'
-    ? `${address}，提醒一下，${mins} 分鐘後有 ${title}${timeSuffix}。`
+    ? `${address}，提醒一下，${mins}分钟后有“${title}”${timeSuffix}。`
     : `${address}, quick reminder: "${title}"${timeSuffix} starts in ${mins} minutes.`;
 }
 
@@ -345,8 +345,8 @@ function formatAutomationSubtitle(
   const title = jobName.trim() || 'your automation';
   if (subtitleLanguage === 'zh') {
     return status === 'error'
-      ? `${addr}，自動化「${title}」執行失敗了，有空記得確認一下。`
-      : `${addr}，自動化「${title}」剛剛更新完成了，記得去看看喔。`;
+      ? `${addr}，自动化“${title}”执行失败了，有空记得确认一下。`
+      : `${addr}，自动化“${title}”刚刚更新完成了，记得去看看哦。`;
   }
   return status === 'error'
     ? `${addr}, your automation "${title}" ran into an error. Please check it out.`
@@ -656,7 +656,7 @@ function buildReminderPrompt(
     `[cue:${allowedCues.join('|')}]`,
     '[style:one short Japanese sentence describing emotion, pace, and energy, under 100 chars]',
     `[SPEAK]Strictly natural Japanese (日本語) for voice synthesis. Start with one plain-English delivery tag in square brackets (for example [cheerful, animated], [warm, gentle], [calm, thoughtful], [soft, gentle], or [excited, energetic]). Address the user strictly as ${addr}.${asciiException} ${secondPersonRule} Adapt any English or Chinese event title naturally into spoken Japanese or katakana (never leave raw English words outside the bracket tag).[/SPEAK]`,
-    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Chinese' : 'English'} translation matching [SPEAK], keeping the exact original event title "${reminder.eventTitle}".[/SUBTITLE]`,
+    `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching [SPEAK], keeping the exact original event title "${reminder.eventTitle}".[/SUBTITLE]`,
   ]
     .filter(Boolean)
     .join('\n\n');

@@ -551,4 +551,136 @@ describe('SpeechBubble auto-hide after audio finishes', () => {
     });
     expect(screen.queryByTestId('speech-bubble')).toBeNull();
   });
+
+  it('shows compact floating reaction overlay above open modals and Grid mode, keeps unobstructed Stage deduplicated, pauses on hover, and applies latest-wins', () => {
+    const audio = createControllableVoice(true);
+    const adapter = makeAdapterHarness();
+    render(
+      <App
+        companionOptions={{ createVoiceOutput: () => audio.voice }}
+        create3dAdapter={adapter.create3dAdapter}
+      />,
+    );
+    const ws = MockWebSocket.instances[0]!;
+
+    act(() => {
+      ws.emit(makeCompanionStateEvent([]));
+    });
+
+    // 1. On unobstructed Stage, companion_reaction updates SpeechBubble without rendering a duplicate overlay card.
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'companion_reaction',
+          id: 'sched-react:b1:1',
+          source: 'schedule_status',
+          action: 'active',
+          blockId: 'b1',
+          blockTitle: 'Draft deck',
+          spokenText: '[cheerful] よーしプロデューサー、スタートだね！',
+          spokenChunks: ['[cheerful] よーしプロデューサー、スタートだね！'],
+          subtitle: 'Let us start Draft deck!',
+          mood: 'happy',
+          cue: 'yaruki',
+          willSpeak: true,
+          createdAt: '2026-12-19T14:00:00Z',
+        }),
+      );
+    });
+    expect(audio.enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('speech-bubble').textContent).toContain('スタートだね！');
+    expect(screen.queryByRole('button', { name: 'Dismiss character reaction' })).toBeNull();
+
+    // 2. While speaking b1, rapid done + skipped reactions arrive: latest-action-wins drops done and plays skipped after audio finishes.
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'companion_reaction',
+          id: 'sched-react:b1:2',
+          source: 'schedule_status',
+          action: 'done',
+          blockId: 'b1',
+          blockTitle: 'Draft deck',
+          spokenText: '[excited] お疲れさまプロデューサー！',
+          subtitle: 'Finished Draft deck!',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: true,
+          createdAt: '2026-12-19T14:01:00Z',
+        }),
+      );
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'companion_reaction',
+          id: 'sched-react:b2:3',
+          source: 'schedule_status',
+          action: 'skipped',
+          blockId: 'b2',
+          blockTitle: 'Gym session',
+          spokenText: '[soft] ねぇプロデューサー、今はゆっくり休んでね。',
+          subtitle: 'Rest up after skipping Gym session.',
+          mood: 'apologetic',
+          cue: 'komaru',
+          willSpeak: true,
+          createdAt: '2026-12-19T14:01:01Z',
+        }),
+      );
+    });
+
+    // Open Schedule modal so the floating reaction card appears once skipped plays.
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    act(() => {
+      audio.finish();
+      vi.advanceTimersByTime(100);
+    });
+    expect(audio.enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Skipped')).not.toBeNull();
+    expect(screen.getAllByText(/今はゆっくり休んでね/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Dismiss character reaction' })).not.toBeNull();
+
+    // 3. Finish audio, hover the floating card to pause auto-hide, leave, then confirm auto-hide fires.
+    act(() => {
+      audio.finish();
+    });
+    const overlayCard = screen
+      .getByRole('button', { name: 'Dismiss character reaction' })
+      .closest('.stage-toast--reaction')!;
+    fireEvent.mouseEnter(overlayCard);
+    act(() => {
+      vi.advanceTimersByTime(COMPANION_BUBBLE_AUTO_HIDE_MS * 2);
+    });
+    expect(screen.getByRole('button', { name: 'Dismiss character reaction' })).not.toBeNull();
+
+    fireEvent.mouseLeave(overlayCard);
+    act(() => {
+      vi.advanceTimersByTime(COMPANION_BUBBLE_AUTO_HIDE_MS);
+    });
+    expect(screen.queryByRole('button', { name: 'Dismiss character reaction' })).toBeNull();
+    expect(screen.queryByTestId('speech-bubble')).toBeNull();
+
+    // 4. Switch to Grid mode -> overlay card appears and X closes it immediately.
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    act(() => {
+      ws.emit(
+        ServerEventSchema.parse({
+          kind: 'companion_reaction',
+          id: 'sched-react:b3:4',
+          source: 'schedule_status',
+          action: 'done',
+          blockId: 'b3',
+          blockTitle: 'Wrap up',
+          spokenText: '[excited] やったねプロデューサー、全部クリア！',
+          subtitle: 'All done!',
+          mood: 'happy',
+          cue: 'glad',
+          willSpeak: false,
+          createdAt: '2026-12-19T18:00:00Z',
+        }),
+      );
+    });
+    expect(audio.enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Done')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss character reaction' }));
+    expect(screen.queryByRole('button', { name: 'Dismiss character reaction' })).toBeNull();
+  });
 });

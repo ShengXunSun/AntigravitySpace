@@ -213,10 +213,10 @@ export const RemindersCard = memo(function RemindersCard({
           </div>
         </div>
 
-        <div className="ds-rem-group" aria-disabled={!settings.enabled}>
+        <div className="ds-rem-group">
           <span className="ds-rem-label">Alerts</span>
           <div className="ds-rem-inline">
-            <label className="ds-rem-check">
+            <label className={settings.enabled ? 'ds-rem-check' : 'ds-rem-check is-disabled'}>
               <input
                 type="checkbox"
                 checked={settings.windowsPopup}
@@ -225,7 +225,7 @@ export const RemindersCard = memo(function RemindersCard({
               />
               <span>Windows pop-up</span>
             </label>
-            <label className="ds-rem-check">
+            <label className={settings.enabled ? 'ds-rem-check' : 'ds-rem-check is-disabled'}>
               <input
                 type="checkbox"
                 checked={settings.speakInCharacter}
@@ -234,12 +234,24 @@ export const RemindersCard = memo(function RemindersCard({
               />
               <span>Speak in character</span>
             </label>
+            <label className="ds-rem-check">
+              <input
+                type="checkbox"
+                checked={settings.scheduleReactionsEnabled}
+                onChange={(e) =>
+                  onSaveSettings({ scheduleReactionsEnabled: e.target.checked })
+                }
+              />
+              <span>React to schedule actions</span>
+            </label>
           </div>
-          {hasVoiceSample === false && settings.speakInCharacter && (
-            <p className="ds-rem-note">
-              {activeShortName || 'Active character'} has no voice sample; pop-up and bubble only.
-            </p>
-          )}
+          {hasVoiceSample === false &&
+            ((settings.enabled && settings.speakInCharacter) ||
+              settings.scheduleReactionsEnabled) && (
+              <p className="ds-rem-note">
+                {activeShortName || 'Active character'} has no voice sample; pop-up and bubble only.
+              </p>
+            )}
         </div>
 
         <div className="ds-rem-group" aria-disabled={!settings.enabled}>

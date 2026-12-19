@@ -4,6 +4,7 @@ import {
   DEFAULT_THOUGHT_LEVEL,
   getIdolByCardId,
   getIdolById,
+  type ScheduleReactionAction,
 } from '@antigravity-space/shared';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
@@ -72,6 +73,12 @@ function nextLighting(setting: LightingSetting): LightingSetting {
   if (setting === 'auto') return 'day';
   if (setting === 'day') return 'night';
   return 'auto';
+}
+
+function formatReactionActionLabel(action: ScheduleReactionAction): string {
+  if (action === 'active') return 'Started';
+  if (action === 'done') return 'Done';
+  return 'Skipped';
 }
 
 function HeartUserIcon() {
@@ -286,6 +293,15 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   const companionModel = c.companionState?.config.model?.trim() || DEFAULT_AGENT_MODEL;
   const companionThoughtLevel =
     c.companionState?.config.thoughtLevel?.trim() || DEFAULT_THOUGHT_LEVEL;
+  const showReactionOverlay = Boolean(
+    c.activeReaction && (activeTool !== null || c.settings.stage.viewMode === 'grid'),
+  );
+
+  useEffect(() => {
+    if (!showReactionOverlay) {
+      c.setCompanionBubblePaused(false);
+    }
+  }, [showReactionOverlay, c.setCompanionBubblePaused]);
 
   return (
     <div
@@ -400,6 +416,48 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {showReactionOverlay && c.activeReaction && (
+        <div className="stage-reaction-float">
+          <div
+            className="stage-toast stage-toast--reaction"
+            role="status"
+            aria-live="polite"
+            onMouseEnter={() => c.setCompanionBubblePaused(true)}
+            onMouseLeave={() => c.setCompanionBubblePaused(false)}
+          >
+            <div className="stage-toast-head stage-toast-reaction-head">
+              <div className="stage-toast-reaction-meta">
+                <strong>{characterShortName ?? characterName}</strong>
+                <span
+                  className={`stage-toast-action-pill stage-toast-action-pill--${c.activeReaction.action}`}
+                >
+                  {formatReactionActionLabel(c.activeReaction.action)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-label="Dismiss character reaction"
+                onClick={c.dismissActiveReaction}
+              >
+                <XIcon size={13} />
+              </button>
+            </div>
+            {c.activeReaction.spokenPreview ? (
+              <p className="stage-toast-reaction-primary">{c.activeReaction.spokenPreview}</p>
+            ) : c.activeReaction.subtitle ? (
+              <p className="stage-toast-reaction-primary">{c.activeReaction.subtitle}</p>
+            ) : null}
+            {c.activeReaction.spokenPreview &&
+              c.settings.stage.showSubtitles &&
+              c.activeReaction.subtitle &&
+              c.activeReaction.subtitle !== c.activeReaction.spokenPreview && (
+                <p className="stage-toast-reaction-sub">{c.activeReaction.subtitle}</p>
+              )}
+          </div>
         </div>
       )}
 

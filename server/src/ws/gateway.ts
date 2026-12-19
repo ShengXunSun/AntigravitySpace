@@ -9,6 +9,7 @@ import {
   formatLocalDate,
   formatLocalHHmm,
   parseTimeToMinutes,
+  type BlockStatus,
 } from '@daily-space/core';
 import {
   ClientCommandSchema,
@@ -23,6 +24,7 @@ import {
   type PlanQuota,
   type ReminderDismissReason,
   type ReminderSettings,
+  type ScheduleReactionAction,
   type ServerEvent,
   type SessionSummary,
 } from '@antigravity-space/shared';
@@ -39,6 +41,10 @@ import {
   getSpeechCacheKey,
   type ReminderSpeechResult,
 } from '../companion/reminderSpeech.js';
+import {
+  buildScheduleReactionContext,
+  generateScheduleReaction,
+} from '../companion/scheduleReaction.js';
 import {
   installAgyPlugin,
   listAgyPlugins,
@@ -119,6 +125,7 @@ export interface BridgeServerOptions {
   readonly gakumasExtraReadRoots?: readonly string[];
   readonly defaultTtsServerDir?: string;
   readonly autoStartTts?: boolean;
+  readonly scheduleReactionDebounceMs?: number;
 }
 
 export interface RunningBridge {
@@ -875,7 +882,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   };
 
   const cleanupReminderSession = (sessionId: string): void => {
-    if (!sessionId || options.acpSpawner || closed) return;
+    if (!sessionId || options.acpSpawner || options.companionAcpSpawner || closed) return;
     // Only drop from companion-sessions.json if agy successfully deletes the stored conversation.
     void deleteAgyConversation(acpClient.getBinaryPath(), sessionId, options.cwd)
       .then((deleted) => (deleted ? companionSessions.remove(sessionId) : undefined))
@@ -894,6 +901,111 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       if (companionClient.isRunning()) return companionClient;
     }
     return null;
+  };
+
+  const pickReactionClient = (): AcpClient | null => {
+    if (options.companionAcpSpawner) {
+      return companionClient.isBusy() ? null : companionClient;
+    }
+    if (options.acpSpawner) return null;
+    if (companionClient.isRunning() && !companionClient.isBusy()) return companionClient;
+    if (acpClient.isRunning() && !acpClient.isBusy()) return acpClient;
+    if (!companionClient.isRunning() && !acpClient.isRunning()) return companionClient;
+    return null;
+  };
+
+  const SCHEDULE_REACTION_DEBOUNCE_MS = options.scheduleReactionDebounceMs ?? 300;
+  let scheduleReactionTimer: ReturnType<typeof setTimeout> | null = null;
+  let scheduleReactionSeq = 0;
+
+  const clearScheduleReactionTimer = (): void => {
+    if (scheduleReactionTimer) {
+      clearTimeout(scheduleReactionTimer);
+      scheduleReactionTimer = null;
+    }
+  };
+
+  const scheduleBlockStatusReaction = (params: {
+    readonly date: string;
+    readonly blockId: string;
+    readonly previousStatus: BlockStatus;
+    readonly action: ScheduleReactionAction;
+  }): void => {
+    if (closed || !reminderSettingsStore.get().scheduleReactionsEnabled) return;
+    const seq = ++scheduleReactionSeq;
+    clearScheduleReactionTimer();
+
+    const runReaction = async (): Promise<void> => {
+      scheduleReactionTimer = null;
+      if (closed || seq !== scheduleReactionSeq) return;
+      if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+
+      const snapshot = await spaceService.getSnapshot(params.date);
+      if (closed || seq !== scheduleReactionSeq) return;
+
+      const context = buildScheduleReactionContext({
+        snapshot,
+        blockId: params.blockId,
+        previousStatus: params.previousStatus,
+        action: params.action,
+      });
+      if (!context) return;
+
+      const compSnap = companionService.getSnapshot();
+      const card = compSnap.card;
+      const ttsCfg = ttsStore.getPublicConfig();
+      const voiceBase = getIdolVoiceBase(card);
+      const pinnedMemories = compSnap.memories.filter((m) => m.enabled && m.constant);
+      const model = companionClient.getModelConfig().model || compSnap.config.model || undefined;
+
+      const result = await generateScheduleReaction({
+        context,
+        card,
+        persona: compSnap.persona,
+        pinnedMemories,
+        subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+        model,
+        client: pickReactionClient(),
+        onSessionCreated: trackBackgroundSession,
+        onSessionClosed: cleanupReminderSession,
+        maxQueueWaitMs: 1_500,
+      });
+
+      if (closed || seq !== scheduleReactionSeq) return;
+      if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+
+      const willSpeak = Boolean(
+        result.spokenText.trim().length > 0 &&
+          ttsCfg.provider !== 'off' &&
+          ttsCfg.voice.trim().length > 0 &&
+          voiceBase !== null,
+      );
+
+      broadcast({
+        kind: 'companion_reaction',
+        id: `sched-react:${params.blockId}:${Date.now()}:${seq}`,
+        source: 'schedule_status',
+        action: params.action,
+        blockId: params.blockId,
+        blockTitle: context.block.title,
+        spokenText: result.spokenText,
+        ...(result.spokenChunks.length > 0 ? { spokenChunks: [...result.spokenChunks] } : {}),
+        subtitle: result.subtitle,
+        ...(result.styleCaption ? { styleCaption: result.styleCaption } : {}),
+        mood: result.mood,
+        cue: result.cue,
+        willSpeak,
+        createdAt: new Date().toISOString(),
+      });
+    };
+
+    const delayMs = Math.max(0, SCHEDULE_REACTION_DEBOUNCE_MS);
+    scheduleReactionTimer = setTimeout(() => {
+      void runReaction().catch((err: unknown) => {
+        logEvent('warn', 'schedule_reaction_failed', { error: String(err) });
+      });
+    }, delayMs);
+    scheduleReactionTimer.unref?.();
   };
 
   const resolveOrStartSpeech = (
@@ -1598,9 +1710,31 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             );
             break;
           }
-          case 'space_mutate':
-            await spaceService.mutate(cmd.mutation, cmd.snapshotDate);
+          case 'space_mutate': {
+            const mutation = cmd.mutation;
+            let previousBlockStatus: BlockStatus | undefined;
+            if (mutation.kind === 'set_block_status' && mutation.status !== 'planned') {
+              const prevState = await spaceService.store.loadState();
+              previousBlockStatus = prevState.days[mutation.date]?.blocks.find(
+                (b) => b.id === mutation.blockId,
+              )?.status;
+            }
+            await spaceService.mutate(mutation, cmd.snapshotDate);
+            if (
+              mutation.kind === 'set_block_status' &&
+              mutation.status !== 'planned' &&
+              previousBlockStatus !== undefined &&
+              previousBlockStatus !== mutation.status
+            ) {
+              scheduleBlockStatusReaction({
+                date: mutation.date,
+                blockId: mutation.blockId,
+                previousStatus: previousBlockStatus,
+                action: mutation.status,
+              });
+            }
             break;
+          }
           case 'space_refresh_weather':
             await spaceService.refreshWeather(Boolean(cmd.force));
             break;
@@ -1634,6 +1768,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
           }
           case 'space_save_reminder_settings': {
             const next = reminderSettingsStore.update(cmd.patch);
+            if (!next.scheduleReactionsEnabled) {
+              scheduleReactionSeq += 1;
+              clearScheduleReactionTimer();
+            }
             ensureCalendarSyncSchedule(next);
             scheduleReminderReschedule();
             broadcast({
@@ -1765,6 +1903,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
+      scheduleReactionSeq += 1;
+      clearScheduleReactionTimer();
       loops.stopAll();
       reminderRunner.stop();
       stopCalendarSync();
@@ -1798,6 +1938,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
     forceStopSync(): void {
       closed = true;
+      scheduleReactionSeq += 1;
+      clearScheduleReactionTimer();
       loops.stopAll();
       reminderRunner.stop();
       stopCalendarSync();

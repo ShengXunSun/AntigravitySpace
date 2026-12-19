@@ -49,6 +49,7 @@ import {
   type PlanQuota,
   type ReminderSettings,
   type ReminderSource,
+  type ScheduleReactionAction,
   type SessionSummary,
   type StageConfig,
   type TtsBackend,
@@ -149,6 +150,14 @@ export interface ReminderToast {
   readonly mutedConfirmed?: boolean;
 }
 
+export interface ActiveScheduleReaction {
+  readonly id: string;
+  readonly action: ScheduleReactionAction;
+  readonly blockTitle: string;
+  readonly spokenPreview: string;
+  readonly subtitle: string;
+}
+
 interface PendingReminderSpeech {
   readonly key: string;
   readonly body: string;
@@ -159,6 +168,7 @@ interface PendingReminderSpeech {
   readonly mood: AvatarMood;
   readonly cue?: CompanionCue;
   readonly willSpeak: boolean;
+  readonly reaction?: ActiveScheduleReaction;
 }
 
 export type CompanionTurnPhase = 'idle' | 'thinking' | 'speaking';
@@ -460,6 +470,7 @@ export interface CompanionController {
   readonly companionState: CompanionStateSnapshot | null;
   readonly companionBubble: CompanionBubbleState;
   readonly companionBubbleVisible: boolean;
+  readonly activeReaction: ActiveScheduleReaction | null;
   readonly companionError: string | null;
 
   readonly gakumasCatalog: readonly GakumasIdolOption[];
@@ -507,6 +518,7 @@ export interface CompanionController {
   cancelCompanion(): void;
   replayCompanionBubble(): void;
   setCompanionBubblePaused(paused: boolean): void;
+  dismissActiveReaction(): void;
   replayCompanionText(
     text: string,
     opts?: { readonly cardId?: string; readonly mood?: AvatarMood },
@@ -649,6 +661,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [companionBubble, setCompanionBubble] = useState<CompanionBubbleState>(EMPTY_BUBBLE);
   const [hiddenBubble, setHiddenBubble] = useState<CompanionBubbleState | null>(null);
   const [companionBubblePaused, setCompanionBubblePaused] = useState(false);
+  const [activeReaction, setActiveReaction] = useState<ActiveScheduleReaction | null>(null);
   const [companionError, setCompanionError] = useState<string | null>(null);
 
   const [gakumasCatalog, setGakumasCatalog] = useState<readonly GakumasIdolOption[]>([]);
@@ -814,6 +827,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
       setCompanionMood(payload.mood);
       triggerCue(cue);
+      setActiveReaction(payload.reaction ?? null);
       setCompanionBubble({
         turnId: payload.key,
         spokenPreview: stripIrodoriTags(payload.spokenText),
@@ -920,6 +934,18 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     companionTurnPhase === 'thinking' ||
     companionError !== null ||
     (hasCompanionBubbleText && companionBubble !== hiddenBubble);
+
+  const visibleActiveReaction =
+    activeReaction &&
+    companionBubbleVisible &&
+    companionBubble.turnId === activeReaction.id
+      ? activeReaction
+      : null;
+
+  const dismissActiveReaction = useCallback(() => {
+    setActiveReaction(null);
+    setCompanionBubblePaused(false);
+  }, []);
 
   useEffect(() => {
     if (
@@ -1611,6 +1637,41 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
               } else {
                 presentReminderSpeech(speechPayload);
               }
+            }
+            break;
+          }
+
+          case 'companion_reaction': {
+            const spokenPreview = stripIrodoriTags(event.spokenText);
+            const speechPayload: PendingReminderSpeech = {
+              key: event.id,
+              body: event.subtitle || event.blockTitle,
+              spokenText: event.spokenText,
+              ...(event.spokenChunks ? { spokenChunks: event.spokenChunks } : {}),
+              subtitle: event.subtitle,
+              styleCaption: event.styleCaption,
+              mood: event.mood,
+              cue: event.cue,
+              willSpeak: event.willSpeak,
+              reaction: {
+                id: event.id,
+                action: event.action,
+                blockTitle: event.blockTitle,
+                spokenPreview,
+                subtitle: event.subtitle,
+              },
+            };
+            const isBusyNow =
+              companionActiveTurnRef.current !== null ||
+              companionTurnPhaseRef.current !== 'idle' ||
+              (voiceRef.current?.isBusy() ?? false);
+            if (isBusyNow) {
+              pendingReminderSpeechRef.current = [
+                ...pendingReminderSpeechRef.current.filter((item) => !item.reaction),
+                speechPayload,
+              ].slice(-4);
+            } else {
+              presentReminderSpeech(speechPayload);
             }
             break;
           }
@@ -2690,6 +2751,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     companionState,
     companionBubble,
     companionBubbleVisible,
+    activeReaction: visibleActiveReaction,
     companionError,
     gakumasCatalog,
     rendererFallbackReason,
@@ -2728,6 +2790,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     cancelCompanion,
     replayCompanionBubble,
     setCompanionBubblePaused,
+    dismissActiveReaction,
     replayCompanionText,
     saveCard,
     selectCard,

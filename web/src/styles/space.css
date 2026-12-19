@@ -1527,6 +1527,15 @@ button:disabled {
   cursor: pointer;
 }
 
+.ds-rem-check.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.ds-rem-check.is-disabled input {
+  cursor: not-allowed;
+}
+
 .ds-rem-check input {
   accent-color: var(--ds-accent);
   width: 14px;

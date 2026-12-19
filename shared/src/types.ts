@@ -222,11 +222,15 @@ export type ReminderSpeechMode = z.infer<typeof ReminderSpeechModeSchema>;
 export const ReminderDismissReasonSchema = z.enum(['dismiss', 'mute', 'open']);
 export type ReminderDismissReason = z.infer<typeof ReminderDismissReasonSchema>;
 
+export const ScheduleReactionActionSchema = z.enum(['active', 'done', 'skipped']);
+export type ScheduleReactionAction = z.infer<typeof ScheduleReactionActionSchema>;
+
 export const ReminderSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   calendarEnabled: z.boolean().default(true),
   blocksEnabled: z.boolean().default(true),
   automationsEnabled: z.boolean().default(true),
+  scheduleReactionsEnabled: z.boolean().default(true),
   leadMinutes: z.array(z.number().int().min(0).max(120)).default([...DEFAULT_REMINDER_LEAD_MINUTES]),
   windowsPopup: z.boolean().default(true),
   speakInCharacter: z.boolean().default(true),
@@ -240,6 +244,7 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   calendarEnabled: true,
   blocksEnabled: true,
   automationsEnabled: true,
+  scheduleReactionsEnabled: true,
   leadMinutes: [...DEFAULT_REMINDER_LEAD_MINUTES],
   windowsPopup: true,
   speakInCharacter: true,
@@ -966,6 +971,22 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     key: z.string().optional(),
     occurrenceKey: z.string().optional(),
     reason: ReminderDismissReasonSchema,
+  }),
+  z.object({
+    kind: z.literal('companion_reaction'),
+    id: z.string(),
+    source: z.literal('schedule_status'),
+    action: ScheduleReactionActionSchema,
+    blockId: z.string(),
+    blockTitle: z.string(),
+    spokenText: z.string(),
+    spokenChunks: z.array(z.string()).optional(),
+    subtitle: z.string(),
+    styleCaption: z.string().optional(),
+    mood: AvatarMoodSchema,
+    cue: CompanionCueSchema,
+    willSpeak: z.boolean(),
+    createdAt: z.string(),
   }),
   z.object({
     kind: z.literal('space_import_result'),

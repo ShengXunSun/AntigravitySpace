@@ -2248,6 +2248,87 @@ html[data-lighting='day'] #root {
   padding: 2px 4px;
 }
 
+.stage-reaction-float {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 60;
+  width: min(360px, calc(100vw - 40px));
+}
+
+.stage-toast--reaction {
+  border-color: var(--stage-accent);
+  background: var(--stage-bubble-bg);
+}
+
+.stage-toast-reaction-head {
+  margin-bottom: 5px;
+}
+
+.stage-toast-reaction-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stage-toast-action-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.stage-toast-action-pill--active {
+  background: rgba(59, 130, 246, 0.16);
+  color: #1d4ed8;
+}
+
+.stage-toast-action-pill--done {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
+.stage-toast-action-pill--skipped {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+:root[data-lighting='night'] .stage-toast-action-pill--active {
+  background: rgba(96, 165, 250, 0.22);
+  color: #bfdbfe;
+}
+
+:root[data-lighting='night'] .stage-toast-action-pill--done {
+  background: rgba(52, 211, 153, 0.22);
+  color: #a7f3d0;
+}
+
+:root[data-lighting='night'] .stage-toast-action-pill--skipped {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+}
+
+.stage-toast-reaction-primary {
+  color: var(--stage-ink) !important;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.stage-toast-reaction-sub {
+  margin-top: 4px !important;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--stage-ink-muted);
+  word-break: break-word;
+}
+
 .stage-error-toast {
   position: fixed;
   top: 46px;

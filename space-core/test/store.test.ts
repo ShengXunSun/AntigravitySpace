@@ -141,7 +141,7 @@ describe('SpaceStore', () => {
     await afterFailure;
 
     const finalState = await new SpaceStore(tempRoot).readStateReadOnly();
-    expect(finalState.days['2026-12-17']?.goals).toHaveLength(21);
+    expect(finalState.goals).toHaveLength(21);
   });
 
   it('readStateReadOnly never creates directories, writes files, or renames corrupt data', async () => {
@@ -197,5 +197,60 @@ describe('SpaceStore', () => {
     for (const profile of loaded.profiles) {
       expect(profile.widgets.some((w) => w.id === 'reminders' && w.enabled)).toBe(true);
     }
+  });
+
+  it('migrates legacy per-day goals into persistent top-level goals across days without losing data or resurrecting deleted goals', async () => {
+    const store = new SpaceStore(tempRoot);
+    const legacy = createDefaultState();
+    const { goals: _omitTopLevel, ...withoutTopLevelGoals } = legacy;
+    const legacyDisk = {
+      ...withoutTopLevelGoals,
+      days: {
+        '2026-12-17': {
+          date: '2026-12-17',
+          goals: [
+            {
+              id: 'legacy-open',
+              title: 'Finish TTS setup',
+              priority: 'high',
+              done: false,
+              notes: 'All 16 idols',
+              createdAt: '2026-12-17T08:00:00.000Z',
+            },
+            {
+              id: 'legacy-done',
+              title: 'Ship v2.3',
+              priority: 'medium',
+              done: true,
+              notes: '',
+              createdAt: '2026-12-17T09:00:00.000Z',
+            },
+          ],
+          blocks: [],
+          calendarEvents: [],
+          calendarSyncedAt: null,
+        },
+      },
+    };
+    await writeFile(store.statePath, JSON.stringify(legacyDisk, null, 2), 'utf8');
+
+    // Viewing a totally different future day still shows all migrated persistent goals.
+    const snap = await store.getSnapshot({
+      date: '2026-12-25',
+      now: new Date('2026-12-25T10:00:00.000Z'),
+    });
+    expect(snap.goals).toHaveLength(2);
+    expect(snap.goals.find((g) => g.id === 'legacy-open')?.status).toBe('active');
+    expect(snap.goals.find((g) => g.id === 'legacy-done')?.status).toBe('done');
+    expect(snap.plan.goals).toHaveLength(2);
+
+    // Deleting all goals persists top-level goals: [] so reopening never resurrects legacy day goals.
+    await store.mutate({ kind: 'delete_goal', goalId: 'legacy-open' });
+    await store.mutate({ kind: 'delete_goal', goalId: 'legacy-done' });
+    const reopened = await new SpaceStore(tempRoot).getSnapshot({
+      date: '2026-12-26',
+      now: new Date('2026-12-26T10:00:00.000Z'),
+    });
+    expect(reopened.goals).toEqual([]);
   });
 });

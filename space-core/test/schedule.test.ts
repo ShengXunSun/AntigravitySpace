@@ -30,11 +30,16 @@ function makeBlock(overrides: Partial<TimeBlock> & Pick<TimeBlock, 'id' | 'start
 }
 
 function makeGoal(overrides: Partial<DailyGoal> & Pick<DailyGoal, 'id' | 'title'>): DailyGoal {
+  const status = overrides.status ?? (overrides.done ? 'done' : 'active');
   return {
     priority: 'medium',
-    done: false,
+    done: status === 'done',
+    status,
+    targetDate: null,
     notes: '',
     createdAt: '2026-12-17T00:00:00.000Z',
+    completedAt: status === 'done' ? '2026-12-17T00:00:00.000Z' : null,
+    updatedAt: '2026-12-17T00:00:00.000Z',
     ...overrides,
   };
 }
@@ -318,24 +323,82 @@ describe('profile auto-switching and applyMutation', () => {
     expect(resolveActiveProfileId(state, '2026-12-19')).toBe('workday');
   });
 
-  it('manages goals, clears dangling block goalId on delete, and carries over cleanly', () => {
+  it('manages persistent goals across days, status/priority updates, append mode, and dangling block goalId cleanup', () => {
     const makeId = makeSequenceIds();
     let state = createDefaultState();
     state = applyMutation(
       state,
-      { kind: 'upsert_goal', date: '2026-12-16', goal: { title: 'Carry me', priority: 'high' } },
+      {
+        kind: 'upsert_goal',
+        goal: { title: 'Long-term ship', priority: 'high', targetDate: '2027-01-15' },
+      },
       nowIso,
       makeId,
     );
-    const carriedId = getOrCreateDayPlan(state, '2026-12-16').goals[0]?.id;
-    expect(carriedId).toBe('goal_1');
+    const goalId = state.goals[0]?.id;
+    expect(goalId).toBe('goal_1');
+    expect(state.goals[0]?.status).toBe('active');
+    expect(state.goals[0]?.targetDate).toBe('2027-01-15');
 
+    // Append smaller goals via set_goals replace: false without losing existing goal_1.
+    state = applyMutation(
+      state,
+      {
+        kind: 'set_goals',
+        replace: false,
+        goals: [
+          { title: 'Sub-goal A', priority: 'medium' },
+          { title: 'Sub-goal B', priority: 'low', status: 'future' },
+        ],
+      },
+      nowIso,
+      makeId,
+    );
+    expect(state.goals.map((g) => g.title)).toEqual(['Long-term ship', 'Sub-goal A', 'Sub-goal B']);
+    expect(state.goals[2]?.status).toBe('future');
+
+    // Push goal_1 to future, change priority, then mark done.
+    state = applyMutation(
+      state,
+      { kind: 'set_goal_status', goalId: 'goal_1', status: 'future' },
+      nowIso,
+    );
+    expect(state.goals[0]?.status).toBe('future');
+    expect(state.goals[0]?.done).toBe(false);
+
+    state = applyMutation(
+      state,
+      { kind: 'set_goal_priority', goalId: 'goal_1', priority: 'low' },
+      nowIso,
+    );
+    expect(state.goals[0]?.priority).toBe('low');
+
+    state = applyMutation(
+      state,
+      { kind: 'toggle_goal', goalId: 'goal_1' },
+      nowIso,
+    );
+    expect(state.goals[0]?.done).toBe(true);
+    expect(state.goals[0]?.status).toBe('done');
+    expect(state.goals[0]?.completedAt).toBe(nowIso);
+
+    // Link blocks across two dates, then delete goal_1 and confirm both days clear dangling goalId.
     state = applyMutation(
       state,
       {
         kind: 'upsert_block',
         date: '2026-12-16',
-        block: { startTime: '09:00', endTime: '10:00', title: 'Linked', goalId: 'goal_1' },
+        block: { startTime: '09:00', endTime: '10:00', title: 'Linked Day 1', goalId: 'goal_1' },
+      },
+      nowIso,
+      makeId,
+    );
+    state = applyMutation(
+      state,
+      {
+        kind: 'upsert_block',
+        date: '2026-12-17',
+        block: { startTime: '11:00', endTime: '12:00', title: 'Linked Day 2', goalId: 'goal_1' },
       },
       nowIso,
       makeId,
@@ -344,25 +407,12 @@ describe('profile auto-switching and applyMutation', () => {
 
     state = applyMutation(
       state,
-      { kind: 'carry_over_goals', fromDate: '2026-12-16', toDate: '2026-12-17' },
+      { kind: 'delete_goal', goalId: 'goal_1' },
       nowIso,
     );
-    expect(getOrCreateDayPlan(state, '2026-12-17').goals).toHaveLength(1);
-
-    state = applyMutation(
-      state,
-      { kind: 'toggle_goal', date: '2026-12-17', goalId: 'goal_1' },
-      nowIso,
-    );
-    expect(getOrCreateDayPlan(state, '2026-12-17').goals[0]?.done).toBe(true);
-
-    state = applyMutation(
-      state,
-      { kind: 'delete_goal', date: '2026-12-16', goalId: 'goal_1' },
-      nowIso,
-    );
-    expect(getOrCreateDayPlan(state, '2026-12-16').goals).toEqual([]);
+    expect(state.goals.some((g) => g.id === 'goal_1')).toBe(false);
     expect(getOrCreateDayPlan(state, '2026-12-16').blocks[0]?.goalId).toBeNull();
+    expect(getOrCreateDayPlan(state, '2026-12-17').blocks[0]?.goalId).toBeNull();
   });
 
   it('rejects invalid time ranges and missing IDs with typed SpaceDomainError codes', () => {

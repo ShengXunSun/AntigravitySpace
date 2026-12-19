@@ -508,8 +508,8 @@ describe('Reminder UI and sync', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume reminders for WoW raid' }));
     expect(onMute).toHaveBeenCalledWith(calKey, false);
 
-    // React to schedule actions checkbox toggles independently even when master notifications are off.
-    const reactBox = screen.getByLabelText('React to schedule actions') as HTMLInputElement;
+    // React to schedule & goal actions checkbox toggles independently even when master notifications are off.
+    const reactBox = screen.getByLabelText('React to schedule & goal actions') as HTMLInputElement;
     expect(reactBox.checked).toBe(true);
     expect(reactBox.disabled).toBe(false);
     fireEvent.click(reactBox);
@@ -524,7 +524,9 @@ describe('Reminder UI and sync', () => {
     );
     const popupBox = screen.getByLabelText('Windows pop-up') as HTMLInputElement;
     const speakBox = screen.getByLabelText('Speak in character') as HTMLInputElement;
-    const reactBoxOff = screen.getByLabelText('React to schedule actions') as HTMLInputElement;
+    const reactBoxOff = screen.getByLabelText(
+      'React to schedule & goal actions',
+    ) as HTMLInputElement;
     expect(popupBox.disabled).toBe(true);
     expect(speakBox.disabled).toBe(true);
     expect(reactBoxOff.disabled).toBe(false);

@@ -225,6 +225,21 @@ export type ReminderDismissReason = z.infer<typeof ReminderDismissReasonSchema>;
 export const ScheduleReactionActionSchema = z.enum(['active', 'done', 'skipped']);
 export type ScheduleReactionAction = z.infer<typeof ScheduleReactionActionSchema>;
 
+export const GoalReactionActionSchema = z.enum(['goal_done', 'goal_future']);
+export type GoalReactionAction = z.infer<typeof GoalReactionActionSchema>;
+
+export const CompanionReactionSourceSchema = z.enum(['schedule_status', 'goal_action']);
+export type CompanionReactionSource = z.infer<typeof CompanionReactionSourceSchema>;
+
+export const CompanionReactionActionSchema = z.enum([
+  'active',
+  'done',
+  'skipped',
+  'goal_done',
+  'goal_future',
+]);
+export type CompanionReactionAction = z.infer<typeof CompanionReactionActionSchema>;
+
 export const ReminderSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   calendarEnabled: z.boolean().default(true),
@@ -975,10 +990,13 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('companion_reaction'),
     id: z.string(),
-    source: z.literal('schedule_status'),
-    action: ScheduleReactionActionSchema,
-    blockId: z.string(),
-    blockTitle: z.string(),
+    source: CompanionReactionSourceSchema,
+    action: CompanionReactionActionSchema,
+    blockId: z.string().optional(),
+    blockTitle: z.string().optional(),
+    goalId: z.string().optional(),
+    goalTitle: z.string().optional(),
+    celebrate: z.boolean().optional(),
     spokenText: z.string(),
     spokenChunks: z.array(z.string()).optional(),
     subtitle: z.string(),

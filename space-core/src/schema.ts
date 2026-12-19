@@ -108,14 +108,39 @@ export const SpaceProfileSchema = z
 
 export const GoalPrioritySchema = z.enum(['high', 'medium', 'low']);
 
-export const DailyGoalSchema = z.object({
-  id: z.string().trim().min(1),
-  title: z.string().trim().min(1).max(200),
-  priority: GoalPrioritySchema,
-  done: z.boolean(),
-  notes: z.string().max(2000),
-  createdAt: IsoTimestampSchema,
-});
+export const GoalStatusSchema = z.enum(['active', 'future', 'done']);
+
+export const DailyGoalSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(200),
+    priority: GoalPrioritySchema,
+    done: z.boolean().optional(),
+    status: GoalStatusSchema.optional(),
+    targetDate: LocalDateSchema.nullable().optional(),
+    notes: z.string().max(2000).default(''),
+    createdAt: IsoTimestampSchema,
+    completedAt: IsoTimestampSchema.nullable().optional(),
+    updatedAt: IsoTimestampSchema.optional(),
+  })
+  .transform((goal) => {
+    const status = goal.status ?? (goal.done ? 'done' : 'active');
+    const done = status === 'done';
+    return {
+      id: goal.id,
+      title: goal.title,
+      priority: goal.priority,
+      done,
+      status,
+      targetDate: goal.targetDate ?? null,
+      notes: goal.notes,
+      createdAt: goal.createdAt,
+      completedAt: done ? (goal.completedAt ?? goal.updatedAt ?? goal.createdAt) : null,
+      updatedAt: goal.updatedAt ?? goal.createdAt,
+    };
+  });
+
+export const GoalSchema = DailyGoalSchema;
 
 export const BlockStatusSchema = z.enum(['planned', 'active', 'done', 'skipped']);
 
@@ -244,6 +269,7 @@ export const SpaceStoreStateSchema = z.object({
   settings: SpaceSettingsSchema,
   profiles: z.array(SpaceProfileSchema).min(1).max(20),
   newsLinks: z.array(NewsLinkSchema).max(50),
+  goals: z.array(DailyGoalSchema).max(200).default([]),
   days: z.record(LocalDateSchema, DailyPlanSchema),
 });
 
@@ -295,6 +321,7 @@ export const SpaceSnapshotSchema = z.object({
   profiles: z.array(SpaceProfileSchema),
   autoSwitchProfileByDay: z.boolean(),
   settings: SpaceSettingsSchema,
+  goals: z.array(DailyGoalSchema),
   plan: DailyPlanSchema,
   nowAndNext: NowAndNextSchema,
   conflicts: z.array(BlockConflictSchema),
@@ -309,6 +336,8 @@ export const GoalDraftSchema = z.object({
   title: z.string().trim().min(1).max(200),
   priority: GoalPrioritySchema.optional(),
   done: z.boolean().optional(),
+  status: GoalStatusSchema.optional(),
+  targetDate: LocalDateSchema.nullable().optional(),
   notes: z.string().max(2000).optional(),
 });
 
@@ -350,24 +379,36 @@ export const NewsLinkDraftSchema = z.object({
 export const SpaceMutationSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('toggle_goal'),
-    date: LocalDateSchema,
+    date: LocalDateSchema.optional(),
     goalId: z.string().trim().min(1),
     done: z.boolean().optional(),
   }),
   z.object({
+    kind: z.literal('set_goal_status'),
+    goalId: z.string().trim().min(1),
+    status: GoalStatusSchema,
+    targetDate: LocalDateSchema.nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal('set_goal_priority'),
+    goalId: z.string().trim().min(1),
+    priority: GoalPrioritySchema,
+  }),
+  z.object({
     kind: z.literal('upsert_goal'),
-    date: LocalDateSchema,
+    date: LocalDateSchema.optional(),
     goal: GoalDraftSchema,
   }),
   z.object({
     kind: z.literal('delete_goal'),
-    date: LocalDateSchema,
+    date: LocalDateSchema.optional(),
     goalId: z.string().trim().min(1),
   }),
   z.object({
     kind: z.literal('set_goals'),
-    date: LocalDateSchema,
-    goals: z.array(GoalDraftSchema).max(100),
+    date: LocalDateSchema.optional(),
+    goals: z.array(GoalDraftSchema).max(200),
+    replace: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('carry_over_goals'),
@@ -446,7 +487,9 @@ export type WidgetSpan = z.infer<typeof WidgetSpanSchema>;
 export type WidgetPlacement = z.infer<typeof WidgetPlacementSchema>;
 export type SpaceProfile = z.infer<typeof SpaceProfileSchema>;
 export type GoalPriority = z.infer<typeof GoalPrioritySchema>;
+export type GoalStatus = z.infer<typeof GoalStatusSchema>;
 export type DailyGoal = z.infer<typeof DailyGoalSchema>;
+export type Goal = DailyGoal;
 export type BlockStatus = z.infer<typeof BlockStatusSchema>;
 export type RemindLeadMinutes = z.infer<typeof RemindLeadMinutesSchema>;
 export type TimeBlock = z.infer<typeof TimeBlockSchema>;
@@ -553,6 +596,7 @@ export function createDefaultState(): SpaceStoreState {
         category: 'World',
       },
     ],
+    goals: [],
     days: {},
   } satisfies SpaceStoreState;
 }

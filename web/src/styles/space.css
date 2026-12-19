@@ -1237,14 +1237,137 @@ button:disabled {
   gap: 8px;
 }
 
+.ds-goal-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-surface-elevated);
+  border: 1px solid var(--ds-border-subtle);
+  align-self: flex-start;
+}
+
+.ds-goal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--ds-radius-full);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ds-goal-tab:hover {
+  color: var(--ds-text);
+}
+
+.ds-goal-tab.is-active {
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: 600;
+}
+
+.ds-goal-tab-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-surface);
+  color: var(--ds-text-subtle);
+}
+
+.ds-goal-tab.is-active .ds-goal-tab-count {
+  background: var(--ds-accent);
+  color: #ffffff;
+}
+
+.ds-goal-celebrate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--ds-radius-md);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(52, 211, 153, 0.08));
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: var(--ds-text);
+  font-size: 12.5px;
+  animation: ds-goal-celebrate-pop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ds-goal-celebrate-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ds-goal-celebrate-icon {
+  color: #10b981;
+  flex-shrink: 0;
+}
+
+.ds-goal-celebrate-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ds-goal-celebrate-link {
+  border: none;
+  background: transparent;
+  color: #059669;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+:root[data-theme='dark'] .ds-goal-celebrate-link {
+  color: #6ee7b7;
+}
+
+@keyframes ds-goal-celebrate-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .ds-goal-item {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 10px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
   border-radius: var(--ds-radius-md);
   border: 1px solid var(--ds-border-subtle);
+  border-left: 3px solid var(--ds-border);
   background: var(--ds-surface-elevated);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ds-goal-item--active.ds-goal-item--prio-high {
+  border-left-color: var(--ds-danger);
+}
+
+.ds-goal-item--active.ds-goal-item--prio-medium {
+  border-left-color: var(--ds-accent);
+}
+
+.ds-goal-item--future {
+  border-left-color: #6366f1;
 }
 
 .ds-goal-item--editing {
@@ -1255,7 +1378,92 @@ button:disabled {
 }
 
 .ds-goal-item.is-done {
-  opacity: 0.68;
+  opacity: 0.78;
+  border-left-color: #10b981;
+}
+
+.ds-goal-item.is-just-done {
+  opacity: 1;
+  border-color: rgba(16, 185, 129, 0.55);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+}
+
+.ds-goal-head,
+.ds-goal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-goal-status-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-goal-done-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 15px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid rgba(16, 185, 129, 0.75);
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
+  cursor: pointer;
+  transition: transform 130ms ease, box-shadow 130ms ease, filter 130ms ease;
+}
+
+.ds-goal-done-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.38);
+  filter: brightness(1.06);
+}
+
+.ds-goal-done-btn:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.ds-goal-prio-select {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-goal-prio-select--high {
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.ds-goal-prio-select--medium {
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.ds-goal-prio-select--low {
+  background: var(--ds-surface);
+  color: var(--ds-text-subtle);
+  border-color: var(--ds-border-subtle);
+}
+
+.ds-goal-target-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .ds-check {

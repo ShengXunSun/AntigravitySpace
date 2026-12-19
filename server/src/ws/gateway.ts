@@ -10,6 +10,7 @@ import {
   formatLocalHHmm,
   parseTimeToMinutes,
   type BlockStatus,
+  type GoalStatus,
 } from '@daily-space/core';
 import {
   ClientCommandSchema,
@@ -21,6 +22,7 @@ import {
   splitSpokenChunks,
   type AutomationJob,
   type CliPluginSummary,
+  type GoalReactionAction,
   type PlanQuota,
   type ReminderDismissReason,
   type ReminderSettings,
@@ -41,6 +43,10 @@ import {
   getSpeechCacheKey,
   type ReminderSpeechResult,
 } from '../companion/reminderSpeech.js';
+import {
+  buildGoalReactionContext,
+  generateGoalReaction,
+} from '../companion/goalReaction.js';
 import {
   buildScheduleReactionContext,
   generateScheduleReaction,
@@ -1008,6 +1014,90 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     scheduleReactionTimer.unref?.();
   };
 
+  const scheduleGoalActionReaction = (params: {
+    readonly date?: string;
+    readonly goalId: string;
+    readonly previousStatus: GoalStatus;
+    readonly action: GoalReactionAction;
+  }): void => {
+    if (closed || !reminderSettingsStore.get().scheduleReactionsEnabled) return;
+    const seq = ++scheduleReactionSeq;
+    clearScheduleReactionTimer();
+
+    const runReaction = async (): Promise<void> => {
+      scheduleReactionTimer = null;
+      if (closed || seq !== scheduleReactionSeq) return;
+      if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+
+      const snapshot = await spaceService.getSnapshot(params.date);
+      if (closed || seq !== scheduleReactionSeq) return;
+
+      const context = buildGoalReactionContext({
+        snapshot,
+        goalId: params.goalId,
+        previousStatus: params.previousStatus,
+        action: params.action,
+      });
+      if (!context) return;
+
+      const compSnap = companionService.getSnapshot();
+      const card = compSnap.card;
+      const ttsCfg = ttsStore.getPublicConfig();
+      const voiceBase = getIdolVoiceBase(card);
+      const pinnedMemories = compSnap.memories.filter((m) => m.enabled && m.constant);
+      const model = companionClient.getModelConfig().model || compSnap.config.model || undefined;
+
+      const result = await generateGoalReaction({
+        context,
+        card,
+        persona: compSnap.persona,
+        pinnedMemories,
+        subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+        model,
+        client: pickReactionClient(),
+        onSessionCreated: trackBackgroundSession,
+        onSessionClosed: cleanupReminderSession,
+        maxQueueWaitMs: 1_500,
+      });
+
+      if (closed || seq !== scheduleReactionSeq) return;
+      if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+
+      const willSpeak = Boolean(
+        result.spokenText.trim().length > 0 &&
+          ttsCfg.provider !== 'off' &&
+          ttsCfg.voice.trim().length > 0 &&
+          voiceBase !== null,
+      );
+
+      broadcast({
+        kind: 'companion_reaction',
+        id: `goal-react:${params.goalId}:${Date.now()}:${seq}`,
+        source: 'goal_action',
+        action: params.action,
+        goalId: params.goalId,
+        goalTitle: context.goal.title,
+        celebrate: params.action === 'goal_done',
+        spokenText: result.spokenText,
+        ...(result.spokenChunks.length > 0 ? { spokenChunks: [...result.spokenChunks] } : {}),
+        subtitle: result.subtitle,
+        ...(result.styleCaption ? { styleCaption: result.styleCaption } : {}),
+        mood: result.mood,
+        cue: result.cue,
+        willSpeak,
+        createdAt: new Date().toISOString(),
+      });
+    };
+
+    const delayMs = Math.max(0, SCHEDULE_REACTION_DEBOUNCE_MS);
+    scheduleReactionTimer = setTimeout(() => {
+      void runReaction().catch((err: unknown) => {
+        logEvent('warn', 'goal_reaction_failed', { error: String(err) });
+      });
+    }, delayMs);
+    scheduleReactionTimer.unref?.();
+  };
+
   const resolveOrStartSpeech = (
     reminder: DueReminder,
     settings: ReminderSettings,
@@ -1713,13 +1803,49 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
           case 'space_mutate': {
             const mutation = cmd.mutation;
             let previousBlockStatus: BlockStatus | undefined;
+            let previousGoalStatus: GoalStatus | undefined;
+            let goalReactionTarget: {
+              readonly goalId: string;
+              readonly action: GoalReactionAction;
+            } | null = null;
+
             if (mutation.kind === 'set_block_status' && mutation.status !== 'planned') {
               const prevState = await spaceService.store.loadState();
               previousBlockStatus = prevState.days[mutation.date]?.blocks.find(
                 (b) => b.id === mutation.blockId,
               )?.status;
+            } else if (
+              mutation.kind === 'set_goal_status' &&
+              (mutation.status === 'done' || mutation.status === 'future')
+            ) {
+              const prevState = await spaceService.store.loadState();
+              const prevGoal = prevState.goals.find((g) => g.id === mutation.goalId);
+              previousGoalStatus = prevGoal?.status;
+              if (
+                prevGoal &&
+                ((mutation.status === 'done' && prevGoal.status !== 'done') ||
+                  (mutation.status === 'future' && prevGoal.status === 'active'))
+              ) {
+                goalReactionTarget = {
+                  goalId: mutation.goalId,
+                  action: mutation.status === 'done' ? 'goal_done' : 'goal_future',
+                };
+              }
+            } else if (mutation.kind === 'toggle_goal') {
+              const prevState = await spaceService.store.loadState();
+              const prevGoal = prevState.goals.find((g) => g.id === mutation.goalId);
+              previousGoalStatus = prevGoal?.status;
+              const nextDone = prevGoal ? (mutation.done ?? !prevGoal.done) : false;
+              if (prevGoal && prevGoal.status !== 'done' && nextDone) {
+                goalReactionTarget = {
+                  goalId: mutation.goalId,
+                  action: 'goal_done',
+                };
+              }
             }
+
             await spaceService.mutate(mutation, cmd.snapshotDate);
+
             if (
               mutation.kind === 'set_block_status' &&
               mutation.status !== 'planned' &&
@@ -1731,6 +1857,13 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
                 blockId: mutation.blockId,
                 previousStatus: previousBlockStatus,
                 action: mutation.status,
+              });
+            } else if (goalReactionTarget && previousGoalStatus !== undefined) {
+              scheduleGoalActionReaction({
+                date: cmd.snapshotDate,
+                goalId: goalReactionTarget.goalId,
+                previousStatus: previousGoalStatus,
+                action: goalReactionTarget.action,
               });
             }
             break;

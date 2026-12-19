@@ -219,12 +219,18 @@ function buildCompactSpaceSummary(
     lines.push(`Weather: ${w.locationName}, ${temp}, ${w.conditionLabel} (H ${high} / L ${low})`);
   }
 
-  if (plan.goals.length > 0) {
-    const doneGoals = plan.goals.filter((g) => g.done).length;
-    lines.push(`Daily Goals (${doneGoals}/${plan.goals.length} done):`);
-    for (const g of plan.goals) {
+  const allGoals = snapshot.goals ?? plan.goals;
+  if (allGoals.length > 0) {
+    const doneGoals = allGoals.filter((g) => g.status === 'done').length;
+    const futureGoals = allGoals.filter((g) => g.status === 'future').length;
+    lines.push(
+      `Daily Goals (${doneGoals}/${allGoals.length} done${futureGoals > 0 ? `, ${futureGoals} future` : ''}):`,
+    );
+    for (const g of allGoals) {
       const notes = collapseText(g.notes, 80);
-      lines.push(`- [${g.done ? 'x' : ' '}] ${g.title} (${g.priority})${notes ? ` - ${notes}` : ''}`);
+      const marker = g.status === 'done' ? 'x' : g.status === 'future' ? '>' : ' ';
+      const target = g.targetDate ? `, target ${g.targetDate}` : '';
+      lines.push(`- [${marker}] ${g.title} (${g.priority}${target})${notes ? ` - ${notes}` : ''}`);
     }
   } else {
     lines.push('Daily Goals: none');
@@ -295,8 +301,9 @@ export function buildScheduleReactionContext(params: {
   const durationMinutes = Math.max(1, endMin - startMin);
   const weekday = getWeekdayLabel(now, tz);
 
+  const allGoals = snapshot.goals ?? snapshot.plan.goals;
   const rawGoal = block.goalId
-    ? (snapshot.plan.goals.find((g) => g.id === block.goalId) ?? null)
+    ? (allGoals.find((g) => g.id === block.goalId) ?? null)
     : null;
   const linkedGoal = rawGoal
     ? {

@@ -2261,6 +2261,30 @@ html[data-lighting='day'] #root {
   background: var(--stage-bubble-bg);
 }
 
+.stage-toast--celebration {
+  border-color: #10b981;
+  box-shadow:
+    0 12px 30px rgba(16, 185, 129, 0.24),
+    0 0 0 1px rgba(52, 211, 153, 0.35),
+    var(--stage-shadow-soft);
+  animation: stage-celebration-card-pop 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes stage-celebration-card-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .stage-toast-reaction-head {
   margin-bottom: 5px;
 }
@@ -2293,6 +2317,18 @@ html[data-lighting='day'] #root {
   color: #047857;
 }
 
+.stage-toast-action-pill--goal_done {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 0 8px;
+}
+
+.stage-toast-action-pill--goal_future {
+  background: rgba(99, 102, 241, 0.16);
+  color: #4338ca;
+}
+
 .stage-toast-action-pill--skipped {
   background: rgba(245, 158, 11, 0.18);
   color: #b45309;
@@ -2308,9 +2344,73 @@ html[data-lighting='day'] #root {
   color: #a7f3d0;
 }
 
+:root[data-lighting='night'] .stage-toast-action-pill--goal_done {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+}
+
+:root[data-lighting='night'] .stage-toast-action-pill--goal_future {
+  background: rgba(129, 140, 248, 0.22);
+  color: #c7d2fe;
+}
+
 :root[data-lighting='night'] .stage-toast-action-pill--skipped {
   background: rgba(251, 191, 36, 0.22);
   color: #fde68a;
+}
+
+.stage-celebration-burst {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.stage-celebration-particle {
+  position: absolute;
+  opacity: 0;
+  animation: stage-burst-fly 1900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.stage-celebration-particle--dot {
+  border-radius: 999px;
+}
+
+.stage-celebration-particle--ribbon {
+  border-radius: 2px;
+}
+
+.stage-celebration-particle--star {
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+
+@keyframes stage-burst-fly {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.4) rotate(0deg);
+  }
+  12% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--burst-dx), calc(var(--burst-dy) + 56px), 0) scale(0.85)
+      rotate(var(--burst-rot));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-celebration-burst {
+    display: none;
+  }
+  .stage-toast--celebration {
+    animation: none;
+  }
 }
 
 .stage-toast-reaction-primary {

@@ -35,6 +35,8 @@ import {
   type CompanionCue,
   type CompanionHistoryPage,
   type CompanionMemoryConfig,
+  type CompanionReactionAction,
+  type CompanionReactionSource,
   type CompanionStateSnapshot,
   type ContextUsage,
   type IrodoriProcessStatus,
@@ -49,7 +51,6 @@ import {
   type PlanQuota,
   type ReminderSettings,
   type ReminderSource,
-  type ScheduleReactionAction,
   type SessionSummary,
   type StageConfig,
   type TtsBackend,
@@ -152,8 +153,10 @@ export interface ReminderToast {
 
 export interface ActiveScheduleReaction {
   readonly id: string;
-  readonly action: ScheduleReactionAction;
-  readonly blockTitle: string;
+  readonly source: CompanionReactionSource;
+  readonly action: CompanionReactionAction;
+  readonly targetTitle: string;
+  readonly celebrate: boolean;
   readonly spokenPreview: string;
   readonly subtitle: string;
 }
@@ -471,6 +474,7 @@ export interface CompanionController {
   readonly companionBubble: CompanionBubbleState;
   readonly companionBubbleVisible: boolean;
   readonly activeReaction: ActiveScheduleReaction | null;
+  readonly celebrationPulse: number;
   readonly companionError: string | null;
 
   readonly gakumasCatalog: readonly GakumasIdolOption[];
@@ -662,6 +666,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [hiddenBubble, setHiddenBubble] = useState<CompanionBubbleState | null>(null);
   const [companionBubblePaused, setCompanionBubblePaused] = useState(false);
   const [activeReaction, setActiveReaction] = useState<ActiveScheduleReaction | null>(null);
+  const [celebrationPulse, setCelebrationPulse] = useState(0);
   const [companionError, setCompanionError] = useState<string | null>(null);
 
   const [gakumasCatalog, setGakumasCatalog] = useState<readonly GakumasIdolOption[]>([]);
@@ -828,6 +833,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
       setCompanionMood(payload.mood);
       triggerCue(cue);
       setActiveReaction(payload.reaction ?? null);
+      if (payload.reaction?.celebrate) {
+        setCelebrationPulse((n) => n + 1);
+      }
       setCompanionBubble({
         turnId: payload.key,
         spokenPreview: stripIrodoriTags(payload.spokenText),
@@ -1643,9 +1651,11 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
           case 'companion_reaction': {
             const spokenPreview = stripIrodoriTags(event.spokenText);
+            const targetTitle = event.goalTitle ?? event.blockTitle ?? '';
+            const celebrate = Boolean(event.celebrate || event.action === 'goal_done');
             const speechPayload: PendingReminderSpeech = {
               key: event.id,
-              body: event.subtitle || event.blockTitle,
+              body: event.subtitle || targetTitle,
               spokenText: event.spokenText,
               ...(event.spokenChunks ? { spokenChunks: event.spokenChunks } : {}),
               subtitle: event.subtitle,
@@ -1655,8 +1665,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
               willSpeak: event.willSpeak,
               reaction: {
                 id: event.id,
+                source: event.source,
                 action: event.action,
-                blockTitle: event.blockTitle,
+                targetTitle,
+                celebrate,
                 spokenPreview,
                 subtitle: event.subtitle,
               },
@@ -2752,6 +2764,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     companionBubble,
     companionBubbleVisible,
     activeReaction: visibleActiveReaction,
+    celebrationPulse,
     companionError,
     gakumasCatalog,
     rendererFallbackReason,

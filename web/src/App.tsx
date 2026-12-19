@@ -4,7 +4,7 @@ import {
   DEFAULT_THOUGHT_LEVEL,
   getIdolByCardId,
   getIdolById,
-  type ScheduleReactionAction,
+  type CompanionReactionAction,
 } from '@antigravity-space/shared';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
@@ -35,6 +35,7 @@ import { NewsCard } from './components/space/NewsCard.js';
 import { RemindersCard, formatReminderSummary } from './components/space/RemindersCard.js';
 import { ScheduleCard } from './components/space/ScheduleCard.js';
 import { WeatherCard } from './components/space/WeatherCard.js';
+import { CelebrationBurst } from './components/stage/CelebrationBurst.js';
 import { FloatingClockPill } from './components/stage/FloatingClockPill.js';
 import { GridModeView } from './components/stage/GridModeView.js';
 import { LauncherRail, type LauncherItem } from './components/stage/LauncherRail.js';
@@ -75,10 +76,12 @@ function nextLighting(setting: LightingSetting): LightingSetting {
   return 'auto';
 }
 
-function formatReactionActionLabel(action: ScheduleReactionAction): string {
+function formatReactionActionLabel(action: CompanionReactionAction): string {
   if (action === 'active') return 'Started';
   if (action === 'done') return 'Done';
-  return 'Skipped';
+  if (action === 'skipped') return 'Skipped';
+  if (action === 'goal_done') return 'Goal Done!';
+  return 'Future';
 }
 
 function HeartUserIcon() {
@@ -174,7 +177,10 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
   };
 
   const snap = c.spaceSnapshot;
-  const openGoalsCount = snap ? snap.plan.goals.filter((g) => !g.done).length : 0;
+  const allGoals = snap ? (snap.goals ?? snap.plan.goals) : [];
+  const openGoalsCount = allGoals.filter(
+    (g) => (g.status ?? (g.done ? 'done' : 'active')) === 'active',
+  ).length;
   const hasActiveOrNextBlock = Boolean(
     snap && (snap.nowAndNext.activeBlock || snap.nowAndNext.nextBlock),
   );
@@ -419,10 +425,16 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
         </div>
       )}
 
+      <CelebrationBurst burstKey={c.celebrationPulse} />
+
       {showReactionOverlay && c.activeReaction && (
         <div className="stage-reaction-float">
           <div
-            className="stage-toast stage-toast--reaction"
+            className={
+              c.activeReaction.celebrate
+                ? 'stage-toast stage-toast--reaction stage-toast--celebration'
+                : 'stage-toast stage-toast--reaction'
+            }
             role="status"
             aria-live="polite"
             onMouseEnter={() => c.setCompanionBubblePaused(true)}
@@ -596,12 +608,12 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
       )}
 
       {/* Daily Space modals (hidden until rail icon clicked) */}
-      <ToolModal open={activeTool === 'goals'} title="Daily Goals" onClose={closeTool}>
+      <ToolModal open={activeTool === 'goals'} title="Goals" onClose={closeTool}>
         {snap ? (
           <div className="ds-scope">
             <GoalsCard
               date={snap.date}
-              goals={snap.plan.goals}
+              goals={allGoals}
               blocks={snap.plan.blocks}
               onMutate={c.mutateSpace}
               onCarryOver={handleCarryOver}
@@ -623,7 +635,7 @@ export function App({ companionOptions, create3dAdapter }: AppProps = {}) {
             <ScheduleCard
               date={snap.date}
               blocks={snap.plan.blocks}
-              goals={snap.plan.goals}
+              goals={allGoals}
               conflicts={snap.conflicts}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
               reminderSummary={

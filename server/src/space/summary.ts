@@ -82,16 +82,40 @@ export function formatSnapshotText(snapshot: SpaceSnapshot): string {
     lines.push(`Next: ${block.startTime}-${block.endTime} ${block.title}${startsIn}`);
   }
 
-  if (plan.goals.length === 0) {
+  const allGoals = snapshot.goals ?? plan.goals;
+  if (allGoals.length === 0) {
     lines.push('Goals: none');
   } else {
-    const doneCount = plan.goals.filter((goal) => goal.done).length;
-    lines.push(`Goals (${doneCount}/${plan.goals.length}):`);
-    for (const goal of plan.goals) {
-      const marker = goal.done ? 'x' : ' ';
+    const activeGoals = allGoals.filter((g) => g.status === 'active');
+    const futureGoals = allGoals.filter((g) => g.status === 'future');
+    const doneGoals = allGoals.filter((g) => g.status === 'done');
+    const formatGoalLine = (goal: (typeof allGoals)[number]): string => {
+      const marker = goal.status === 'done' ? 'x' : goal.status === 'future' ? '>' : ' ';
+      const targetSuffix = goal.targetDate ? ` target:${goal.targetDate}` : '';
       const notes = collapseWhitespace(goal.notes);
       const noteSuffix = notes.length > 0 ? ` - ${notes}` : '';
-      lines.push(`- [${marker}] ${goal.title} (${goal.priority}) [${goal.id}]${noteSuffix}`);
+      return `- [${marker}] ${goal.title} (${goal.priority}${targetSuffix}) [${goal.id}]${noteSuffix}`;
+    };
+    lines.push(
+      `Goals (${activeGoals.length} active, ${futureGoals.length} future, ${doneGoals.length} done):`,
+    );
+    if (activeGoals.length > 0) {
+      lines.push('Active Goals:');
+      for (const goal of activeGoals) {
+        lines.push(formatGoalLine(goal));
+      }
+    }
+    if (futureGoals.length > 0) {
+      lines.push('Future Goals:');
+      for (const goal of futureGoals) {
+        lines.push(formatGoalLine(goal));
+      }
+    }
+    if (doneGoals.length > 0) {
+      lines.push('Completed Goals:');
+      for (const goal of doneGoals.slice(-15)) {
+        lines.push(formatGoalLine(goal));
+      }
     }
   }
 

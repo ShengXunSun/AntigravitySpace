@@ -121,7 +121,7 @@ export function GridModeView({
         return (
           <GoalsCard
             date={snapshot.date}
-            goals={snapshot.plan.goals}
+            goals={snapshot.goals ?? snapshot.plan.goals}
             blocks={snapshot.plan.blocks}
             onMutate={onMutate}
             onCarryOver={handleCarryOver}
@@ -132,7 +132,7 @@ export function GridModeView({
           <ScheduleCard
             date={snapshot.date}
             blocks={snapshot.plan.blocks}
-            goals={snapshot.plan.goals}
+            goals={snapshot.goals ?? snapshot.plan.goals}
             conflicts={snapshot.conflicts}
             defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
             reminderSummary={

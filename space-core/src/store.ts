@@ -21,6 +21,7 @@ import {
   formatLocalDate,
   formatLocalHHmm,
   getOrCreateDayPlan,
+  migrateLegacyDayGoals,
   resolveActiveProfileId,
   resolveNowAndNext,
 } from './schedule.js';
@@ -86,8 +87,16 @@ async function readAndParseState(filePath: string): Promise<ReadStateResult> {
     return { kind: 'corrupt' };
   }
 
-  // Upgrade older 6-widget profiles in memory so the independent Reminders widget appears without resetting spaces.json.
-  const state = validated.data;
+  const hadTopLevelGoals =
+    typeof parsedJson === 'object' &&
+    parsedJson !== null &&
+    Array.isArray((parsedJson as Record<string, unknown>).goals);
+
+  // Upgrade older 6-widget profiles and lift legacy per-day goals into persistent top-level state.goals.
+  let state = validated.data;
+  if (!hadTopLevelGoals) {
+    state = migrateLegacyDayGoals(state);
+  }
   const needsReminders = state.profiles.some(
     (profile) => !profile.widgets.some((widget) => widget.id === 'reminders'),
   );
@@ -279,7 +288,11 @@ export class SpaceStore {
     }
     const activeProfile =
       state.profiles.find((profile) => profile.id === activeProfileId) ?? fallbackProfile;
-    const plan = getOrCreateDayPlan(state, date);
+    const dayPlan = getOrCreateDayPlan(state, date);
+    const plan = {
+      ...dayPlan,
+      goals: state.goals,
+    };
     const currentTime = formatLocalHHmm(now, state.settings.timezone);
     const nowAndNext = resolveNowAndNext(plan.blocks, currentTime);
     const conflicts = detectConflicts(
@@ -297,6 +310,7 @@ export class SpaceStore {
       profiles: state.profiles,
       autoSwitchProfileByDay: state.autoSwitchProfileByDay,
       settings: state.settings,
+      goals: state.goals,
       plan,
       nowAndNext,
       conflicts,

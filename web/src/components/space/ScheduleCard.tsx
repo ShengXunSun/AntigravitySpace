@@ -327,11 +327,13 @@ export const ScheduleCard = memo(function ScheduleCard({
                 disabled={submitting}
               >
                 <option value="">None</option>
-                {goals.map((goal) => (
-                  <option key={goal.id} value={goal.id}>
-                    {goal.title}
-                  </option>
-                ))}
+                {goals
+                  .filter((goal) => goal.status !== 'done' || goal.id === draft.goalId)
+                  .map((goal) => (
+                    <option key={goal.id} value={goal.id}>
+                      {goal.status === 'future' ? `${goal.title} (Future)` : goal.title}
+                    </option>
+                  ))}
               </select>
             </div>
             <div className="ds-field ds-field--grow">

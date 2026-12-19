@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   CalendarEventInputSchema,
   GoalDraftSchema,
+  GoalStatusSchema,
   LocalDateSchema,
   NewsLinkDraftSchema,
   SpaceSettingsSchema,
@@ -20,6 +21,9 @@ export const SPACE_DAILY_MCP_SERVER_NAME = 'space-daily';
 export const SPACE_DAILY_MCP_TOOLS = [
   'space_get_today',
   'space_set_goals',
+  'space_upsert_goal',
+  'space_set_goal_status',
+  'space_delete_goal',
   'space_toggle_goal',
   'space_upsert_time_block',
   'space_delete_time_block',
@@ -47,11 +51,16 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'space_set_goals',
-    description: 'Replace the list of daily goals for today or a given date.',
+    description:
+      'Add/update persistent goals (with replace: false) or replace the persistent goals list (default replace: true). Goals persist across days with status active, future, or done.',
     inputSchema: {
       type: 'object',
       properties: {
         date: { type: 'string' },
+        replace: {
+          type: 'boolean',
+          description: 'Set false to append or update goals without removing existing ones.',
+        },
         goals: {
           type: 'array',
           items: {
@@ -60,7 +69,9 @@ const TOOL_DEFINITIONS = [
               id: { type: 'string' },
               title: { type: 'string' },
               priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+              status: { type: 'string', enum: ['active', 'future', 'done'] },
               done: { type: 'boolean' },
+              targetDate: { type: ['string', 'null'], description: 'Optional YYYY-MM-DD target date.' },
               notes: { type: 'string' },
             },
             required: ['title'],
@@ -72,8 +83,60 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'space_upsert_goal',
+    description:
+      'Create or update one persistent goal (title, priority, status active/future/done, optional targetDate YYYY-MM-DD, notes) without affecting other goals.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            title: { type: 'string' },
+            priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+            status: { type: 'string', enum: ['active', 'future', 'done'] },
+            done: { type: 'boolean' },
+            targetDate: { type: ['string', 'null'] },
+            notes: { type: 'string' },
+          },
+          required: ['title'],
+        },
+      },
+      required: ['goal'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_set_goal_status',
+    description:
+      'Set a persistent goal status to active, future (push to future), or done, with optional targetDate.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string' },
+        status: { type: 'string', enum: ['active', 'future', 'done'] },
+        targetDate: { type: ['string', 'null'] },
+      },
+      required: ['goalId', 'status'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_delete_goal',
+    description: 'Delete a persistent goal by goalId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string' },
+      },
+      required: ['goalId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'space_toggle_goal',
-    description: 'Mark a daily goal done or not done.',
+    description: 'Mark a persistent goal done or active.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -385,8 +448,36 @@ export function createSpaceMcpHandler(
         }
         case 'space_set_goals': {
           const date = await resolveDate(args.date);
-          const goals = z.array(GoalDraftSchema).max(100).parse(args.goals);
-          snapshot = await options.space.mutate({ kind: 'set_goals', date, goals }, date);
+          const goals = z.array(GoalDraftSchema).max(200).parse(args.goals);
+          const replace = typeof args.replace === 'boolean' ? args.replace : undefined;
+          snapshot = await options.space.mutate({ kind: 'set_goals', date, goals, replace }, date);
+          break;
+        }
+        case 'space_upsert_goal': {
+          const goal = GoalDraftSchema.parse(args.goal);
+          snapshot = await options.space.mutate({ kind: 'upsert_goal', goal });
+          break;
+        }
+        case 'space_set_goal_status': {
+          const goalId = z.string().trim().min(1).parse(args.goalId);
+          const status = GoalStatusSchema.parse(args.status);
+          const targetDate =
+            args.targetDate === undefined
+              ? undefined
+              : args.targetDate === null
+                ? null
+                : LocalDateSchema.parse(args.targetDate);
+          snapshot = await options.space.mutate({
+            kind: 'set_goal_status',
+            goalId,
+            status,
+            ...(targetDate !== undefined ? { targetDate } : {}),
+          });
+          break;
+        }
+        case 'space_delete_goal': {
+          const goalId = z.string().trim().min(1).parse(args.goalId);
+          snapshot = await options.space.mutate({ kind: 'delete_goal', goalId });
           break;
         }
         case 'space_toggle_goal': {

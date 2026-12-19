@@ -7,6 +7,7 @@ import {
   type DailyGoal,
   type DailyPlan,
   type GoalDraft,
+  type GoalStatus,
   type NowAndNext,
   type SpaceMutation,
   type SpaceProfile,
@@ -345,8 +346,12 @@ export function carryOverUnfinishedGoals(
       title: goal.title,
       priority: goal.priority,
       done: false,
+      status: goal.status === 'future' ? 'future' : 'active',
+      targetDate: goal.targetDate ?? null,
       notes: goal.notes,
       createdAt: nowIso,
+      completedAt: null,
+      updatedAt: nowIso,
     });
     existingIds.add(goal.id);
     existingTitles.add(normalized);
@@ -366,6 +371,25 @@ function assertValidTimeRange(startTime: string, endTime: string): void {
   }
 }
 
+export function migrateLegacyDayGoals(state: SpaceStoreState): SpaceStoreState {
+  const sortedDates = Object.keys(state.days).sort();
+  const byId = new Map<string, DailyGoal>();
+  for (const date of sortedDates) {
+    const plan = state.days[date];
+    if (!plan) continue;
+    for (const goal of plan.goals) {
+      byId.set(goal.id, goal);
+    }
+  }
+  if (byId.size === 0) {
+    return state;
+  }
+  return {
+    ...state,
+    goals: [...byId.values()].slice(0, 200),
+  };
+}
+
 function materializeGoal(
   draft: GoalDraft,
   existingById: ReadonlyMap<string, DailyGoal>,
@@ -373,13 +397,27 @@ function materializeGoal(
   makeId: IdGenerator,
 ): DailyGoal {
   const existing = draft.id ? existingById.get(draft.id) : undefined;
+  let status: GoalStatus;
+  if (draft.status !== undefined) {
+    status = draft.status;
+  } else if (draft.done !== undefined) {
+    status = draft.done ? 'done' : existing?.status === 'future' ? 'future' : 'active';
+  } else {
+    status = existing?.status ?? 'active';
+  }
+  const done = status === 'done';
+  const completedAt = done ? (existing?.completedAt ?? nowIso) : null;
   return {
     id: draft.id ?? makeId('goal'),
     title: draft.title.trim(),
     priority: draft.priority ?? existing?.priority ?? 'medium',
-    done: draft.done ?? existing?.done ?? false,
+    done,
+    status,
+    targetDate: draft.targetDate === undefined ? (existing?.targetDate ?? null) : draft.targetDate,
     notes: draft.notes ?? existing?.notes ?? '',
     createdAt: existing?.createdAt ?? nowIso,
+    completedAt,
+    updatedAt: nowIso,
   };
 }
 
@@ -468,61 +506,123 @@ export function applyMutation(
 ): SpaceStoreState {
   switch (mutation.kind) {
     case 'toggle_goal': {
-      return withUpdatedDay(state, mutation.date, (plan) => {
-        const index = plan.goals.findIndex((goal) => goal.id === mutation.goalId);
-        if (index === -1) {
-          throw new SpaceDomainError(
-            'NOT_FOUND',
-            `Goal "${mutation.goalId}" not found on ${mutation.date}`,
-          );
-        }
-        const goals = plan.goals.map((goal) =>
-          goal.id === mutation.goalId
-            ? { ...goal, done: mutation.done ?? !goal.done }
-            : goal,
-        );
-        return { ...plan, goals };
+      const index = state.goals.findIndex((goal) => goal.id === mutation.goalId);
+      if (index === -1) {
+        throw new SpaceDomainError('NOT_FOUND', `Goal "${mutation.goalId}" not found`);
+      }
+      const goals = state.goals.map((goal) => {
+        if (goal.id !== mutation.goalId) return goal;
+        const nextDone = mutation.done ?? !goal.done;
+        const nextStatus: GoalStatus = nextDone ? 'done' : 'active';
+        return {
+          ...goal,
+          done: nextDone,
+          status: nextStatus,
+          completedAt: nextDone ? (goal.completedAt ?? nowIso) : null,
+          updatedAt: nowIso,
+        };
       });
+      return { ...state, goals };
+    }
+
+    case 'set_goal_status': {
+      const index = state.goals.findIndex((goal) => goal.id === mutation.goalId);
+      if (index === -1) {
+        throw new SpaceDomainError('NOT_FOUND', `Goal "${mutation.goalId}" not found`);
+      }
+      const goals = state.goals.map((goal) => {
+        if (goal.id !== mutation.goalId) return goal;
+        const done = mutation.status === 'done';
+        return {
+          ...goal,
+          status: mutation.status,
+          done,
+          targetDate:
+            mutation.targetDate === undefined ? goal.targetDate : mutation.targetDate,
+          completedAt: done ? (goal.completedAt ?? nowIso) : null,
+          updatedAt: nowIso,
+        };
+      });
+      return { ...state, goals };
+    }
+
+    case 'set_goal_priority': {
+      const index = state.goals.findIndex((goal) => goal.id === mutation.goalId);
+      if (index === -1) {
+        throw new SpaceDomainError('NOT_FOUND', `Goal "${mutation.goalId}" not found`);
+      }
+      const goals = state.goals.map((goal) =>
+        goal.id === mutation.goalId
+          ? { ...goal, priority: mutation.priority, updatedAt: nowIso }
+          : goal,
+      );
+      return { ...state, goals };
     }
 
     case 'upsert_goal': {
-      return withUpdatedDay(state, mutation.date, (plan) => {
-        const existingById = new Map(plan.goals.map((goal) => [goal.id, goal]));
-        const nextGoal = materializeGoal(mutation.goal, existingById, nowIso, makeId);
-        const exists = existingById.has(nextGoal.id);
-        const goals = exists
-          ? plan.goals.map((goal) => (goal.id === nextGoal.id ? nextGoal : goal))
-          : [...plan.goals, nextGoal];
-        return { ...plan, goals };
-      });
+      const existingById = new Map(state.goals.map((goal) => [goal.id, goal]));
+      const nextGoal = materializeGoal(mutation.goal, existingById, nowIso, makeId);
+      const exists = existingById.has(nextGoal.id);
+      const goals = exists
+        ? state.goals.map((goal) => (goal.id === nextGoal.id ? nextGoal : goal))
+        : [...state.goals, nextGoal].slice(0, 200);
+      return { ...state, goals };
     }
 
     case 'delete_goal': {
-      const existingPlan = state.days[mutation.date];
-      if (!existingPlan || !existingPlan.goals.some((goal) => goal.id === mutation.goalId)) {
+      if (!state.goals.some((goal) => goal.id === mutation.goalId)) {
         return state;
       }
-      const goals = existingPlan.goals.filter((goal) => goal.id !== mutation.goalId);
-      const blocks = existingPlan.blocks.map((block) =>
-        block.goalId === mutation.goalId ? { ...block, goalId: null } : block,
-      );
+      const goals = state.goals.filter((goal) => goal.id !== mutation.goalId);
+      let daysChanged = false;
+      const nextDays: Record<string, DailyPlan> = {};
+      for (const [dayKey, dayPlan] of Object.entries(state.days)) {
+        const hasDanglingBlock = dayPlan.blocks.some((b) => b.goalId === mutation.goalId);
+        const hasLegacyGoal = dayPlan.goals.some((g) => g.id === mutation.goalId);
+        if (hasDanglingBlock || hasLegacyGoal) {
+          daysChanged = true;
+          nextDays[dayKey] = {
+            ...dayPlan,
+            goals: hasLegacyGoal
+              ? dayPlan.goals.filter((g) => g.id !== mutation.goalId)
+              : dayPlan.goals,
+            blocks: hasDanglingBlock
+              ? dayPlan.blocks.map((block) =>
+                  block.goalId === mutation.goalId ? { ...block, goalId: null } : block,
+                )
+              : dayPlan.blocks,
+          };
+        } else {
+          nextDays[dayKey] = dayPlan;
+        }
+      }
       return {
         ...state,
-        days: {
-          ...state.days,
-          [mutation.date]: { ...existingPlan, goals, blocks },
-        },
+        goals,
+        days: daysChanged ? nextDays : state.days,
       };
     }
 
     case 'set_goals': {
-      return withUpdatedDay(state, mutation.date, (plan) => {
-        const existingById = new Map(plan.goals.map((goal) => [goal.id, goal]));
-        const goals = mutation.goals.map((draft) =>
-          materializeGoal(draft, existingById, nowIso, makeId),
-        );
-        return { ...plan, goals };
-      });
+      const existingById = new Map(state.goals.map((goal) => [goal.id, goal]));
+      if (mutation.replace === false) {
+        const updated = [...state.goals];
+        for (const draft of mutation.goals) {
+          const nextGoal = materializeGoal(draft, existingById, nowIso, makeId);
+          const idx = updated.findIndex((g) => g.id === nextGoal.id);
+          if (idx >= 0) {
+            updated[idx] = nextGoal;
+          } else {
+            updated.push(nextGoal);
+          }
+          existingById.set(nextGoal.id, nextGoal);
+        }
+        return { ...state, goals: updated.slice(0, 200) };
+      }
+      const goals = mutation.goals.map((draft) =>
+        materializeGoal(draft, existingById, nowIso, makeId),
+      );
+      return { ...state, goals };
     }
 
     case 'carry_over_goals': {
@@ -533,17 +633,13 @@ export function applyMutation(
       if (!sourcePlan || sourcePlan.goals.length === 0) {
         return state;
       }
-      const targetPlan = getOrCreateDayPlan(state, mutation.toDate);
-      const merged = carryOverUnfinishedGoals(sourcePlan.goals, targetPlan.goals, nowIso);
-      if (merged.length === targetPlan.goals.length) {
+      const merged = carryOverUnfinishedGoals(sourcePlan.goals, state.goals, nowIso);
+      if (merged.length === state.goals.length) {
         return state;
       }
       return {
         ...state,
-        days: {
-          ...state.days,
-          [mutation.toDate]: { ...targetPlan, goals: merged },
-        },
+        goals: merged.slice(0, 200),
       };
     }
 

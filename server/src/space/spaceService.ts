@@ -219,14 +219,21 @@ export class SpaceService {
       const b = snapshot.nowAndNext.nextBlock;
       parts.push(`Next: ${b.startTime}-${b.endTime} ${b.title}`);
     }
-    const openGoals = snapshot.plan.goals.filter((g) => !g.done);
-    if (snapshot.plan.goals.length > 0) {
-      const done = snapshot.plan.goals.length - openGoals.length;
-      const titles = openGoals
-        .slice(0, 3)
-        .map((g) => g.title)
+    const allGoals = snapshot.goals ?? snapshot.plan.goals;
+    const activeGoals = allGoals.filter((g) => g.status === 'active');
+    const futureGoals = allGoals.filter((g) => g.status === 'future');
+    const doneGoals = allGoals.filter((g) => g.status === 'done');
+    if (allGoals.length > 0) {
+      const priorityRank = { high: 0, medium: 1, low: 2 } as const;
+      const topActive = [...activeGoals]
+        .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority])
+        .slice(0, 4)
+        .map((g) => `${g.title} (${g.priority}${g.targetDate ? `, target ${g.targetDate}` : ''})`)
         .join(', ');
-      parts.push(`Goals: ${done}/${snapshot.plan.goals.length} done${titles ? ` (open: ${titles})` : ''}`);
+      const futureNote = futureGoals.length > 0 ? `, ${futureGoals.length} in future` : '';
+      parts.push(
+        `Goals: ${activeGoals.length} active${futureNote}, ${doneGoals.length} done${topActive ? ` (active: ${topActive})` : ''}`,
+      );
     }
     if (snapshot.plan.calendarEvents.length > 0) {
       parts.push(`Calendar events today: ${snapshot.plan.calendarEvents.length}`);

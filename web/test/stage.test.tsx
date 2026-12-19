@@ -69,7 +69,7 @@ describe('Stage Mode and ToolModal', () => {
     goalsBtn.focus();
     fireEvent.click(goalsBtn);
 
-    const dialog = screen.getByRole('dialog', { name: 'Daily Goals' });
+    const dialog = screen.getByRole('dialog', { name: 'Goals' });
     expect(dialog.getAttribute('aria-modal')).toBe('true');
 
     // Close via top-right X button and check focus returns to the launcher icon.

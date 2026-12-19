@@ -242,7 +242,7 @@ export const RemindersCard = memo(function RemindersCard({
                   onSaveSettings({ scheduleReactionsEnabled: e.target.checked })
                 }
               />
-              <span>React to schedule actions</span>
+              <span>React to schedule &amp; goal actions</span>
             </label>
           </div>
           {hasVoiceSample === false &&

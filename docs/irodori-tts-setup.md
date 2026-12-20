@@ -4,11 +4,11 @@ AntigravitySpace bundles and manages `speech.cpp` (`v0.19.0`, Windows x64 Vulkan
 
 ## Default bundled model and voices
 
-Inside the self-contained portable folder (`D:\AI Projects\AntigravitySpace-Portable\`), the voice engine lives under `resources\speech-cpp\`:
+Inside the assembled portable folder (`AntigravitySpace-Portable\`), the voice engine lives under `resources\speech-cpp\`:
 
-- `speech.exe` and ggml Vulkan/CPU DLLs (about 55 MB)
+- `speech.exe` and ggml Vulkan/CPU DLLs (58.48 MB)
 - `models\Irodori-TTS-1.3B-v5-F16.gguf` (2.56 GiB, full 40-step Rectified Flow teacher of `Aratako/Irodori-TTS-v5-Small` plus bundled 48 kHz `F32` DACVAE codec)
-- `voices\*.voice.gguf` (5 pre-encoded Fujita Kotone emotion sets, 615 KB total: `kotone`, `kotone_happy`, `kotone_excited`, `kotone_gentle`, `kotone_soft`)
+- `voices\*.voice.gguf` (63 pre-encoded idol emotion presets across 13 voiced idols, 7.11 MiB total)
 
 ## Tuning speed and quality
 

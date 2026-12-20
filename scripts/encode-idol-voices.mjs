@@ -21,12 +21,17 @@ import {
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
-const DEFAULT_SOURCE_DIR =
-  'D:\\AI Projects\\Antigravity\\学马仕13小偶像GSV模型+参考音频等39个文件\\学马仕13小偶像GSV模型+参考音频\\VoiceModels';
-const DEFAULT_SPEECH_EXE = 'D:\\AI Projects\\speech-cpp\\speech.exe';
-const DEFAULT_MODEL = 'D:\\AI Projects\\speech-cpp\\models\\Irodori-TTS-1.3B-v5-F16.gguf';
-const DEFAULT_OUT_DIR = 'D:\\AI Projects\\speech-cpp\\voices';
-const DEFAULT_TMP_DIR = 'D:\\AI Projects\\_tmp_voice_encode';
+const DEFAULT_SOURCE_DIR = process.env.IDOL_VOICE_SOURCE_DIR?.trim() ?? '';
+const DEFAULT_SPEECH_EXE = join(process.cwd(), 'resources', 'speech-cpp', 'speech.exe');
+const DEFAULT_MODEL = join(
+  process.cwd(),
+  'resources',
+  'speech-cpp',
+  'models',
+  'Irodori-TTS-1.3B-v5-F16.gguf',
+);
+const DEFAULT_OUT_DIR = join(process.cwd(), 'resources', 'speech-cpp', 'voices');
+const DEFAULT_TMP_DIR = join(process.cwd(), '.tmp_voice_encode');
 const DEFAULT_THREADS = 16;
 const TARGET_SECONDS = 45.0;
 const MIN_SECONDS = 12.0;
@@ -319,6 +324,10 @@ function pickClips(wavsByFolder, folderNames, usedPaths) {
 
 function main() {
   const opts = parseArgs(process.argv);
+  if (!opts.source) {
+    console.error('Usage: node scripts/encode-idol-voices.mjs --source <VoiceModelsDir> [--speech <speech.exe>] [--model <model.gguf>] [--out <voicesDir>]');
+    process.exit(1);
+  }
   mkdirSync(opts.out, { recursive: true });
   if (opts.mirror) mkdirSync(opts.mirror, { recursive: true });
   mkdirSync(opts.tmp, { recursive: true });

@@ -86,7 +86,10 @@ The script skips existing `.voice.gguf` files larger than 1 KB unless `--force` 
 
 ```powershell
 node scripts/encode-idol-voices.mjs `
-  --mirror "D:\AI Projects\AntigravitySpace-Portable\resources\speech-cpp\voices"
+  --source "<path-to-VoiceModels>" `
+  --speech ".\resources\speech-cpp\speech.exe" `
+  --model ".\resources\speech-cpp\models\Irodori-TTS-1.3B-v5-F16.gguf" `
+  --out ".\resources\speech-cpp\voices"
 ```
 
 Useful flags include `--only hski,ttmr` to encode specific characters, `--threads 16` to tune CPU thread count, and `--force` to overwrite existing presets.

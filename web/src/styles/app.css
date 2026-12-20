@@ -1226,6 +1226,7 @@ body,
   padding: 24px;
   border-radius: 20px;
   background: rgba(12, 16, 36, 0.94);
+  color: #f3f5ff;
   border: 1px solid rgba(167, 139, 250, 0.4);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   display: flex;
@@ -1246,20 +1247,21 @@ body,
 .auth-card h2 {
   margin: 0;
   font-size: 20px;
+  color: #f5f7ff;
 }
 
 .auth-message {
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
-  color: var(--text-primary);
+  color: #eef2ff;
 }
 
 .auth-note {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--text-secondary);
+  color: #c2cbe8;
 }
 
 .auth-method-list {

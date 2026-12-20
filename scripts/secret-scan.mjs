@@ -37,13 +37,20 @@ const BANNED_FILENAMES = [
   /(^|\/)workspace-auth\.json$/i,
   /(^|\/)tts-config\.json$/i,
   /(^|\/)spaces\.json$/i,
+  /(^|\/)cache\.json$/i,
+  /(^|\/)automations\.json$/i,
+  /(^|\/)agent-permissions\.json$/i,
+  /(^|\/)agent-model-prefs\.json$/i,
+  /(^|\/)reminder-settings\.json$/i,
   /(^|\/)companion-sessions\.json$/i,
   /(^|\/)reminder-log\.json$/i,
+  /(^|\/)data\//i,
   /(^|\/)\.env(\.|$)/i,
 ];
 
 const SECRET_PATTERNS = [
   { name: 'Google OAuth client secret', re: /GOCSPX-[A-Za-z0-9_-]{12,}/g },
+  { name: 'Google OAuth client ID', re: /\b\d{10,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com\b/gi },
   { name: 'Google API key', re: /AIzaSy[0-9A-Za-z_-]{35}/g },
   { name: 'Google OAuth access token', re: /ya29\.[0-9A-Za-z_-]{20,}/g },
   { name: 'GitHub PAT (classic)', re: /ghp_[A-Za-z0-9]{30,}/g },
@@ -53,6 +60,12 @@ const SECRET_PATTERNS = [
   { name: 'JSON refresh_token literal', re: /"refresh_token"\s*:\s*"[^"\r\n]{12,}"/g },
   { name: 'JSON client_secret literal', re: /"client_secret"\s*:\s*"[^"\r\n]{12,}"/g },
   { name: 'Bearer token literal', re: /Authorization["']?\s*[:=]\s*["']Bearer\s+[A-Za-z0-9._-]{20,}/gi },
+];
+
+const PERSONAL_PATH_PATTERNS = [
+  { name: 'Windows user profile path', re: /[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9._ -]+[\\/]/gi },
+  { name: 'Local D:\\AI Projects path', re: /D:[\\/]+AI Projects(?:[\\/]|$)/gi },
+  { name: 'Antigravity brain scratch path', re: /\.gemini[\\/]+antigravity[\\/]+brain[\\/]+[0-9a-f-]{8,}/gi },
 ];
 
 const EXCLUDED_IDENTIFIERS = [
@@ -162,6 +175,13 @@ for (const rel of tracked) {
     for (const ident of EXCLUDED_IDENTIFIERS) {
       if (lowerText.includes(ident.toLowerCase())) {
         findings.push(`Excluded identifier (${ident}) found in ${rel}`);
+      }
+    }
+    for (const { name, re } of PERSONAL_PATH_PATTERNS) {
+      re.lastIndex = 0;
+      const match = re.exec(text);
+      if (match) {
+        findings.push(`Personal machine path (${name}) in ${rel}: ${match[0].slice(0, 60)}`);
       }
     }
   }

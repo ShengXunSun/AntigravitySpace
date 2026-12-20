@@ -81,7 +81,7 @@ export function detectDefaultSpeechCppDir(preferred?: string): string {
   candidates.push(join(dirname(process.execPath), 'speech-cpp'));
   candidates.push(join(dirname(process.execPath), 'resources', 'speech-cpp'));
   candidates.push(join(process.cwd(), 'speech-cpp'));
-  candidates.push('D:\\AI Projects\\speech-cpp');
+  candidates.push(join(process.cwd(), 'resources', 'speech-cpp'));
 
   for (const dir of candidates) {
     if (isSpeechCppDirInstalled(dir)) return dir;

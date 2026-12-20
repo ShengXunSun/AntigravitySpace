@@ -1047,8 +1047,8 @@ export function TweakPanel(props: TweakPanelProps) {
                   className="text-input"
                   value={serverDirDraft}
                   placeholder={pick(
-                    'resources\\speech-cpp or D:\\AI Projects\\speech-cpp',
-                    'resources\\speech-cpp 或 D:\\AI Projects\\speech-cpp',
+                    'resources\\speech-cpp',
+                    'resources\\speech-cpp',
                   )}
                   onChange={(e) => setServerDirDraft(e.target.value)}
                 />

@@ -12,13 +12,24 @@ AntigravitySpace is a standalone Windows desktop companion and daily planner bui
   - **Per-channel local permissions.** Open **Tweaks** then **Agent** for separate **Gemini turbo local permissions** and **Character chat turbo local permissions** toggles (both default to off, stored in `data\antigravity-space\agent-permissions.json`). When off, Daily Space, Automations, and read-only Workspace lookups are approved automatically and all other actions prompt for approval with the requesting channel's name.
 - **Local Automations dashboard.** Wide adaptive light and dark master-detail modal with starter templates, a visual cadence builder (`Hourly`, `Daily`, `Weekdays`, `Weekly`, `Custom`), IANA timezone picker, live next-three-run preview, conversation reuse option, model selector, optional Japanese TTS completion notice, append-only JSONL run history (`data\antigravity-space\automation-runs\`), and `Copy sidecar.json` export. New automations start paused and execute locally via `croner` while AntigravitySpace is open.
 - **Bundled local TTS engine.** Auto-starts the native [speech.cpp](https://github.com/nyosegawa/speech.cpp) (`v0.19.0` Vulkan) server on loopback (`127.0.0.1`, `localhost`, or `[::1]` only) with zero Python runtime required, plus an optional external Python server backend and an `Off` mode. Default packaged setup uses `Irodori-TTS-1.3B-v5-F16.gguf` (`40` sampling steps, `Auto` GPU) and 63 pre-encoded `.voice.gguf` presets (`7.11 MiB`) covering 13 voiced idols with automatic emotion-suffix routing (`happy`, `excited`, `gentle`, `soft`) and nearest-preset fallback from each reply's mood, cue, and `[style:...]` caption. The 3 characters without local source audio (`nasr`, `krnh`, `hkne`) stay silent by default until you add a `.voice.gguf` file or choose a manual override in **Tweaks** (`Voice` tab). See [docs/irodori-tts-setup.md](docs/irodori-tts-setup.md) and [docs/voice-references.md](docs/voice-references.md).
-- **Self-contained storage and 3D asset cache.** All persistent files, Chromium data, logs, and temporary files live inside `data\` beside `AntigravitySpace.exe` (keeping `C:\` untouched). Large `.glb`, `.vmd`, and `.gguf` files stay out of Git. On first 3D launch, Kotone's assets download from the pinned manifest origin, verify exact byte length and SHA-256 digest, and save into `data\antigravity-space\gakumas-cache\`. The app also reads optional read-only caches from `<portable-folder>\gakumas-cache` and the `GAKUMAS_LOCAL_LIBRARY` environment variable.
+- **Bilingual English and Simplified Chinese UI.** Switch between `English` and `简体中文` at the top of **Tweaks** (`Stage` tab) to update all interface text, date/time formats, and character subtitles while keeping spoken TTS audio strictly in Japanese.
+- **Persistent long-term Goals, Schedule reactions, and Notifications.** Manage Active, Future, and Done goals with celebrations; trigger character reactions on Schedule Start/Done/Skip and Goal completion; and receive synced Windows desktop and in-app notifications for Calendar events, Schedule blocks, and Character or Gemini automations.
+- **Self-contained storage and 100% offline 3D asset pack.** All persistent files, Chromium data, logs, and temporary files live inside `data\` beside `AntigravitySpace.exe` (keeping `C:\` untouched). The GitHub Release ships a read-only `<app-folder>\gakumas-cache\` pack covering all 16 idols' default costumes, facial effects, and all 35-cue motions so every character renders and animates offline with zero external CDN downloads. Selecting any extra costume from the 617-outfit catalog downloads on demand with SHA-256 verification.
 
-## Prerequisites
+## Install from standalone GitHub Release (recommended, zero dependencies)
 
-- Windows 10 or 11 (x64).
-- Antigravity CLI (`agy`) installed and signed in for live Gemini and companion replies.
-- Bundled `speech.cpp` runtime and `Irodori-TTS` v5 GGUF weights under `resources\speech-cpp\` (or `D:\AI Projects\speech-cpp\` when running from source) for neural Japanese voice synthesis.
+Every compiled binary, 2D art asset, 3D idol/motion pack, `speech.cpp` runtime, 63 voice presets, and the `Irodori-TTS-1.3B-v5-F16.gguf` model is attached directly to the private GitHub Release (`v2.5.0`). No Node.js, Python, PyTorch, or external asset downloads are required.
+
+1. Open the repository's **Releases** page and download all files from the latest release into one empty folder (`AntigravitySpace-v2.5.0-win-x64-app.zip`, `AntigravitySpace-v2.5.0-tts-engine-and-voices.zip`, `Irodori-TTS-1.3B-v5-F16.gguf.part1`, `Irodori-TTS-1.3B-v5-F16.gguf.part2`, `AntigravitySpace-v2.5.0-gakumas-3d-pack.zip`, `Assemble-AntigravitySpace.cmd`, `Assemble-AntigravitySpace.ps1`, and `SHA256SUMS.txt`).
+2. Double-click `Assemble-AntigravitySpace.cmd`. It verifies every SHA-256 checksum, extracts the portable folder, rejoins the split GGUF model, and checks the reassembled file digest.
+3. Open the created `AntigravitySpace-Portable\` folder and double-click `AntigravitySpace.exe`.
+4. **First-time account sign-in.** No developer credentials or user data are bundled in the release. On first launch, `AuthGate` prompts you to install Antigravity CLI (`agy`) if not yet installed, then sign in with **your own Google account** (connecting to your own Antigravity plan in your OS keyring) or your own Gemini API key. To enable Google Calendar or Workspace tools, import your own Google Cloud Desktop OAuth `client_secret.json` in **Plugins and Workspace**.
+
+## Prerequisites (building from source)
+
+- Windows 10 or 11 (x64) and Node.js 22+.
+- Antigravity CLI (`agy`) installed and signed in with your own Google account for live Gemini and companion replies.
+- `speech.cpp` runtime, `Irodori-TTS` v5 GGUF model, and `.voice.gguf` presets placed under `resources\speech-cpp\` (or assembled from the GitHub Release).
 
 ## Run from source
 
@@ -29,19 +40,15 @@ npm.cmd test
 npm.cmd run start:electron
 ```
 
-## Build the self-contained portable folder
+## Build the standalone portable release
 
 ```powershell
-$env:TMP = 'D:\AI Projects\.cache\tmp'
-$env:TEMP = 'D:\AI Projects\.cache\tmp'
-$env:NPM_CONFIG_CACHE = 'D:\AI Projects\.cache\npm'
-$env:ELECTRON_CACHE = 'D:\AI Projects\.cache\electron'
-$env:ELECTRON_BUILDER_CACHE = 'D:\AI Projects\.cache\electron-builder'
 npm.cmd run scan:secrets
 npm.cmd run package:exe
+node scripts/build-standalone-release.mjs --version 2.5.0 --speech-dir "<path-to-speech-cpp>" --gakumas-cache "<path-to-gakumas-cache>" --out "<output-dir>"
 ```
 
-`electron-builder` writes an unpacked x64 app folder to `release\win-unpacked\`. Copy it to `D:\AI Projects\AntigravitySpace-Portable\` and place `speech.exe`, its `.dll` files, `models\Irodori-TTS-1.3B-v5-F16.gguf`, and `voices\*.voice.gguf` inside `D:\AI Projects\AntigravitySpace-Portable\resources\speech-cpp\`. Double-click `AntigravitySpace.exe` to launch.
+`electron-builder` writes the unpacked x64 app folder to `release\win-unpacked\`, and `build-standalone-release.mjs` audits it for zero user data, splits the GGUF model below GitHub's 2 GiB release asset limit, packs the offline 3D library, and writes `SHA256SUMS.txt` plus `Assemble-AntigravitySpace.cmd`.
 
 ## Data storage and migration
 

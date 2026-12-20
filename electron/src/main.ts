@@ -503,6 +503,7 @@ async function createAppWindow(): Promise<void> {
 
   const gakumasExtraReadRoots = [
     join(dirname(process.execPath), 'gakumas-cache'),
+    join(process.resourcesPath, 'gakumas-cache'),
     ...(process.env.PORTABLE_EXECUTABLE_DIR?.trim()
       ? [join(process.env.PORTABLE_EXECUTABLE_DIR.trim(), 'gakumas-cache')]
       : []),

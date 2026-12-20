@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
-const defaultSource =
-  'C:/Users/Administrator/.gemini/antigravity/brain/8a2159e1-25a0-422d-8382-ecd1440a72b6/scratch/gakumas-player';
-const srcArg = process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : defaultSource;
+const srcArg =
+  (process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : '') ||
+  (process.env.GAKUMAS_PLAYER_DIR ?? '').trim();
+if (!srcArg) {
+  console.error('Usage: node scripts/sync-gakumas-slice.mjs <path-to-Gakumas-Player> (or set GAKUMAS_PLAYER_DIR)');
+  process.exit(1);
+}
 const srcRoot = resolve(srcArg);
 const destRoot = resolve(repoRoot, 'third_party/gakumas-stage');
 

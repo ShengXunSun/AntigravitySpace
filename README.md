@@ -58,7 +58,7 @@ See [docs/migration.md](docs/migration.md) for the exact local data layout and i
 
 This repository is intended to stay **private** for personal use.
 
-- Root application code is licensed under `MIT` (see [LICENSE](LICENSE)).
+- Root application code is licensed under `MIT + NO CLAUDE License (MITNC-1.0)` (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`, see [LICENSE](LICENSE)).
 - `server/src/companion/` adapts selected helpers from [Tavern-In-AGY](https://github.com/FACK-ANTHROPEEC/Tavern-In-AGY) under `Apache-2.0`.
 - `third_party/gakumas-stage/` vendors a trimmed slice of [Gakumas-Player](https://github.com/a1415102876-alt/Gakumas-Player) under `GPL-3.0-only` (see `third_party/gakumas-stage/LICENSE`), plus Three.js r152 under `MIT`.
 - The optional bundled [speech.cpp](https://github.com/nyosegawa/speech.cpp) runtime and [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) v5 weights are licensed under `MIT` (kept outside Git).

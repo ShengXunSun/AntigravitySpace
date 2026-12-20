@@ -2,7 +2,7 @@
   "name": "antigravity-space",
   "version": "2.5.0",
   "author": "ShengXunSun",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "description": "Standalone dual-channel desktop companion and daily planner powered by agy acp and Irodori-TTS.",
   "type": "module",

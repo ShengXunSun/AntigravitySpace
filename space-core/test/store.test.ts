@@ -253,4 +253,86 @@ describe('SpaceStore', () => {
     });
     expect(reopened.goals).toEqual([]);
   });
+
+  it('reads multi-day range snapshots up to 42 days and rejects inverted or oversized ranges', async () => {
+    const store = new SpaceStore(tempRoot);
+    await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+    await store.mutate({
+      kind: 'upsert_block',
+      date: '2026-12-21',
+      block: { id: 'b-mon', startTime: '09:00', endTime: '10:00', title: 'Monday kickoff' },
+    });
+    await store.mutate({
+      kind: 'upsert_block',
+      date: '2026-12-23',
+      block: { id: 'b-wed', startTime: '14:00', endTime: '15:00', title: 'Midweek sync' },
+    });
+
+    const week = await store.getRangeSnapshot({
+      startDate: '2026-12-21',
+      endDate: '2026-12-27',
+      now: new Date('2026-12-21T08:00:00.000Z'),
+    });
+    expect(week.startDate).toBe('2026-12-21');
+    expect(week.endDate).toBe('2026-12-27');
+    expect(week.days).toHaveLength(7);
+    expect(week.days[0]?.plan.blocks.map((b) => b.title)).toEqual(['Monday kickoff']);
+    expect(week.days[2]?.plan.blocks.map((b) => b.title)).toEqual(['Midweek sync']);
+    expect(week.days[6]?.plan.blocks).toEqual([]);
+
+    await expect(
+      store.getRangeSnapshot({ startDate: '2026-12-27', endDate: '2026-12-21' }),
+    ).rejects.toBeInstanceOf(SpaceDomainError);
+    await expect(
+      store.getRangeSnapshot({ startDate: '2026-11-01', endDate: '2026-12-31' }),
+    ).rejects.toBeInstanceOf(SpaceDomainError);
+  });
+
+  it('moves an existing time block atomically across dates via upsert_block targetDate while keeping id, status, and goalId', async () => {
+    const store = new SpaceStore(tempRoot);
+    await store.mutate({
+      kind: 'upsert_goal',
+      goal: { id: 'g-move', title: 'Ship multi-day planner', priority: 'high' },
+    });
+    await store.mutate({
+      kind: 'upsert_block',
+      date: '2026-12-21',
+      block: {
+        id: 'b-move',
+        startTime: '10:00',
+        endTime: '11:30',
+        title: 'Write release notes',
+        instruction: 'Draft changelog',
+        status: 'active',
+        goalId: 'g-move',
+      },
+    });
+
+    await store.mutate({
+      kind: 'upsert_block',
+      date: '2026-12-21',
+      targetDate: '2026-12-24',
+      block: {
+        id: 'b-move',
+        startTime: '15:00',
+        endTime: '16:30',
+        title: 'Write release notes',
+        instruction: 'Draft changelog',
+        goalId: 'g-move',
+      },
+    });
+
+    const range = await store.getRangeSnapshot({
+      startDate: '2026-12-21',
+      endDate: '2026-12-24',
+      now: new Date('2026-12-21T09:00:00.000Z'),
+    });
+    expect(range.days[0]?.plan.blocks).toEqual([]);
+    const moved = range.days[3]?.plan.blocks[0];
+    expect(moved).toBeDefined();
+    expect(moved?.id).toBe('b-move');
+    expect(moved?.status).toBe('active');
+    expect(moved?.goalId).toBe('g-move');
+    expect(moved?.startTime).toBe('15:00');
+  });
 });

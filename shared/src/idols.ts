@@ -4,8 +4,10 @@ import {
   CORE_COMPANION_CUES,
   CUE_FALLBACK_CHAIN,
   MOOD_TO_DEFAULT_CUES,
+  REACTION_CUE_POOLS,
   type AvatarClickZone,
   type CompanionCue,
+  type ReactionCueSituation,
 } from './cues.js';
 import type { AvatarMood } from './types.js';
 
@@ -521,6 +523,23 @@ export function sanitizeCueForIdol(
     }
   }
   return getMoodCuesForIdol(entry.idolId, mood)[0] ?? 'idle';
+}
+
+export function getSituationCuePoolForIdol(
+  idolId: string | null | undefined,
+  situation: ReactionCueSituation,
+  fallbackMood: AvatarMood = 'neutral',
+): CompanionCue[] {
+  const basePool = REACTION_CUE_POOLS[situation];
+  const allowed = idolId ? ALLOWED_CUE_SET_BY_ID.get(idolId) : undefined;
+  if (!allowed) return [...basePool];
+  const filtered = basePool.filter((cue) => allowed.has(cue));
+  if (filtered.length >= 2) return filtered;
+  const moodExtras = getMoodCuesForIdol(idolId, fallbackMood).filter(
+    (cue) => cue !== 'idle' && !filtered.includes(cue),
+  );
+  const combined = [...filtered, ...moodExtras];
+  return combined.length > 0 ? combined : ['henji', 'yes'];
 }
 
 const EXCITED_CUES = new Set<CompanionCue>([

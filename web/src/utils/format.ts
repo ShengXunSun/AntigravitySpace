@@ -176,6 +176,143 @@ export function shiftLocalDate(dateStr: string, deltaDays: number): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getLocalWeekdayFromDateStr(dateStr: string): number {
+  const year = Number(dateStr.slice(0, 4));
+  const month = Number(dateStr.slice(5, 7));
+  const day = Number(dateStr.slice(8, 10));
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+export function getWeekStartMonday(dateStr: string): string {
+  const weekday = getLocalWeekdayFromDateStr(dateStr); // 0=Sun..6=Sat
+  const offsetFromMonday = weekday === 0 ? -6 : 1 - weekday;
+  return shiftLocalDate(dateStr, offsetFromMonday);
+}
+
+export function getWeekDatesMonday(dateStr: string): string[] {
+  const monday = getWeekStartMonday(dateStr);
+  return Array.from({ length: 7 }, (_, i) => shiftLocalDate(monday, i));
+}
+
+export function getMonthGridDatesMonday(dateStr: string): {
+  readonly year: number;
+  readonly month: number;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly dates: readonly string[];
+} {
+  const year = Number(dateStr.slice(0, 4));
+  const month = Number(dateStr.slice(5, 7)); // 1..12
+  const firstOfMonth = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`;
+  const lastDayNum = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const lastOfMonth = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(lastDayNum).padStart(2, '0')}`;
+  const gridStart = getWeekStartMonday(firstOfMonth);
+  const lastWeekday = getLocalWeekdayFromDateStr(lastOfMonth);
+  const trailingDays = lastWeekday === 0 ? 0 : 7 - lastWeekday;
+  const gridEnd = shiftLocalDate(lastOfMonth, trailingDays);
+
+  const dates: string[] = [];
+  let cursor = gridStart;
+  while (cursor <= gridEnd && dates.length < 42) {
+    dates.push(cursor);
+    cursor = shiftLocalDate(cursor, 1);
+  }
+  return { year, month, startDate: gridStart, endDate: gridEnd, dates };
+}
+
+export function shiftLocalMonth(dateStr: string, deltaMonths: number): string {
+  const year = Number(dateStr.slice(0, 4));
+  const month = Number(dateStr.slice(5, 7));
+  const day = Number(dateStr.slice(8, 10));
+  const targetFirst = new Date(Date.UTC(year, month - 1 + deltaMonths, 1));
+  const targetYear = targetFirst.getUTCFullYear();
+  const targetMonth = targetFirst.getUTCMonth() + 1;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  const clampedDay = Math.min(day, maxDay);
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function setLocalYearMonth(dateStr: string, targetYear: number, targetMonth: number): string {
+  const day = Number(dateStr.slice(8, 10));
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  const clampedDay = Math.min(Math.max(1, day), maxDay);
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function formatMonthYearLabel(
+  year: number,
+  month: number,
+  lang: UiLanguage = 'en',
+): string {
+  if (lang === 'zh') {
+    return `${year}年${month}月`;
+  }
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(Date.UTC(year, month - 1, 1, 12)));
+}
+
+export function formatWeekRangeLabel(
+  startDate: string,
+  endDate: string,
+  lang: UiLanguage = 'en',
+): string {
+  const sy = Number(startDate.slice(0, 4));
+  const sm = Number(startDate.slice(5, 7));
+  const sd = Number(startDate.slice(8, 10));
+  const ey = Number(endDate.slice(0, 4));
+  const em = Number(endDate.slice(5, 7));
+  const ed = Number(endDate.slice(8, 10));
+  if (lang === 'zh') {
+    if (sy === ey && sm === em) {
+      return `${sy}年${sm}月${sd}日 – ${ed}日`;
+    }
+    if (sy === ey) {
+      return `${sm}月${sd}日 – ${em}月${ed}日`;
+    }
+    return `${sy}年${sm}月${sd}日 – ${ey}年${em}月${ed}日`;
+  }
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+  });
+  const startLabel = fmt.format(new Date(Date.UTC(sy, sm - 1, sd, 12)));
+  const endLabel = fmt.format(new Date(Date.UTC(ey, em - 1, ed, 12)));
+  return sy === ey ? `${startLabel} – ${endLabel}, ${sy}` : `${startLabel}, ${sy} – ${endLabel}, ${ey}`;
+}
+
+export function formatDayHeaderLabel(
+  dateStr: string,
+  todayDate: string,
+  lang: UiLanguage = 'en',
+): string {
+  const year = Number(dateStr.slice(0, 4));
+  const month = Number(dateStr.slice(5, 7));
+  const day = Number(dateStr.slice(8, 10));
+  const formatted = new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+  if (dateStr === todayDate) {
+    return lang === 'zh' ? `今天 · ${formatted}` : `Today · ${formatted}`;
+  }
+  if (dateStr === shiftLocalDate(todayDate, 1)) {
+    return lang === 'zh' ? `明天 · ${formatted}` : `Tomorrow · ${formatted}`;
+  }
+  if (dateStr === shiftLocalDate(todayDate, -1)) {
+    return lang === 'zh' ? `昨天 · ${formatted}` : `Yesterday · ${formatted}`;
+  }
+  return formatted;
+}
+
+export const MONDAY_WEEKDAY_HEADERS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+export const MONDAY_WEEKDAY_HEADERS_ZH = ['一', '二', '三', '四', '五', '六', '日'] as const;
+
 export function formatPlanDateLabel(
   dateStr: string,
   todayDate: string,

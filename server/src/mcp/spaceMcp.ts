@@ -20,6 +20,7 @@ import { formatSnapshotText } from '../space/summary.js';
 export const SPACE_DAILY_MCP_SERVER_NAME = 'space-daily';
 export const SPACE_DAILY_MCP_TOOLS = [
   'space_get_today',
+  'space_get_range',
   'space_set_goals',
   'space_upsert_goal',
   'space_set_goal_status',
@@ -46,6 +47,19 @@ const TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: { date: { type: 'string', description: 'Optional local date YYYY-MM-DD.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_get_range',
+    description: 'Read Daily Space schedules and synced calendar events across a multi-day range (up to 42 days, YYYY-MM-DD inclusive).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        startDate: { type: 'string', description: 'Start local date YYYY-MM-DD.' },
+        endDate: { type: 'string', description: 'End local date YYYY-MM-DD (at most 42 days from startDate).' },
+      },
+      required: ['startDate', 'endDate'],
       additionalProperties: false,
     },
   },
@@ -150,11 +164,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'space_upsert_time_block',
-    description: 'Create or update a time-blocked task with startTime/endTime (HH:mm 24-hour) and optional step-by-step instruction.',
+    description: 'Create or update a time-blocked task with startTime/endTime (HH:mm 24-hour), optional instruction, and optional targetDate (YYYY-MM-DD) to move an existing block to another day.',
     inputSchema: {
       type: 'object',
       properties: {
         date: { type: 'string' },
+        targetDate: { type: 'string', description: 'Optional destination YYYY-MM-DD when moving an existing block to another date.' },
         block: {
           type: 'object',
           properties: {
@@ -487,10 +502,52 @@ export function createSpaceMcpHandler(
           snapshot = await options.space.mutate({ kind: 'toggle_goal', date, goalId, done }, date);
           break;
         }
+        case 'space_get_range': {
+          const startDate = LocalDateSchema.parse(args.startDate);
+          const endDate = LocalDateSchema.parse(args.endDate);
+          const range = await options.space.getRangeSnapshot(startDate, endDate);
+          const lines = [
+            `Daily Space Range (${range.startDate} to ${range.endDate}, today is ${range.todayDate}, ${range.timezone}):`,
+          ];
+          for (const day of range.days) {
+            if (day.plan.blocks.length === 0 && day.plan.calendarEvents.length === 0) continue;
+            lines.push(`\n${day.date}${day.date === range.todayDate ? ' (today)' : ''}:`);
+            for (const b of day.plan.blocks) {
+              lines.push(`  [Block ${b.status}] ${b.startTime}-${b.endTime} ${b.title} (id=${b.id})`);
+            }
+            for (const ev of day.plan.calendarEvents) {
+              lines.push(`  [Calendar] ${ev.allDay ? 'All day' : ev.startIso} ${ev.summary}`);
+            }
+          }
+          if (lines.length === 1) {
+            lines.push('No scheduled blocks or synced calendar events in this date range.');
+          }
+          sendRpcJson(
+            res,
+            200,
+            {
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                content: [{ type: 'text', text: lines.join('\n') }],
+                structuredContent: range,
+              },
+            },
+            sessionId,
+          );
+          return;
+        }
         case 'space_upsert_time_block': {
           const date = await resolveDate(args.date);
+          const targetDate =
+            typeof args.targetDate === 'string' && args.targetDate.trim()
+              ? LocalDateSchema.parse(args.targetDate)
+              : undefined;
           const block = TimeBlockDraftSchema.parse(args.block);
-          snapshot = await options.space.mutate({ kind: 'upsert_block', date, block }, date);
+          snapshot = await options.space.mutate(
+            { kind: 'upsert_block', date, ...(targetDate ? { targetDate } : {}), block },
+            targetDate ?? date,
+          );
           break;
         }
         case 'space_delete_time_block': {

@@ -3,20 +3,17 @@ import type { AutomationJob, ReminderSettings } from '@antigravity-space/shared'
 import type {
   GeocodedCity,
   SpaceMutation,
+  SpaceRangeDay,
   SpaceSnapshot,
   WidgetId,
 } from '@daily-space/core/browser';
 import { useI18n } from '../../i18n/index.js';
-import { formatPlanDateLabel, shiftLocalDate } from '../../utils/format.js';
+import { formatDayHeaderLabel } from '../../utils/format.js';
 import { CalendarCard } from '../space/CalendarCard.js';
 import { ClockNowCard } from '../space/ClockNowCard.js';
 import { CustomizeDrawer } from '../space/CustomizeDrawer.js';
 import { GoalsCard } from '../space/GoalsCard.js';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  SlidersIcon,
-} from '../space/Icons.js';
+import { SlidersIcon } from '../space/Icons.js';
 import { NewsCard } from '../space/NewsCard.js';
 import { RemindersCard, formatReminderSummary } from '../space/RemindersCard.js';
 import { ScheduleCard } from '../space/ScheduleCard.js';
@@ -24,6 +21,10 @@ import { WeatherCard } from '../space/WeatherCard.js';
 
 export interface GridModeViewProps {
   readonly snapshot: SpaceSnapshot | null;
+  readonly todaySpaceDay?: SpaceRangeDay | null;
+  readonly spaceDaysByDate?: Readonly<Record<string, SpaceRangeDay>>;
+  readonly scheduleDate?: string;
+  readonly calendarDate?: string;
   readonly hasLegacyData: boolean;
   readonly importMessage: string | null;
   readonly weatherLoading: boolean;
@@ -39,18 +40,26 @@ export interface GridModeViewProps {
   readonly onSaveReminderSettings?: (patch: Partial<ReminderSettings>) => void;
   readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
   readonly onSendTestReminder?: () => void;
-  readonly onMutate: (mutation: SpaceMutation) => Promise<boolean>;
+  readonly onSelectScheduleDate?: (date: string) => void;
+  readonly onSelectCalendarDate?: (date: string) => void;
+  readonly onLoadRange?: (startDate: string, endDate: string) => void;
+  readonly onMutate: (mutation: SpaceMutation, snapshotDate?: string) => Promise<boolean>;
   readonly onRefreshWeather: (force: boolean) => Promise<void>;
   readonly onRefreshNews: (force: boolean) => Promise<void>;
   readonly onGeocodeCity: (query: string) => Promise<readonly GeocodedCity[]>;
-  readonly onSyncCalendar: () => void;
-  readonly onLoadDate: (date?: string) => void;
+  readonly onSyncCalendar: (date?: string) => void;
+  readonly onSyncCalendarRange?: (startDate: string, endDate: string) => void;
+  readonly onLoadDate?: (date?: string) => void;
   readonly onImportLegacy: () => void;
   readonly onOpenLink: (url: string) => Promise<void>;
 }
 
 export function GridModeView({
   snapshot,
+  todaySpaceDay,
+  spaceDaysByDate,
+  scheduleDate,
+  calendarDate,
   hasLegacyData,
   importMessage,
   weatherLoading,
@@ -66,17 +75,22 @@ export function GridModeView({
   onSaveReminderSettings,
   onSetReminderMuted,
   onSendTestReminder,
+  onSelectScheduleDate,
+  onSelectCalendarDate,
+  onLoadRange,
   onMutate,
   onRefreshWeather,
   onRefreshNews,
   onGeocodeCity,
   onSyncCalendar,
-  onLoadDate,
+  onSyncCalendarRange,
   onImportLegacy,
   onOpenLink,
 }: GridModeViewProps) {
   const { lang, pick } = useI18n();
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [localScheduleDate, setLocalScheduleDate] = useState<string | null>(null);
+  const [localCalendarDate, setLocalCalendarDate] = useState<string | null>(null);
 
   const visibleWidgets = useMemo(() => {
     if (!snapshot) return [];
@@ -99,14 +113,39 @@ export function GridModeView({
     );
   }
 
+  const todayDate = snapshot.todayDate;
+  const effectiveScheduleDate = scheduleDate ?? localScheduleDate ?? todayDate;
+  const effectiveCalendarDate = calendarDate ?? localCalendarDate ?? todayDate;
+  const handleSelectScheduleDate = onSelectScheduleDate ?? setLocalScheduleDate;
+  const handleSelectCalendarDate = onSelectCalendarDate ?? setLocalCalendarDate;
+
+  const todayDay: SpaceRangeDay =
+    todaySpaceDay ??
+    spaceDaysByDate?.[todayDate] ??
+    (snapshot.date === todayDate
+      ? { date: snapshot.date, plan: snapshot.plan, conflicts: snapshot.conflicts }
+      : { date: todayDate, plan: snapshot.plan, conflicts: snapshot.conflicts });
+
+  const scheduleDay =
+    spaceDaysByDate?.[effectiveScheduleDate] ??
+    (snapshot.date === effectiveScheduleDate
+      ? { date: snapshot.date, plan: snapshot.plan, conflicts: snapshot.conflicts }
+      : null);
+
+  const calendarDay =
+    spaceDaysByDate?.[effectiveCalendarDate] ??
+    (snapshot.date === effectiveCalendarDate
+      ? { date: snapshot.date, plan: snapshot.plan, conflicts: snapshot.conflicts }
+      : null);
+
   const renderWidget = (id: WidgetId) => {
     switch (id) {
       case 'clock_now':
         return (
           <ClockNowCard
-            plan={snapshot.plan}
+            plan={todayDay.plan}
             settings={snapshot.settings}
-            todayDate={snapshot.todayDate}
+            todayDate={todayDate}
           />
         );
       case 'weather':
@@ -124,9 +163,9 @@ export function GridModeView({
       case 'goals':
         return (
           <GoalsCard
-            date={snapshot.date}
+            date={todayDate}
             goals={snapshot.goals ?? snapshot.plan.goals}
-            blocks={snapshot.plan.blocks}
+            blocks={todayDay.plan.blocks}
             onMutate={onMutate}
             onCarryOver={handleCarryOver}
           />
@@ -134,10 +173,12 @@ export function GridModeView({
       case 'schedule':
         return (
           <ScheduleCard
-            date={snapshot.date}
-            blocks={snapshot.plan.blocks}
+            date={effectiveScheduleDate}
+            todayDate={todayDate}
+            blocks={scheduleDay?.plan.blocks ?? []}
             goals={snapshot.goals ?? snapshot.plan.goals}
-            conflicts={snapshot.conflicts}
+            conflicts={scheduleDay?.conflicts ?? []}
+            daysByDate={spaceDaysByDate}
             defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
             reminderSummary={
               reminderSettings
@@ -147,6 +188,8 @@ export function GridModeView({
                 : undefined
             }
             mutedReminderKeys={mutedReminderKeys}
+            onSelectDate={handleSelectScheduleDate}
+            onLoadRange={onLoadRange}
             onSetReminderMuted={onSetReminderMuted}
             onMutate={onMutate}
           />
@@ -154,26 +197,31 @@ export function GridModeView({
       case 'calendar':
         return (
           <CalendarCard
-            date={snapshot.date}
-            events={snapshot.plan.calendarEvents}
-            syncedAt={snapshot.plan.calendarSyncedAt}
+            date={effectiveCalendarDate}
+            todayDate={todayDate}
+            events={calendarDay?.plan.calendarEvents ?? []}
+            syncedAt={calendarDay?.plan.calendarSyncedAt ?? null}
             timezone={snapshot.settings.timezone}
-            conflicts={snapshot.conflicts}
-            blocks={snapshot.plan.blocks}
+            conflicts={calendarDay?.conflicts ?? []}
+            blocks={calendarDay?.plan.blocks ?? []}
+            daysByDate={spaceDaysByDate}
             canSendMessage={canSyncCalendar}
             mutedReminderKeys={mutedReminderKeys}
+            onSelectDate={handleSelectCalendarDate}
+            onLoadRange={onLoadRange}
             onSetReminderMuted={onSetReminderMuted}
             onOpenLink={onOpenLink}
             onSyncCalendar={onSyncCalendar}
+            onSyncCalendarRange={onSyncCalendarRange}
           />
         );
       case 'reminders':
         return reminderSettings && onSaveReminderSettings && onSetReminderMuted && onSendTestReminder ? (
           <RemindersCard
-            date={snapshot.date}
+            date={todayDate}
             timezone={snapshot.settings.timezone}
-            blocks={snapshot.plan.blocks}
-            events={snapshot.plan.calendarEvents}
+            blocks={todayDay.plan.blocks}
+            events={todayDay.plan.calendarEvents}
             automations={automations ?? []}
             settings={reminderSettings}
             mutedKeys={mutedReminderKeys ?? []}
@@ -213,31 +261,9 @@ export function GridModeView({
               <span className="ds-saving-indicator">{snapshot.activeProfile.name}</span>
             </div>
             <div className="ds-header-controls">
-              <div className="ds-date-nav">
-                <button
-                  type="button"
-                  className="ds-icon-btn"
-                  aria-label={pick('Previous day', '前一天')}
-                  onClick={() => onLoadDate(shiftLocalDate(snapshot.date, -1))}
-                >
-                  <ChevronLeftIcon size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`ds-date-btn ${snapshot.date === snapshot.todayDate ? 'is-today' : ''}`}
-                  onClick={() => onLoadDate(snapshot.todayDate)}
-                >
-                  {formatPlanDateLabel(snapshot.date, snapshot.todayDate, lang)}
-                </button>
-                <button
-                  type="button"
-                  className="ds-icon-btn"
-                  aria-label={pick('Next day', '后一天')}
-                  onClick={() => onLoadDate(shiftLocalDate(snapshot.date, 1))}
-                >
-                  <ChevronRightIcon size={15} />
-                </button>
-              </div>
+              <span className="ds-pill ds-pill--muted ds-tabular">
+                {formatDayHeaderLabel(todayDate, todayDate, lang)}
+              </span>
               <button
                 type="button"
                 className="ds-btn"

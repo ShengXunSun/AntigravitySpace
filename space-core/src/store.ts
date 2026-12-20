@@ -12,12 +12,15 @@ import {
   createDefaultState,
   type SpaceCacheState,
   type SpaceMutation,
+  type SpaceRangeDay,
+  type SpaceRangeSnapshot,
   type SpaceSnapshot,
   type SpaceStoreState,
 } from './schema.js';
 import {
   applyMutation,
   detectConflicts,
+  enumerateLocalDates,
   formatLocalDate,
   formatLocalHHmm,
   getOrCreateDayPlan,
@@ -127,6 +130,13 @@ async function readAndParseState(filePath: string): Promise<ReadStateResult> {
 
 export interface GetSnapshotParams {
   readonly date?: string;
+  readonly now?: Date;
+  readonly readOnly?: boolean;
+}
+
+export interface GetRangeSnapshotParams {
+  readonly startDate: string;
+  readonly endDate: string;
   readonly now?: Date;
   readonly readOnly?: boolean;
 }
@@ -318,6 +328,35 @@ export class SpaceStore {
       weather: cache.weather,
       headlines: cache.news.headlines,
       newsFetchedAt: cache.news.fetchedAt,
+    };
+  }
+
+  async getRangeSnapshot(params: GetRangeSnapshotParams): Promise<SpaceRangeSnapshot> {
+    const now = params.now ?? new Date();
+    const startDate = LocalDateSchema.parse(params.startDate);
+    const endDate = LocalDateSchema.parse(params.endDate);
+    const dates = enumerateLocalDates(startDate, endDate, 42);
+    const state = params.readOnly ? await this.readStateReadOnly() : await this.loadState();
+    const todayDate = formatLocalDate(now, state.settings.timezone);
+
+    const days: SpaceRangeDay[] = dates.map((date) => {
+      const plan = getOrCreateDayPlan(state, date);
+      const conflicts = detectConflicts(
+        plan.blocks,
+        plan.calendarEvents,
+        date,
+        state.settings.timezone,
+      );
+      return { date, plan, conflicts };
+    });
+
+    return {
+      generatedAt: now.toISOString(),
+      startDate,
+      endDate,
+      todayDate,
+      timezone: state.settings.timezone,
+      days,
     };
   }
 }

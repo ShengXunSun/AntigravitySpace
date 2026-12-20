@@ -522,4 +522,58 @@ describe('Persistent goals, MCP tools, and goal celebration reactions', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('rotates cues across 3 consecutive goal completions for both template and repeated-cue LLM output', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-greact-variety-'));
+    try {
+      const snap = await buildSampleGoalSnapshot(dir);
+      const ctx = buildGoalReactionContext({
+        snapshot: snap,
+        goalId: 'g-main',
+        previousStatus: 'active',
+        action: 'goal_done',
+        now: new Date('2026-12-19T15:00:00Z'),
+      })!;
+
+      for (const idolId of ['fktn', 'atbm'] as const) {
+        const card = createDefaultIdolCard(idolId);
+        const allowed = new Set<string>(getAllowedCuesForIdol(idolId));
+        const recent: string[] = [];
+        const picked: string[] = [];
+        for (let i = 0; i < 3; i += 1) {
+          const tpl = buildTemplateGoalReaction(ctx, card, 'en', recent);
+          expect(allowed.has(tpl.cue)).toBe(true);
+          picked.push(tpl.cue);
+          recent.push(tpl.cue);
+        }
+        expect(new Set(picked).size, `${idolId} template goal_done variety`).toBe(3);
+
+        // Even if the LLM outputs [cue:clap] 3 times in a row, post-parse diversification rotates cues.
+        const llmRecent: string[] = [];
+        const llmPicked: string[] = [];
+        const repeatRunner: BackgroundPromptRunner = {
+          runSerializedBackgroundPrompt: async () => ({
+            output:
+              '[mood:happy]\n[cue:clap]\n[SPEAK][excited] プロデューサー、目標達成おめでとう！やったね！[/SPEAK]\n[SUBTITLE]Congrats プロデューサー![/SUBTITLE]',
+            sessionId: 'bg-rep',
+            model: 'gemini-test',
+          }),
+        };
+        for (let i = 0; i < 3; i += 1) {
+          const res = await generateGoalReaction({
+            context: ctx,
+            card,
+            recentCues: llmRecent,
+            client: repeatRunner,
+          });
+          expect(allowed.has(res.cue)).toBe(true);
+          llmPicked.push(res.cue);
+          llmRecent.push(res.cue);
+        }
+        expect(new Set(llmPicked).size, `${idolId} LLM goal_done variety`).toBe(3);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

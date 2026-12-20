@@ -7,6 +7,8 @@ import {
   CUE_LABELS,
   CharacterProfileSchema,
   IDOL_ROSTER,
+  REACTION_CUE_POOLS,
+  diversifyCueChoice,
   getAllowedCuesForIdol,
   getClickZoneCuesForIdol,
   getEmotionSuffixForTurn,
@@ -15,12 +17,14 @@ import {
   getIdolByVoiceId,
   getIdolVoiceBase,
   getMoodCuesForIdol,
+  getSituationCuePoolForIdol,
   getVoicesForBase,
   resolveConfiguredVoiceForRequest,
   resolveVoiceForEmotion,
   resolveVoiceVariant,
   sanitizeCueForIdol,
   type AvatarMood,
+  type ReactionCueSituation,
 } from '../src/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -127,6 +131,28 @@ describe('per-character motion rules', () => {
     expect(getClickZoneCuesForIdol('fktn', 'body')).toContain('piece');
     // Unknown/custom card keeps requested cue.
     expect(sanitizeCueForIdol('custom-idol', 'piece', 'happy')).toBe('piece');
+  });
+
+  it('builds non-empty in-character situation cue pools for all 16 idols and diversifies repeated cues', () => {
+    const situations = Object.keys(REACTION_CUE_POOLS) as ReactionCueSituation[];
+    expect(situations.length).toBeGreaterThanOrEqual(8);
+    for (const entry of IDOL_ROSTER) {
+      const allowed = new Set(entry.allowedCues);
+      for (const situation of situations) {
+        const pool = getSituationCuePoolForIdol(entry.idolId, situation, 'neutral');
+        expect(pool.length, `${entry.idolId} ${situation}`).toBeGreaterThanOrEqual(2);
+        for (const cue of pool) {
+          expect(allowed.has(cue), `${entry.idolId} ${situation} ${cue}`).toBe(true);
+        }
+      }
+    }
+
+    // Back-to-back repeated cue gets diversified to another allowed cue in the pool.
+    const fktnGoalPool = getSituationCuePoolForIdol('fktn', 'goal_done', 'happy');
+    const c1 = diversifyCueChoice('clap', fktnGoalPool, [], () => 0);
+    const c2 = diversifyCueChoice('clap', fktnGoalPool, [c1], () => 0);
+    const c3 = diversifyCueChoice('clap', fktnGoalPool, [c1, c2], () => 0);
+    expect(new Set([c1, c2, c3]).size).toBe(3);
   });
 });
 

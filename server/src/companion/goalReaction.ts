@@ -11,7 +11,9 @@ import {
 } from '@daily-space/core';
 import {
   CompanionReplyStreamParser,
+  diversifyCueChoice,
   getAllowedCuesForIdol,
+  getSituationCuePoolForIdol,
   hasJapaneseText,
   sanitizeCueForIdol,
   splitSpokenChunks,
@@ -21,6 +23,7 @@ import {
   type CompanionCue,
   type GoalReactionAction,
   type MemoryEntry,
+  type ReactionCueSituation,
   type UserPersona,
 } from '@antigravity-space/shared';
 import { STYLE_CAPTION_BY_MOOD } from '../acp/prompts.js';
@@ -78,6 +81,7 @@ export interface GenerateGoalReactionParams {
   readonly persona?: Pick<UserPersona, 'name' | 'description'>;
   readonly pinnedMemories?: readonly MemoryEntry[];
   readonly subtitleLanguage?: 'en' | 'zh';
+  readonly recentCues?: readonly CompanionCue[];
   readonly model?: string;
   readonly client?: BackgroundPromptRunner | null;
   readonly onSessionCreated?: (sessionId: string) => void;
@@ -596,10 +600,19 @@ const IDOL_GOAL_TEMPLATES: Readonly<Record<string, IdolGoalReactionTemplate>> = 
   },
 };
 
+function resolveGoalCueSituation(context: GoalReactionContext): ReactionCueSituation {
+  if (context.goal.action === 'goal_future') return 'goal_future';
+  if (context.counts.allActiveCleared || context.goal.priority === 'high') {
+    return 'goal_done_major';
+  }
+  return 'goal_done';
+}
+
 export function buildTemplateGoalReaction(
   context: GoalReactionContext,
   card: Pick<CharacterProfile, 'id' | 'name' | 'idolId'>,
   subtitleLanguage: 'en' | 'zh' = 'en',
+  recentCues: readonly CompanionCue[] = [],
 ): GoalReactionResult {
   const entry = resolveIdolForCard(card);
   const idolId = entry?.idolId ?? null;
@@ -613,6 +626,7 @@ export function buildTemplateGoalReaction(
   };
   const subtitle = formatGoalSubtitle(addr, context, subtitleLanguage);
   const tpl = idolId ? IDOL_GOAL_TEMPLATES[idolId] : undefined;
+  const situation = resolveGoalCueSituation(context);
 
   if (tpl) {
     const isDone = context.goal.action === 'goal_done';
@@ -620,13 +634,16 @@ export function buildTemplateGoalReaction(
     const mood = isDone ? tpl.doneMood : tpl.futureMood;
     const rawCue = isDone ? tpl.doneCue : tpl.futureCue;
     const styleCaption = isDone ? tpl.doneStyle : tpl.futureStyle;
+    const sanitized = sanitizeCueForIdol(idolId, rawCue, mood);
+    const pool = getSituationCuePoolForIdol(idolId, situation, mood);
+    const cue = diversifyCueChoice(sanitized, pool, recentCues);
     return {
       spokenText,
       spokenChunks: splitSpokenChunks(spokenText),
       subtitle,
       styleCaption,
       mood,
-      cue: sanitizeCueForIdol(idolId, rawCue, mood),
+      cue,
       via: 'template',
     };
   }
@@ -637,13 +654,16 @@ export function buildTemplateGoalReaction(
     : `[warm, gentle] ${addr}、${jpGoal}は未来の目標として残しておきますね。準備ができたらまた一緒に進めましょう。`;
   const mood: AvatarMood = isDone ? 'happy' : 'neutral';
   const rawCue: CompanionCue = isDone ? 'clap' : 'anshin';
+  const sanitized = sanitizeCueForIdol(idolId, rawCue, mood);
+  const pool = getSituationCuePoolForIdol(idolId, situation, mood);
+  const cue = diversifyCueChoice(sanitized, pool, recentCues);
   return {
     spokenText,
     spokenChunks: splitSpokenChunks(spokenText),
     subtitle,
     styleCaption: STYLE_CAPTION_BY_MOOD[mood] || STYLE_CAPTION_BY_MOOD.neutral,
     mood,
-    cue: sanitizeCueForIdol(idolId, rawCue, mood),
+    cue,
     via: 'template',
   };
 }
@@ -657,12 +677,23 @@ export function buildGoalReactionPrompt(params: {
   readonly persona?: Pick<UserPersona, 'name' | 'description'>;
   readonly pinnedMemories?: readonly MemoryEntry[];
   readonly subtitleLanguage: 'en' | 'zh';
+  readonly recentCues?: readonly CompanionCue[];
 }): string {
-  const { context, card, persona, pinnedMemories, subtitleLanguage } = params;
+  const { context, card, persona, pinnedMemories, subtitleLanguage, recentCues = [] } = params;
   const entry = resolveIdolForCard(card);
   const idolId = entry?.idolId ?? null;
   const addr = entry?.userAddress ?? 'プロデューサー';
   const allowedCues = getAllowedCuesForIdol(idolId);
+  const situation = resolveGoalCueSituation(context);
+  const situationPool = getSituationCuePoolForIdol(
+    idolId,
+    situation,
+    context.goal.action === 'goal_done' ? 'happy' : 'neutral',
+  );
+  const recentLine =
+    recentCues.length > 0
+      ? `Motion variety: best fitting gestures for this moment are [${situationPool.join(', ')}]. Recently played motions to avoid repeating: [${recentCues.slice(-3).join(', ')}]. Choose a fresh gesture that fits both the character and this exact moment.`
+      : `Motion guidance: best fitting gestures for this moment are [${situationPool.join(', ')}].`;
   const asciiException = /[A-Za-z]/.test(addr) ? ` The exact title ${addr} is permitted.` : '';
   const speechHint = card.postHistoryInstructions?.trim() || card.personality?.trim() || '';
   const secondPersonRule = entry?.secondPerson
@@ -717,6 +748,7 @@ export function buildGoalReactionPrompt(params: {
     'Return ONLY these markers in order:',
     '[mood:neutral|happy|thinking|surprised|apologetic]',
     `[cue:${allowedCues.join('|')}]`,
+    recentLine,
     '[style:one short Japanese sentence describing emotion, pace, and energy, under 100 chars]',
     `[SPEAK]Strictly natural Japanese (日本語) for voice synthesis. Start with one plain-English delivery tag in square brackets (for example [excited, energetic], [cheerful, animated], [warm, gentle], [soft, gentle], or [calm, thoughtful]). Address the user strictly as ${addr}.${asciiException} ${secondPersonRule} Adapt any English or Chinese goal or event title naturally into spoken Japanese or katakana (never leave raw English words outside the bracket tag).[/SPEAK]`,
     `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching [SPEAK], keeping exact original goal and event titles.[/SUBTITLE]`,
@@ -729,7 +761,8 @@ export async function generateGoalReaction(
   params: GenerateGoalReactionParams,
 ): Promise<GoalReactionResult> {
   const subtitleLanguage = params.subtitleLanguage ?? 'en';
-  const fallback = buildTemplateGoalReaction(params.context, params.card, subtitleLanguage);
+  const recentCues = params.recentCues ?? [];
+  const fallback = buildTemplateGoalReaction(params.context, params.card, subtitleLanguage, recentCues);
   if (!params.client) {
     return fallback;
   }
@@ -737,6 +770,7 @@ export async function generateGoalReaction(
   const entry = resolveIdolForCard(params.card);
   const idolId = entry?.idolId ?? null;
   const addr = entry?.userAddress ?? 'プロデューサー';
+  const situation = resolveGoalCueSituation(params.context);
   const timeoutMs = Math.max(
     1_000,
     Math.min(20_000, Math.trunc(params.timeoutMs ?? DEFAULT_GOAL_REACTION_TIMEOUT_MS)),
@@ -747,6 +781,7 @@ export async function generateGoalReaction(
     persona: params.persona,
     pinnedMemories: params.pinnedMemories,
     subtitleLanguage,
+    recentCues,
   });
 
   try {
@@ -775,7 +810,9 @@ export async function generateGoalReaction(
     }
 
     const mood = parsed.mood;
-    const cue = sanitizeCueForIdol(idolId, parsed.cue ?? fallback.cue, mood);
+    const sanitizedCue = sanitizeCueForIdol(idolId, parsed.cue ?? fallback.cue, mood);
+    const situationPool = getSituationCuePoolForIdol(idolId, situation, mood);
+    const cue = diversifyCueChoice(sanitizedCue, situationPool, recentCues);
     const subtitle = parsed.displayText.trim() || fallback.subtitle;
     const styleCaption = parsed.styleCaption?.trim() || fallback.styleCaption;
 

@@ -331,6 +331,21 @@ export const SpaceSnapshotSchema = z.object({
   newsFetchedAt: IsoTimestampSchema.nullable(),
 });
 
+export const SpaceRangeDaySchema = z.object({
+  date: LocalDateSchema,
+  plan: DailyPlanSchema,
+  conflicts: z.array(BlockConflictSchema),
+});
+
+export const SpaceRangeSnapshotSchema = z.object({
+  generatedAt: IsoTimestampSchema,
+  startDate: LocalDateSchema,
+  endDate: LocalDateSchema,
+  todayDate: LocalDateSchema,
+  timezone: TimezoneSchema,
+  days: z.array(SpaceRangeDaySchema).max(42),
+});
+
 export const GoalDraftSchema = z.object({
   id: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).max(200),
@@ -418,6 +433,7 @@ export const SpaceMutationSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('upsert_block'),
     date: LocalDateSchema,
+    targetDate: LocalDateSchema.optional(),
     block: TimeBlockDraftSchema,
   }),
   z.object({
@@ -508,6 +524,8 @@ export type SpaceCacheState = z.infer<typeof SpaceCacheStateSchema>;
 export type BlockConflict = z.infer<typeof BlockConflictSchema>;
 export type NowAndNext = z.infer<typeof NowAndNextSchema>;
 export type SpaceSnapshot = z.infer<typeof SpaceSnapshotSchema>;
+export type SpaceRangeDay = z.infer<typeof SpaceRangeDaySchema>;
+export type SpaceRangeSnapshot = z.infer<typeof SpaceRangeSnapshotSchema>;
 export type GoalDraft = z.infer<typeof GoalDraftSchema>;
 export type TimeBlockDraft = z.infer<typeof TimeBlockDraftSchema>;
 export type CalendarEventInput = z.infer<typeof CalendarEventInputSchema>;

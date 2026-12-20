@@ -9,8 +9,10 @@ try {
 
 import * as THREE from 'three';
 import { loadResourceLibrary } from './asset-runtime.js?v=20261202-profile-bytes';
+import { motionAvailability } from './library-client.js?v=20261017-browser-cache-v1';
 import { outfitGroup } from './outfit-library.js?v=20261123-outfits';
 import { LivePortraitRuntime } from './live-portrait.js';
+import { parsePortraitCue, portraitPerformanceCandidates } from './portrait-cues.js?v=20261212-seated-posture-v1';
 import { SCENE_IDOLS } from './scene-protocol.js?v=20261111-hkne-motions-v1';
 
 const PARENT_ORIGIN = window.location.origin;
@@ -65,6 +67,49 @@ let resizeRaf = 0;
 let cachedBones = null;
 let lastHoverCheckMs = 0;
 let pointerDownPos = null;
+// Remember recently played body clips per (idolId:cue) across idle returns so multi-clip cues rotate.
+const recentBodyClipsByCue = new Map();
+const MAX_RECENT_CLIPS_PER_CUE = 4;
+
+function pickFreshPerformanceForCue(speakerToken, safeCue, idolId) {
+  if (!runtime?.ready || safeCue === 'idle' || typeof runtime.catalogItems !== 'function') {
+    return null;
+  }
+  try {
+    const parsed = parsePortraitCue(speakerToken, 'dialogue', idolId);
+    if (!parsed) return null;
+    const rawCatalog = runtime.catalogItems({
+      anyCharacter: parsed.mode === 'file' || Boolean(parsed.faceFile),
+    });
+    const readyCatalog = runtime.indexByPack
+      ? rawCatalog.filter((item) => motionAvailability(item, runtime.indexByPack).ready)
+      : rawCatalog;
+    const candidates = portraitPerformanceCandidates(parsed, readyCatalog, idolId).filter(
+      (item) => item && item.body,
+    );
+    if (candidates.length <= 1) return candidates[0] || null;
+
+    const historyKey = `${idolId}:${safeCue}`;
+    const history = recentBodyClipsByCue.get(historyKey) || [];
+    let pool = candidates;
+    for (let keep = Math.min(history.length, MAX_RECENT_CLIPS_PER_CUE); keep >= 1; keep -= 1) {
+      const blocked = new Set(history.slice(-keep));
+      const fresh = candidates.filter((item) => !blocked.has(String(item.body || '')));
+      if (fresh.length > 0) {
+        pool = fresh;
+        break;
+      }
+    }
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || candidates[0];
+    if (chosen?.body) {
+      const nextHistory = [...history, String(chosen.body)].slice(-MAX_RECENT_CLIPS_PER_CUE);
+      recentBodyClipsByCue.set(historyKey, nextHistory);
+    }
+    return chosen;
+  } catch {
+    return null;
+  }
+}
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -288,16 +333,28 @@ async function playCue(cue, returnToIdle = true) {
   const seq = cueSeq;
   clearIdleTimers();
 
-  const sceneName = IDOL_TO_SCENE_NAME[runtime.idolId || currentIdolId] || '';
+  const idolId = runtime.idolId || currentIdolId || 'fktn';
+  const sceneName = IDOL_TO_SCENE_NAME[idolId] || '';
   let played = false;
   if (sceneName) {
+    const speakerToken = `${sceneName}(__beat-paired__${safeCue})`;
+    const chosen = pickFreshPerformanceForCue(speakerToken, safeCue, idolId);
+    const hadPlannedMap = Boolean(runtime.plannedPerformances instanceof Map);
     try {
-      played = await runtime.playSpeakerCue(`${sceneName}(__beat-paired__${safeCue})`, {
+      if (chosen) {
+        if (!hadPlannedMap) runtime.plannedPerformances = new Map();
+        runtime.plannedPerformances.set(speakerToken, chosen);
+      }
+      played = await runtime.playSpeakerCue(speakerToken, {
         slideType: 'dialogue',
         isCurrent: () => seq === cueSeq && !disposed,
       });
     } catch {
       played = false;
+    } finally {
+      if (chosen && runtime?.plannedPerformances instanceof Map) {
+        runtime.plannedPerformances.delete(speakerToken);
+      }
     }
   }
   if (!played && seq === cueSeq && !disposed) {

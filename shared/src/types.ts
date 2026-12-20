@@ -3,6 +3,7 @@ import {
   GeocodedCitySchema,
   LocalDateSchema,
   SpaceMutationSchema,
+  SpaceRangeSnapshotSchema,
   SpaceSnapshotSchema,
 } from '@daily-space/core/schema';
 import {
@@ -676,6 +677,11 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     date: LocalDateSchema.optional(),
   }),
   z.object({
+    kind: z.literal('space_get_range'),
+    startDate: LocalDateSchema,
+    endDate: LocalDateSchema,
+  }),
+  z.object({
     kind: z.literal('space_mutate'),
     mutation: SpaceMutationSchema,
     snapshotDate: LocalDateSchema.optional(),
@@ -691,6 +697,11 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('space_sync_calendar'),
     date: LocalDateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('space_sync_calendar_range'),
+    startDate: LocalDateSchema,
+    endDate: LocalDateSchema,
   }),
   z.object({
     kind: z.literal('space_geocode_city'),
@@ -942,6 +953,10 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('space_updated'),
     snapshot: SpaceSnapshotSchema,
     hasLegacyData: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_range_updated'),
+    range: SpaceRangeSnapshotSchema,
   }),
   z.object({
     kind: z.literal('space_geocode_result'),

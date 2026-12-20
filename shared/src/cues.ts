@@ -166,6 +166,106 @@ export const CUE_TO_MOUTH_HINT: Readonly<Partial<Record<CompanionCue, string>>> 
   komaru: 'yowaki1',
 };
 
+export type ReactionCueSituation =
+  | 'goal_done_major'
+  | 'goal_done'
+  | 'goal_future'
+  | 'schedule_start'
+  | 'schedule_start_late'
+  | 'schedule_done_all'
+  | 'schedule_done_early'
+  | 'schedule_done'
+  | 'schedule_skip'
+  | 'schedule_skip_tired';
+
+export const REACTION_CUE_POOLS: Readonly<Record<ReactionCueSituation, readonly CompanionCue[]>> = {
+  goal_done_major: [
+    'koufun',
+    'clap',
+    'takawarai',
+    'doya',
+    'kime',
+    'piece',
+    'glad',
+    'yaruki',
+    'tanoshimu',
+    'tereru',
+  ],
+  goal_done: [
+    'glad',
+    'clap',
+    'doya',
+    'piece',
+    'yaruki',
+    'yes',
+    'tereru',
+    'ojigi',
+    'tanoshimu',
+    'kime',
+  ],
+  goal_future: ['anshin', 'yes', 'henji', 'ojigi', 'think', 'kohon', 'yubisasi', 'tanoshimu'],
+  schedule_start: [
+    'yaruki',
+    'doya',
+    'kime',
+    'piece',
+    'yubisasi',
+    'koufun',
+    'glad',
+    'kakutou',
+    'henji',
+    'kohon',
+    'yes',
+  ],
+  schedule_start_late: ['odoroku', 'yaruki', 'ask', 'yubisasi', 'yes', 'kohon', 'henji', 'komaru'],
+  schedule_done_all: [
+    'clap',
+    'koufun',
+    'glad',
+    'doya',
+    'piece',
+    'takawarai',
+    'anshin',
+    'ojigi',
+    'bye',
+    'tanoshimu',
+  ],
+  schedule_done_early: ['odoroku', 'doya', 'glad', 'clap', 'piece', 'takawarai', 'kime', 'yaruki'],
+  schedule_done: [
+    'glad',
+    'clap',
+    'yes',
+    'anshin',
+    'henji',
+    'ojigi',
+    'kohon',
+    'yaruki',
+    'tereru',
+    'doya',
+  ],
+  schedule_skip: ['komaru', 'anshin', 'ask', 'think', 'ojigi', 'henji', 'tameiki', 'yes'],
+  schedule_skip_tired: [
+    'sad',
+    'komaru',
+    'tameiki',
+    'anshin',
+    'akubi',
+    'yarukinashi',
+    'think',
+    'ojigi',
+    'ask',
+  ],
+};
+
+// Cue families backed by only a single VMD clip in gakumas-motion-map.json;
+// rotate away from them more eagerly so back-to-back events never look frozen on 1 clip.
+export const SINGLE_CLIP_CUES: ReadonlySet<CompanionCue> = new Set<CompanionCue>([
+  'clap',
+  'anshin',
+  'yarukinashi',
+  'kakutou',
+]);
+
 export function pickCueFromPool(
   pool: readonly CompanionCue[],
   avoid?: CompanionCue | null,
@@ -177,4 +277,43 @@ export function pickCueFromPool(
   const source = filtered.length > 0 ? filtered : pool;
   const idx = Math.floor(Math.max(0, Math.min(0.999999, random())) * source.length);
   return source[idx] ?? pool[0]!;
+}
+
+export function pickVariedCueFromPool(
+  pool: readonly CompanionCue[],
+  recentCues: readonly CompanionCue[] = [],
+  random: () => number = Math.random,
+): CompanionCue {
+  const uniquePool = [...new Set(pool)];
+  if (uniquePool.length === 0) return 'idle';
+  if (uniquePool.length === 1) return uniquePool[0]!;
+
+  // Relax the exclusion window progressively (all recent -> last 2 -> last 1) until candidates exist.
+  for (let keep = Math.min(recentCues.length, 4); keep >= 1; keep -= 1) {
+    const blocked = new Set(recentCues.slice(-keep));
+    const fresh = uniquePool.filter((c) => !blocked.has(c));
+    if (fresh.length > 0) {
+      const idx = Math.floor(Math.max(0, Math.min(0.999999, random())) * fresh.length);
+      return fresh[idx] ?? fresh[0]!;
+    }
+  }
+  return pickCueFromPool(uniquePool, recentCues[recentCues.length - 1] ?? null, random);
+}
+
+export function diversifyCueChoice(
+  preferredCue: CompanionCue,
+  situationPool: readonly CompanionCue[],
+  recentCues: readonly CompanionCue[] = [],
+  random: () => number = Math.random,
+): CompanionCue {
+  if (recentCues.length === 0) return preferredCue;
+  const recentWindow = SINGLE_CLIP_CUES.has(preferredCue) ? recentCues.slice(-4) : recentCues.slice(-3);
+  if (!recentWindow.includes(preferredCue)) {
+    return preferredCue;
+  }
+  const alternatives = [...new Set(situationPool)].filter((c) => c !== preferredCue);
+  if (alternatives.length === 0) {
+    return preferredCue;
+  }
+  return pickVariedCueFromPool(alternatives, recentCues, random);
 }

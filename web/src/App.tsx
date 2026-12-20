@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
@@ -6,6 +6,11 @@ import {
   getIdolById,
   type CompanionReactionAction,
 } from '@antigravity-space/shared';
+import {
+  formatLocalHHmm,
+  resolveNowAndNext,
+  type SpaceRangeDay,
+} from '@daily-space/core/browser';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
 import { BackgroundLayer } from './components/BackgroundLayer.js';
@@ -161,6 +166,9 @@ function AppContent({
   const [geminiShowSessions, setGeminiShowSessions] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [localHour, setLocalHour] = useState(() => new Date().getHours());
+  const [scheduleDate, setScheduleDate] = useState<string | null>(null);
+  const [calendarDate, setCalendarDate] = useState<string | null>(null);
+  const prevTodayDateRef = useRef<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setLocalHour(new Date().getHours()), 60_000);
@@ -205,14 +213,51 @@ function AppContent({
   };
 
   const snap = c.spaceSnapshot;
+  const todayDate = snap?.todayDate ?? snap?.date ?? '';
+  useEffect(() => {
+    if (!todayDate) return;
+    const prev = prevTodayDateRef.current;
+    prevTodayDateRef.current = todayDate;
+    if (prev && prev !== todayDate) {
+      setScheduleDate((cur) => (cur === prev ? todayDate : cur));
+      setCalendarDate((cur) => (cur === prev ? todayDate : cur));
+    }
+  }, [todayDate]);
+
+  const effectiveScheduleDate = scheduleDate ?? todayDate;
+  const effectiveCalendarDate = calendarDate ?? todayDate;
+  const todayDay: SpaceRangeDay | null =
+    c.todaySpaceDay ??
+    (snap && snap.date === todayDate
+      ? { date: snap.date, plan: snap.plan, conflicts: snap.conflicts }
+      : null);
+  const scheduleDay: SpaceRangeDay | null =
+    (effectiveScheduleDate ? c.spaceDaysByDate[effectiveScheduleDate] : undefined) ??
+    (snap && snap.date === effectiveScheduleDate
+      ? { date: snap.date, plan: snap.plan, conflicts: snap.conflicts }
+      : null);
+  const calendarDay: SpaceRangeDay | null =
+    (effectiveCalendarDate ? c.spaceDaysByDate[effectiveCalendarDate] : undefined) ??
+    (snap && snap.date === effectiveCalendarDate
+      ? { date: snap.date, plan: snap.plan, conflicts: snap.conflicts }
+      : null);
+
   const allGoals = snap ? (snap.goals ?? snap.plan.goals) : [];
   const openGoalsCount = allGoals.filter(
     (g) => (g.status ?? (g.done ? 'done' : 'active')) === 'active',
   ).length;
+  const todayBlocks = todayDay?.plan.blocks ?? (snap && snap.date === todayDate ? snap.plan.blocks : []);
+  const todayEvents =
+    todayDay?.plan.calendarEvents ?? (snap && snap.date === todayDate ? snap.plan.calendarEvents : []);
+  const todayNowAndNext = snap
+    ? snap.date === todayDate
+      ? snap.nowAndNext
+      : resolveNowAndNext(todayBlocks, formatLocalHHmm(new Date(), snap.settings.timezone))
+    : null;
   const hasActiveOrNextBlock = Boolean(
-    snap && (snap.nowAndNext.activeBlock || snap.nowAndNext.nextBlock),
+    todayNowAndNext && (todayNowAndNext.activeBlock || todayNowAndNext.nextBlock),
   );
-  const calendarCount = snap ? snap.plan.calendarEvents.length : 0;
+  const calendarCount = todayEvents.length;
   const enabledLoopsCount = c.loops.filter((l) => l.enabled).length;
   const connectedWorkspaceCount = c.workspace.services.filter((s) => s.connected).length;
   const canSyncCalendar = c.workspace.services.some((s) => s.id === 'gcalendar' && s.connected);
@@ -593,6 +638,10 @@ function AppContent({
       ) : (
         <GridModeView
           snapshot={snap}
+          todaySpaceDay={todayDay}
+          spaceDaysByDate={c.spaceDaysByDate}
+          scheduleDate={effectiveScheduleDate}
+          calendarDate={effectiveCalendarDate}
           hasLegacyData={c.hasLegacySpaceData}
           importMessage={c.spaceImportMessage}
           weatherLoading={c.weatherLoading}
@@ -608,11 +657,15 @@ function AppContent({
           onSaveReminderSettings={c.saveReminderSettings}
           onSetReminderMuted={c.setReminderMuted}
           onSendTestReminder={c.sendTestReminder}
+          onSelectScheduleDate={setScheduleDate}
+          onSelectCalendarDate={setCalendarDate}
+          onLoadRange={c.loadSpaceRange}
           onMutate={c.mutateSpace}
           onRefreshWeather={c.refreshWeather}
           onRefreshNews={c.refreshNews}
           onGeocodeCity={c.geocodeCity}
-          onSyncCalendar={() => c.syncCalendar()}
+          onSyncCalendar={c.syncCalendar}
+          onSyncCalendarRange={c.syncCalendarRange}
           onLoadDate={c.loadSpaceDate}
           onImportLegacy={c.importLegacySpace}
           onOpenLink={openExternalLink}
@@ -648,9 +701,9 @@ function AppContent({
         {snap ? (
           <div className="ds-scope">
             <GoalsCard
-              date={snap.date}
+              date={todayDate}
               goals={allGoals}
-              blocks={snap.plan.blocks}
+              blocks={todayBlocks}
               onMutate={c.mutateSpace}
               onCarryOver={handleCarryOver}
             />
@@ -669,10 +722,12 @@ function AppContent({
         {snap ? (
           <div className="ds-scope">
             <ScheduleCard
-              date={snap.date}
-              blocks={snap.plan.blocks}
+              date={effectiveScheduleDate}
+              todayDate={todayDate}
+              blocks={scheduleDay?.plan.blocks ?? []}
               goals={allGoals}
-              conflicts={snap.conflicts}
+              conflicts={scheduleDay?.conflicts ?? []}
+              daysByDate={c.spaceDaysByDate}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
               reminderSummary={
                 c.reminderSettings.blocksEnabled
@@ -680,6 +735,8 @@ function AppContent({
                   : t('nav.off')
               }
               mutedReminderKeys={c.mutedReminderKeys}
+              onSelectDate={setScheduleDate}
+              onLoadRange={c.loadSpaceRange}
               onSetReminderMuted={c.setReminderMuted}
               onMutate={c.mutateSpace}
             />
@@ -689,21 +746,31 @@ function AppContent({
         )}
       </ToolModal>
 
-      <ToolModal open={activeTool === 'calendar'} title={t('nav.calendar')} onClose={closeTool}>
+      <ToolModal
+        open={activeTool === 'calendar'}
+        title={t('nav.calendar')}
+        size="lg"
+        onClose={closeTool}
+      >
         {snap ? (
           <div className="ds-scope">
             <CalendarCard
-              date={snap.date}
-              events={snap.plan.calendarEvents}
-              syncedAt={snap.plan.calendarSyncedAt}
+              date={effectiveCalendarDate}
+              todayDate={todayDate}
+              events={calendarDay?.plan.calendarEvents ?? []}
+              syncedAt={calendarDay?.plan.calendarSyncedAt ?? null}
               timezone={snap.settings.timezone}
-              conflicts={snap.conflicts}
-              blocks={snap.plan.blocks}
+              conflicts={calendarDay?.conflicts ?? []}
+              blocks={calendarDay?.plan.blocks ?? []}
+              daysByDate={c.spaceDaysByDate}
               canSendMessage={canSyncCalendar}
               mutedReminderKeys={c.mutedReminderKeys}
+              onSelectDate={setCalendarDate}
+              onLoadRange={c.loadSpaceRange}
               onSetReminderMuted={c.setReminderMuted}
               onOpenLink={openExternalLink}
-              onSyncCalendar={() => c.syncCalendar()}
+              onSyncCalendar={c.syncCalendar}
+              onSyncCalendarRange={c.syncCalendarRange}
             />
           </div>
         ) : (
@@ -715,10 +782,10 @@ function AppContent({
         {snap ? (
           <div className="ds-scope">
             <RemindersCard
-              date={snap.date}
+              date={todayDate}
               timezone={snap.settings.timezone}
-              blocks={snap.plan.blocks}
-              events={snap.plan.calendarEvents}
+              blocks={todayBlocks}
+              events={todayEvents}
               automations={c.loops}
               settings={c.reminderSettings}
               mutedKeys={c.mutedReminderKeys}

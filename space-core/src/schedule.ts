@@ -123,6 +123,45 @@ export function getLocalWeekday(date: Date | string, timezone: string): number {
   return weekday;
 }
 
+export function enumerateLocalDates(
+  startDate: string,
+  endDate: string,
+  maxDays = 42,
+): string[] {
+  if (!isValidLocalDate(startDate) || !isValidLocalDate(endDate)) {
+    throw new SpaceDomainError(
+      'INVALID_INPUT',
+      `Invalid date range "${startDate}" to "${endDate}"`,
+    );
+  }
+  if (startDate > endDate) {
+    throw new SpaceDomainError(
+      'INVALID_INPUT',
+      `Range startDate (${startDate}) must be on or before endDate (${endDate})`,
+    );
+  }
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const startMs = Date.UTC(sy ?? 1970, (sm ?? 1) - 1, sd ?? 1);
+  const endMs = Date.UTC(ey ?? 1970, (em ?? 1) - 1, ed ?? 1);
+  const totalDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+  if (totalDays > maxDays) {
+    throw new SpaceDomainError(
+      'INVALID_INPUT',
+      `Date range spans ${totalDays} days, exceeding maximum of ${maxDays} days`,
+    );
+  }
+  const out: string[] = [];
+  for (let i = 0; i < totalDays; i += 1) {
+    const dt = new Date(startMs + i * 86_400_000);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    out.push(`${y}-${m}-${d}`);
+  }
+  return out;
+}
+
 export function resolveActiveProfileId(state: SpaceStoreState, dateOrNow: Date | string): string {
   const fallback =
     state.profiles.find((profile) => profile.id === state.activeProfileId)?.id ??
@@ -644,20 +683,49 @@ export function applyMutation(
     }
 
     case 'upsert_block': {
-      return withUpdatedDay(state, mutation.date, (plan) => {
-        const existingById = new Map(plan.blocks.map((block) => [block.id, block]));
-        const nextBlock = materializeBlock(
-          mutation.block,
-          existingById,
-          state.settings.reminderLeadMinutes,
-          makeId,
-        );
-        const exists = existingById.has(nextBlock.id);
-        const blocks = exists
-          ? plan.blocks.map((block) => (block.id === nextBlock.id ? nextBlock : block))
-          : [...plan.blocks, nextBlock];
-        return { ...plan, blocks: sortBlocks(blocks) };
-      });
+      const destDate = mutation.targetDate ?? mutation.date;
+      if (destDate === mutation.date) {
+        return withUpdatedDay(state, mutation.date, (plan) => {
+          const existingById = new Map(plan.blocks.map((block) => [block.id, block]));
+          const nextBlock = materializeBlock(
+            mutation.block,
+            existingById,
+            state.settings.reminderLeadMinutes,
+            makeId,
+          );
+          const exists = existingById.has(nextBlock.id);
+          const blocks = exists
+            ? plan.blocks.map((block) => (block.id === nextBlock.id ? nextBlock : block))
+            : [...plan.blocks, nextBlock];
+          return { ...plan, blocks: sortBlocks(blocks) };
+        });
+      }
+
+      const sourcePlan = getOrCreateDayPlan(state, mutation.date);
+      const destPlan = getOrCreateDayPlan(state, destDate);
+      const mergedExisting = new Map<string, TimeBlock>([
+        ...sourcePlan.blocks.map((b) => [b.id, b] as const),
+        ...destPlan.blocks.map((b) => [b.id, b] as const),
+      ]);
+      const nextBlock = materializeBlock(
+        mutation.block,
+        mergedExisting,
+        state.settings.reminderLeadMinutes,
+        makeId,
+      );
+      const nextSourceBlocks = sourcePlan.blocks.filter((b) => b.id !== nextBlock.id);
+      const nextDestBlocks = sortBlocks([
+        ...destPlan.blocks.filter((b) => b.id !== nextBlock.id),
+        nextBlock,
+      ]);
+      return {
+        ...state,
+        days: {
+          ...state.days,
+          [mutation.date]: { ...sourcePlan, blocks: nextSourceBlocks },
+          [destDate]: { ...destPlan, blocks: nextDestBlocks },
+        },
+      };
     }
 
     case 'set_block_status': {

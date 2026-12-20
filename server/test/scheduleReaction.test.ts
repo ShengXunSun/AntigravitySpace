@@ -700,4 +700,57 @@ describe('Schedule status reactions', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('rotates cues across 3 consecutive skipped schedule blocks for fktn, hkne, and atbm without repeating or violating idol constraints', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-sreact-variety-'));
+    try {
+      const snap = await buildSampleSnapshot(dir);
+      const skippedCtx = buildScheduleReactionContext({
+        snapshot: snap,
+        blockId: 'blk-2',
+        previousStatus: 'planned',
+        action: 'skipped',
+        now: new Date('2026-12-19T16:30:00Z'),
+      })!;
+
+      for (const idolId of ['fktn', 'hkne', 'atbm'] as const) {
+        const card = createDefaultIdolCard(idolId);
+        const allowed = new Set<string>(getAllowedCuesForIdol(idolId));
+        const recent: string[] = [];
+        const picked: string[] = [];
+        for (let i = 0; i < 3; i += 1) {
+          const tpl = buildTemplateScheduleReaction(skippedCtx, card, 'en', recent);
+          expect(allowed.has(tpl.cue)).toBe(true);
+          picked.push(tpl.cue);
+          recent.push(tpl.cue);
+        }
+        expect(new Set(picked).size, `${idolId} skip template variety`).toBe(3);
+
+        const llmRecent: string[] = [];
+        const llmPicked: string[] = [];
+        const userAddress = idolId === 'hkne' ? 'プロデューサーさん' : 'プロデューサー';
+        const repeatRunner: BackgroundPromptRunner = {
+          runSerializedBackgroundPrompt: async () => ({
+            output: `[mood:apologetic]\n[cue:komaru]\n[SPEAK][soft] ${userAddress}、無理せず休んでくださいね。[/SPEAK]\n[SUBTITLE]Take a breather, ${userAddress}.[/SUBTITLE]`,
+            sessionId: 'bg-skip-rep',
+            model: 'gemini-test',
+          }),
+        };
+        for (let i = 0; i < 3; i += 1) {
+          const res = await generateScheduleReaction({
+            context: skippedCtx,
+            card,
+            recentCues: llmRecent,
+            client: repeatRunner,
+          });
+          expect(allowed.has(res.cue)).toBe(true);
+          llmPicked.push(res.cue);
+          llmRecent.push(res.cue);
+        }
+        expect(new Set(llmPicked).size, `${idolId} skip LLM variety`).toBe(3);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

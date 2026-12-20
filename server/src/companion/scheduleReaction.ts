@@ -11,7 +11,9 @@ import {
 } from '@daily-space/core';
 import {
   CompanionReplyStreamParser,
+  diversifyCueChoice,
   getAllowedCuesForIdol,
+  getSituationCuePoolForIdol,
   hasJapaneseText,
   sanitizeCueForIdol,
   splitSpokenChunks,
@@ -20,6 +22,7 @@ import {
   type CharacterProfile,
   type CompanionCue,
   type MemoryEntry,
+  type ReactionCueSituation,
   type ScheduleReactionAction,
   type UserPersona,
 } from '@antigravity-space/shared';
@@ -89,6 +92,7 @@ export interface GenerateScheduleReactionParams {
   readonly persona?: Pick<UserPersona, 'name' | 'description'>;
   readonly pinnedMemories?: readonly MemoryEntry[];
   readonly subtitleLanguage?: 'en' | 'zh';
+  readonly recentCues?: readonly CompanionCue[];
   readonly model?: string;
   readonly client?: BackgroundPromptRunner | null;
   readonly onSessionCreated?: (sessionId: string) => void;
@@ -763,10 +767,30 @@ const IDOL_SCHEDULE_TEMPLATES: Readonly<Record<string, IdolScheduleReactionTempl
   },
 };
 
+function resolveScheduleCueSituation(context: ScheduleReactionContext): ReactionCueSituation {
+  const action = context.block.action;
+  if (action === 'active') {
+    return context.timingNote.includes('after scheduled start')
+      ? 'schedule_start_late'
+      : 'schedule_start';
+  }
+  if (action === 'done') {
+    if (context.counts.allBlocksClosed) return 'schedule_done_all';
+    if (context.timingNote.includes('ahead of schedule')) return 'schedule_done_early';
+    return 'schedule_done';
+  }
+  const nowMin = parseTimeToMinutes(context.currentTime);
+  if (context.counts.skippedCount >= 2 || nowMin >= 21 * 60) {
+    return 'schedule_skip_tired';
+  }
+  return 'schedule_skip';
+}
+
 export function buildTemplateScheduleReaction(
   context: ScheduleReactionContext,
   card: Pick<CharacterProfile, 'id' | 'name' | 'idolId'>,
   subtitleLanguage: 'en' | 'zh' = 'en',
+  recentCues: readonly CompanionCue[] = [],
 ): ScheduleReactionResult {
   const entry = resolveIdolForCard(card);
   const idolId = entry?.idolId ?? null;
@@ -780,6 +804,7 @@ export function buildTemplateScheduleReaction(
   const subtitle = formatReactionSubtitle(addr, context, subtitleLanguage);
   const tpl = idolId ? IDOL_SCHEDULE_TEMPLATES[idolId] : undefined;
   const action = context.block.action;
+  const situation = resolveScheduleCueSituation(context);
 
   if (tpl) {
     const spokenText =
@@ -794,13 +819,16 @@ export function buildTemplateScheduleReaction(
       action === 'active' ? tpl.activeCue : action === 'done' ? tpl.doneCue : tpl.skippedCue;
     const styleCaption =
       action === 'active' ? tpl.activeStyle : action === 'done' ? tpl.doneStyle : tpl.skippedStyle;
+    const sanitized = sanitizeCueForIdol(idolId, rawCue, mood);
+    const pool = getSituationCuePoolForIdol(idolId, situation, mood);
+    const cue = diversifyCueChoice(sanitized, pool, recentCues);
     return {
       spokenText,
       spokenChunks: splitSpokenChunks(spokenText),
       subtitle,
       styleCaption,
       mood,
-      cue: sanitizeCueForIdol(idolId, rawCue, mood),
+      cue,
       via: 'template',
     };
   }
@@ -813,13 +841,16 @@ export function buildTemplateScheduleReaction(
         : `[soft, gentle] ${addr}、${tplCtx.jpTask}はスキップしたんですね。無理せずゆっくり休んでくださいね。`;
   const mood: AvatarMood = action === 'skipped' ? 'apologetic' : 'happy';
   const rawCue: CompanionCue = action === 'active' ? 'yaruki' : action === 'done' ? 'glad' : 'komaru';
+  const sanitized = sanitizeCueForIdol(idolId, rawCue, mood);
+  const pool = getSituationCuePoolForIdol(idolId, situation, mood);
+  const cue = diversifyCueChoice(sanitized, pool, recentCues);
   return {
     spokenText,
     spokenChunks: splitSpokenChunks(spokenText),
     subtitle,
     styleCaption: STYLE_CAPTION_BY_MOOD[mood] || STYLE_CAPTION_BY_MOOD.neutral,
     mood,
-    cue: sanitizeCueForIdol(idolId, rawCue, mood),
+    cue,
     via: 'template',
   };
 }
@@ -833,12 +864,23 @@ export function buildScheduleReactionPrompt(params: {
   readonly persona?: Pick<UserPersona, 'name' | 'description'>;
   readonly pinnedMemories?: readonly MemoryEntry[];
   readonly subtitleLanguage: 'en' | 'zh';
+  readonly recentCues?: readonly CompanionCue[];
 }): string {
-  const { context, card, persona, pinnedMemories, subtitleLanguage } = params;
+  const { context, card, persona, pinnedMemories, subtitleLanguage, recentCues = [] } = params;
   const entry = resolveIdolForCard(card);
   const idolId = entry?.idolId ?? null;
   const addr = entry?.userAddress ?? 'プロデューサー';
   const allowedCues = getAllowedCuesForIdol(idolId);
+  const situation = resolveScheduleCueSituation(context);
+  const situationPool = getSituationCuePoolForIdol(
+    idolId,
+    situation,
+    context.block.action === 'skipped' ? 'apologetic' : 'happy',
+  );
+  const recentLine =
+    recentCues.length > 0
+      ? `Motion variety: best fitting gestures for this moment are [${situationPool.join(', ')}]. Recently played motions to avoid repeating: [${recentCues.slice(-3).join(', ')}]. Choose a fresh gesture that fits both the character and this exact moment.`
+      : `Motion guidance: best fitting gestures for this moment are [${situationPool.join(', ')}].`;
   const asciiException = /[A-Za-z]/.test(addr) ? ` The exact title ${addr} is permitted.` : '';
   const speechHint = card.postHistoryInstructions?.trim() || card.personality?.trim() || '';
   const secondPersonRule = entry?.secondPerson
@@ -894,6 +936,7 @@ export function buildScheduleReactionPrompt(params: {
     'Return ONLY these markers in order:',
     '[mood:neutral|happy|thinking|surprised|apologetic]',
     `[cue:${allowedCues.join('|')}]`,
+    recentLine,
     '[style:one short Japanese sentence describing emotion, pace, and energy, under 100 chars]',
     `[SPEAK]Strictly natural Japanese (日本語) for voice synthesis. Start with one plain-English delivery tag in square brackets (for example [cheerful, animated], [warm, gentle], [calm, thoughtful], [soft, gentle], or [excited, energetic]). Address the user strictly as ${addr}.${asciiException} ${secondPersonRule} Adapt any English or Chinese task or event title naturally into spoken Japanese or katakana (never leave raw English words outside the bracket tag).[/SPEAK]`,
     `[SUBTITLE]Natural ${subtitleLanguage === 'zh' ? 'Simplified Chinese (简体中文)' : 'English'} translation matching [SPEAK], keeping exact original task and event titles.[/SUBTITLE]`,
@@ -906,7 +949,13 @@ export async function generateScheduleReaction(
   params: GenerateScheduleReactionParams,
 ): Promise<ScheduleReactionResult> {
   const subtitleLanguage = params.subtitleLanguage ?? 'en';
-  const fallback = buildTemplateScheduleReaction(params.context, params.card, subtitleLanguage);
+  const recentCues = params.recentCues ?? [];
+  const fallback = buildTemplateScheduleReaction(
+    params.context,
+    params.card,
+    subtitleLanguage,
+    recentCues,
+  );
   if (!params.client) {
     return fallback;
   }
@@ -914,6 +963,7 @@ export async function generateScheduleReaction(
   const entry = resolveIdolForCard(params.card);
   const idolId = entry?.idolId ?? null;
   const addr = entry?.userAddress ?? 'プロデューサー';
+  const situation = resolveScheduleCueSituation(params.context);
   const timeoutMs = Math.max(
     1_000,
     Math.min(20_000, Math.trunc(params.timeoutMs ?? DEFAULT_REACTION_TIMEOUT_MS)),
@@ -924,6 +974,7 @@ export async function generateScheduleReaction(
     persona: params.persona,
     pinnedMemories: params.pinnedMemories,
     subtitleLanguage,
+    recentCues,
   });
 
   try {
@@ -952,7 +1003,9 @@ export async function generateScheduleReaction(
     }
 
     const mood = parsed.mood;
-    const cue = sanitizeCueForIdol(idolId, parsed.cue ?? fallback.cue, mood);
+    const sanitizedCue = sanitizeCueForIdol(idolId, parsed.cue ?? fallback.cue, mood);
+    const situationPool = getSituationCuePoolForIdol(idolId, situation, mood);
+    const cue = diversifyCueChoice(sanitizedCue, situationPool, recentCues);
     const subtitle = parsed.displayText.trim() || fallback.subtitle;
     const styleCaption = parsed.styleCaption?.trim() || fallback.styleCaption;
 

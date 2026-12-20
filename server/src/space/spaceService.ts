@@ -14,9 +14,14 @@ import {
   type CalendarEventInput,
   type GeocodedCity,
   type SpaceMutation,
+  type SpaceRangeSnapshot,
   type SpaceSnapshot,
 } from '@daily-space/core';
-import { fetchGoogleCalendarEventsForDate, type CalendarListClient } from './calendarSync.js';
+import {
+  fetchGoogleCalendarEventsForDate,
+  fetchGoogleCalendarEventsForRange,
+  type CalendarListClient,
+} from './calendarSync.js';
 import { createDnsSafeFetch, type DnsLookupFn } from './dnsGuard.js';
 
 export interface SpaceServiceOptions {
@@ -27,6 +32,7 @@ export interface SpaceServiceOptions {
   readonly dnsLookupFn?: DnsLookupFn;
   readonly now?: () => Date;
   readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+  readonly onRangeChange?: (range: SpaceRangeSnapshot) => void;
   readonly onDataChanged?: () => void;
 }
 
@@ -38,6 +44,7 @@ export class SpaceService {
   private readonly newsFetchImpl: typeof fetch;
   private readonly now: () => Date;
   private readonly onSnapshotChange?: (snapshot: SpaceSnapshot) => void;
+  private readonly onRangeChange?: (range: SpaceRangeSnapshot) => void;
   private readonly onDataChanged?: () => void;
   private cachedTodaySummary = '';
 
@@ -49,6 +56,7 @@ export class SpaceService {
     this.newsFetchImpl = createDnsSafeFetch(this.fetchImpl, options.dnsLookupFn);
     this.now = options.now ?? (() => new Date());
     this.onSnapshotChange = options.onSnapshotChange;
+    this.onRangeChange = options.onRangeChange;
     this.onDataChanged = options.onDataChanged;
   }
 
@@ -97,14 +105,46 @@ export class SpaceService {
     return snapshot;
   }
 
+  public async getRangeSnapshot(startDate: string, endDate: string): Promise<SpaceRangeSnapshot> {
+    return this.store.getRangeSnapshot({ startDate, endDate, now: this.now() });
+  }
+
   public async mutate(rawMutation: SpaceMutation, snapshotDate?: string): Promise<SpaceSnapshot> {
     const mutation = SpaceMutationSchema.parse(rawMutation);
     await this.store.mutate(mutation, this.now().toISOString());
+    const movedTargetDate =
+      mutation.kind === 'upsert_block' && mutation.targetDate && mutation.targetDate !== mutation.date
+        ? mutation.targetDate
+        : undefined;
     const targetDate =
-      snapshotDate ?? ('date' in mutation ? mutation.date : 'toDate' in mutation ? mutation.toDate : undefined);
+      snapshotDate ??
+      movedTargetDate ??
+      ('date' in mutation ? mutation.date : 'toDate' in mutation ? mutation.toDate : undefined);
     const snapshot = await this.getSnapshot(targetDate);
     this.onDataChanged?.();
     this.onSnapshotChange?.(snapshot);
+    if (mutation.kind === 'upsert_block' && movedTargetDate) {
+      const startDate = mutation.date < movedTargetDate ? mutation.date : movedTargetDate;
+      const endDate = mutation.date > movedTargetDate ? mutation.date : movedTargetDate;
+      const movedSourceSnap = await this.store.getRangeSnapshot({
+        startDate: mutation.date,
+        endDate: mutation.date,
+        now: this.now(),
+      });
+      const movedDestSnap = await this.store.getRangeSnapshot({
+        startDate: movedTargetDate,
+        endDate: movedTargetDate,
+        now: this.now(),
+      });
+      this.onRangeChange?.({
+        generatedAt: snapshot.generatedAt,
+        startDate,
+        endDate,
+        todayDate: snapshot.todayDate,
+        timezone: snapshot.settings.timezone,
+        days: [...movedSourceSnap.days, ...movedDestSnap.days],
+      });
+    }
     return snapshot;
   }
 
@@ -182,6 +222,41 @@ export class SpaceService {
       timezone: state.settings.timezone,
     });
     return this.syncCalendarEvents(targetDate, events, opts);
+  }
+
+  public async syncCalendarRangeFromGoogle(
+    startDate: string,
+    endDate: string,
+  ): Promise<SpaceRangeSnapshot> {
+    if (!this.calendarApis || (this.isCalendarConnected && !this.isCalendarConnected())) {
+      throw new Error('Google Calendar is not connected. Open Plugins and connect Google Calendar first.');
+    }
+    const state = await this.store.loadState();
+    const byDate = await fetchGoogleCalendarEventsForRange({
+      apis: this.calendarApis,
+      startDate,
+      endDate,
+      timezone: state.settings.timezone,
+    });
+    const nowIso = this.now().toISOString();
+    for (const [date, events] of Object.entries(byDate)) {
+      const mutation = SpaceMutationSchema.parse({
+        kind: 'sync_calendar',
+        date,
+        events,
+        syncedAt: nowIso,
+      });
+      await this.store.mutate(mutation, nowIso);
+    }
+    const range = await this.getRangeSnapshot(startDate, endDate);
+    this.onDataChanged?.();
+    this.onRangeChange?.(range);
+    const todayDate = range.todayDate;
+    if (todayDate >= startDate && todayDate <= endDate) {
+      const todaySnap = await this.getSnapshot(todayDate);
+      this.onSnapshotChange?.(todaySnap);
+    }
+    return range;
   }
 
   public async syncCalendarEvents(

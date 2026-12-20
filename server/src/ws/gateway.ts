@@ -311,6 +311,12 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         hasLegacyData: spaceService.hasLegacyPluginData(),
       });
     },
+    onRangeChange: (range) => {
+      broadcast({
+        kind: 'space_range_updated',
+        range,
+      });
+    },
   });
   await spaceService.init();
 
@@ -970,6 +976,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         persona: compSnap.persona,
         pinnedMemories,
         subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+        recentCues: companionClient.getRecentCues(),
         model,
         client: pickReactionClient(),
         onSessionCreated: trackBackgroundSession,
@@ -979,6 +986,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
       if (closed || seq !== scheduleReactionSeq) return;
       if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+      companionClient.recordExternalCue(result.cue);
 
       const willSpeak = Boolean(
         result.spokenText.trim().length > 0 &&
@@ -1053,6 +1061,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         persona: compSnap.persona,
         pinnedMemories,
         subtitleLanguage: compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en',
+        recentCues: companionClient.getRecentCues(),
         model,
         client: pickReactionClient(),
         onSessionCreated: trackBackgroundSession,
@@ -1062,6 +1071,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
       if (closed || seq !== scheduleReactionSeq) return;
       if (!reminderSettingsStore.get().scheduleReactionsEnabled) return;
+      companionClient.recordExternalCue(result.cue);
 
       const willSpeak = Boolean(
         result.spokenText.trim().length > 0 &&
@@ -1800,6 +1810,16 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             );
             break;
           }
+          case 'space_get_range': {
+            const range = await spaceService.getRangeSnapshot(cmd.startDate, cmd.endDate);
+            ws.send(
+              JSON.stringify({
+                kind: 'space_range_updated',
+                range,
+              }),
+            );
+            break;
+          }
           case 'space_mutate': {
             const mutation = cmd.mutation;
             let previousBlockStatus: BlockStatus | undefined;
@@ -1876,6 +1896,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             break;
           case 'space_sync_calendar':
             await spaceService.syncCalendarFromGoogle(cmd.date);
+            break;
+          case 'space_sync_calendar_range':
+            await spaceService.syncCalendarRangeFromGoogle(cmd.startDate, cmd.endDate);
             break;
           case 'space_geocode_city': {
             const results = await spaceService.searchCity(cmd.query);

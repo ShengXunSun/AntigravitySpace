@@ -1,4 +1,4 @@
-import { formatLocalDate, type CalendarEventInput } from '@daily-space/core';
+import { enumerateLocalDates, formatLocalDate, type CalendarEventInput } from '@daily-space/core';
 
 export interface CalendarListClient {
   gcalListEvents(args: {
@@ -97,4 +97,78 @@ export async function fetchGoogleCalendarEventsForDate(params: {
     });
   }
   return out;
+}
+
+export async function fetchGoogleCalendarEventsForRange(params: {
+  readonly apis: CalendarListClient;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly timezone: string;
+  readonly calendarId?: string;
+}): Promise<Record<string, CalendarEventInput[]>> {
+  const dates = enumerateLocalDates(params.startDate, params.endDate, 42);
+  const byDate: Record<string, CalendarEventInput[]> = {};
+  for (const d of dates) {
+    byDate[d] = [];
+  }
+
+  const timeMin = shiftUtcDate(params.startDate, -1);
+  const timeMax = shiftUtcDate(params.endDate, 2);
+  const result = await params.apis.gcalListEvents({
+    calendarId: params.calendarId ?? 'primary',
+    timeMin,
+    timeMax,
+    maxResults: 250,
+  });
+
+  for (const ev of result.events) {
+    if (!ev.id || !ev.start) continue;
+    const allDay = isLocalDateOnly(ev.start);
+    if (allDay) {
+      const endDate = isLocalDateOnly(ev.end) ? ev.end : ev.start;
+      const item: CalendarEventInput = {
+        id: ev.id,
+        summary: (ev.summary || '(untitled)').slice(0, 300),
+        startIso: ev.start,
+        endIso: endDate,
+        allDay: true,
+        location: (ev.location || '').slice(0, 500),
+        htmlLink: isSafeHttpLink(ev.htmlLink || ''),
+      };
+      for (const d of dates) {
+        if (d < ev.start) continue;
+        if (endDate > ev.start ? d >= endDate : d > ev.start) continue;
+        byDate[d]?.push(item);
+      }
+      continue;
+    }
+
+    const startDateObj = new Date(ev.start);
+    if (Number.isNaN(startDateObj.getTime())) continue;
+    const startLocal = formatLocalDate(startDateObj, params.timezone);
+    const endDateObj = ev.end ? new Date(ev.end) : startDateObj;
+    const endIso = Number.isNaN(endDateObj.getTime())
+      ? startDateObj.toISOString()
+      : endDateObj.toISOString();
+    const endLocal = formatLocalDate(new Date(endIso), params.timezone);
+
+    const item: CalendarEventInput = {
+      id: ev.id,
+      summary: (ev.summary || '(untitled)').slice(0, 300),
+      startIso: startDateObj.toISOString(),
+      endIso,
+      allDay: false,
+      location: (ev.location || '').slice(0, 500),
+      htmlLink: isSafeHttpLink(ev.htmlLink || ''),
+    };
+
+    const touched = new Set<string>([startLocal, endLocal]);
+    for (const d of touched) {
+      if (byDate[d]) {
+        byDate[d].push(item);
+      }
+    }
+  }
+
+  return byDate;
 }

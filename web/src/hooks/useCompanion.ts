@@ -66,6 +66,7 @@ import {
   DEFAULT_WEATHER_TTL_MS,
   type GeocodedCity,
   type SpaceMutation,
+  type SpaceRangeDay,
   type SpaceSnapshot,
 } from '@daily-space/core/browser';
 import { IrodoriVoiceOutput } from '../audio/IrodoriVoiceOutput.js';
@@ -492,6 +493,8 @@ export interface CompanionController {
   readonly ttsBusy: boolean;
 
   readonly spaceSnapshot: SpaceSnapshot | null;
+  readonly todaySpaceDay: SpaceRangeDay | null;
+  readonly spaceDaysByDate: Readonly<Record<string, SpaceRangeDay>>;
   readonly hasLegacySpaceData: boolean;
   readonly weatherLoading: boolean;
   readonly weatherError: string | null;
@@ -569,12 +572,14 @@ export interface CompanionController {
   stopTtsServer(): Promise<void>;
   restartTtsServer(): Promise<void>;
 
-  mutateSpace(mutation: SpaceMutation): Promise<boolean>;
+  mutateSpace(mutation: SpaceMutation, snapshotDate?: string): Promise<boolean>;
   refreshWeather(force?: boolean): Promise<void>;
   refreshNews(force?: boolean): Promise<void>;
   syncCalendar(date?: string): void;
+  syncCalendarRange(startDate: string, endDate: string): void;
   geocodeCity(query: string): Promise<readonly GeocodedCity[]>;
   loadSpaceDate(date?: string): void;
+  loadSpaceRange(startDate: string, endDate: string): void;
   importLegacySpace(): void;
   dismissReminderToast(key: string): void;
   saveReminderSettings(patch: Partial<ReminderSettings>): void;
@@ -688,6 +693,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [ttsBusy, setTtsBusy] = useState(false);
 
   const [spaceSnapshot, setSpaceSnapshot] = useState<SpaceSnapshot | null>(null);
+  const [todaySpaceDay, setTodaySpaceDay] = useState<SpaceRangeDay | null>(null);
+  const [spaceDaysByDate, setSpaceDaysByDate] = useState<Record<string, SpaceRangeDay>>({});
   const [hasLegacySpaceData, setHasLegacySpaceData] = useState(false);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
@@ -1467,6 +1474,15 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
           case 'space_updated': {
             setSpaceSnapshot(event.snapshot);
+            const updatedDay: SpaceRangeDay = {
+              date: event.snapshot.date,
+              plan: event.snapshot.plan,
+              conflicts: event.snapshot.conflicts,
+            };
+            setSpaceDaysByDate((prev) => ({ ...prev, [updatedDay.date]: updatedDay }));
+            if (event.snapshot.date === event.snapshot.todayDate) {
+              setTodaySpaceDay(updatedDay);
+            }
             if (typeof event.hasLegacyData === 'boolean') {
               setHasLegacySpaceData(event.hasLegacyData);
             }
@@ -1490,6 +1506,21 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 setNewsLoading(true);
                 ws.send(JSON.stringify({ kind: 'space_refresh_news', force: false }));
               }
+            }
+            break;
+          }
+
+          case 'space_range_updated': {
+            setSpaceDaysByDate((prev) => {
+              const next = { ...prev };
+              for (const day of event.range.days) {
+                next[day.date] = day;
+              }
+              return next;
+            });
+            const todayEntry = event.range.days.find((d) => d.date === event.range.todayDate);
+            if (todayEntry) {
+              setTodaySpaceDay(todayEntry);
             }
             break;
           }
@@ -2310,12 +2341,17 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   // Daily Space actions.
   const mutateSpace = useCallback(
-    (mutation: SpaceMutation): Promise<boolean> => {
+    (mutation: SpaceMutation, snapshotDate?: string): Promise<boolean> => {
+      const inferredDate =
+        snapshotDate ??
+        (mutation.kind === 'upsert_block' && mutation.targetDate ? mutation.targetDate : undefined) ??
+        ('date' in mutation ? mutation.date : undefined) ??
+        spaceSnapshotRef.current?.date;
       if (
         !sendCommand({
           kind: 'space_mutate',
           mutation,
-          snapshotDate: spaceSnapshotRef.current?.date,
+          snapshotDate: inferredDate,
         })
       ) {
         return Promise.resolve(false);
@@ -2388,6 +2424,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     [sendCommand],
   );
 
+  const syncCalendarRange = useCallback(
+    (startDate: string, endDate: string) => {
+      sendCommand({ kind: 'space_sync_calendar_range', startDate, endDate });
+    },
+    [sendCommand],
+  );
+
   const geocodeCity = useCallback(
     (rawQuery: string): Promise<readonly GeocodedCity[]> => {
       const query = rawQuery.trim();
@@ -2420,6 +2463,13 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const loadSpaceDate = useCallback(
     (date?: string) => {
       sendCommand({ kind: 'space_get_snapshot', date });
+    },
+    [sendCommand],
+  );
+
+  const loadSpaceRange = useCallback(
+    (startDate: string, endDate: string) => {
+      sendCommand({ kind: 'space_get_range', startDate, endDate });
     },
     [sendCommand],
   );
@@ -2797,6 +2847,8 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     ttsError,
     ttsBusy,
     spaceSnapshot,
+    todaySpaceDay,
+    spaceDaysByDate,
     hasLegacySpaceData,
     weatherLoading,
     weatherError,
@@ -2853,8 +2905,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     refreshWeather,
     refreshNews,
     syncCalendar,
+    syncCalendarRange,
     geocodeCity,
     loadSpaceDate,
+    loadSpaceRange,
     importLegacySpace,
     dismissReminderToast,
     saveReminderSettings,

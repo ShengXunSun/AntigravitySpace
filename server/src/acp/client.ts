@@ -13,8 +13,9 @@ import {
   CompanionReplyStreamParser,
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
+  diversifyCueChoice,
   getMoodCuesForIdol,
-  pickCueFromPool,
+  pickVariedCueFromPool,
   resolveVoiceForEmotion,
   sanitizeCueForIdol,
   stripIrodoriTags,
@@ -240,7 +241,7 @@ export class AcpClient {
   private activeTurnMood: AvatarMood = 'neutral';
   private activeTurnCue: CompanionCue | null = null;
   private activeTurnStyleCaption: string | null = null;
-  private lastEmittedCue: CompanionCue | null = null;
+  private recentCues: CompanionCue[] = [];
 
   private activeSessionId: string | null = null;
   private activeTurnId: string | null = null;
@@ -323,7 +324,23 @@ export class AcpClient {
   }
 
   public setActiveIdolId(idolId: string | null): void {
-    this.activeIdolId = idolId && idolId.trim() ? idolId.trim() : null;
+    const next = idolId && idolId.trim() ? idolId.trim() : null;
+    if (next !== this.activeIdolId) {
+      this.recentCues = [];
+    }
+    this.activeIdolId = next;
+  }
+
+  public getRecentCues(): readonly CompanionCue[] {
+    return [...this.recentCues];
+  }
+
+  public recordExternalCue(cue: CompanionCue): void {
+    if (!cue || cue === 'idle') return;
+    this.recentCues.push(cue);
+    if (this.recentCues.length > 4) {
+      this.recentCues.splice(0, this.recentCues.length - 4);
+    }
   }
 
   public setPreferredModel(model: string): void {
@@ -1147,14 +1164,16 @@ export class AcpClient {
         const finalized = this.companionParser.flush();
         this.activeTurnMood = finalized.mood;
         if (!this.activeTurnCue) {
+          const moodPool = getMoodCuesForIdol(this.activeIdolId, finalized.mood);
           const fallbackCue = finalized.cue
-            ? sanitizeCueForIdol(this.activeIdolId, finalized.cue, finalized.mood)
-            : pickCueFromPool(
-                getMoodCuesForIdol(this.activeIdolId, finalized.mood),
-                this.lastEmittedCue,
-              );
+            ? diversifyCueChoice(
+                sanitizeCueForIdol(this.activeIdolId, finalized.cue, finalized.mood),
+                moodPool,
+                this.recentCues,
+              )
+            : pickVariedCueFromPool(moodPool, this.recentCues);
           this.activeTurnCue = fallbackCue;
-          this.lastEmittedCue = fallbackCue;
+          this.recordExternalCue(fallbackCue);
           this.emitCompanion({
             channel: 'companion',
             kind: 'companion_motion_cue',
@@ -1533,9 +1552,11 @@ export class AcpClient {
             });
           }
           for (const rawCue of split.cues) {
-            const cue = sanitizeCueForIdol(this.activeIdolId, rawCue, this.activeTurnMood);
+            const sanitized = sanitizeCueForIdol(this.activeIdolId, rawCue, this.activeTurnMood);
+            const moodPool = getMoodCuesForIdol(this.activeIdolId, this.activeTurnMood);
+            const cue = diversifyCueChoice(sanitized, moodPool, this.recentCues);
             this.activeTurnCue = cue;
-            this.lastEmittedCue = cue;
+            this.recordExternalCue(cue);
             this.emitCompanion({
               channel: 'companion',
               kind: 'companion_motion_cue',

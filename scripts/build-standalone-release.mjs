@@ -57,7 +57,7 @@ const BANNED_RELEASE_NAMES = [
 function parseArgs(argv) {
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
   const opts = {
-    version: String(pkg.version || '2.5.0'),
+    version: String(pkg.version || '2.6.0'),
     appDir: resolve(repoRoot, 'release/win-unpacked'),
     speechDir: '',
     gakumasCache: '',

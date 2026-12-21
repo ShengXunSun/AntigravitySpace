@@ -5,6 +5,7 @@ import {
   CompanionConversationSummarySchema,
   CompanionHistoryPageSchema,
   DEFAULT_BUBBLE_AUTO_HIDE_MS,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   DEFAULT_REMINDER_SETTINGS,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
@@ -340,7 +341,7 @@ function loadStoredSettings(): CompanionSettings {
 
 const EMPTY_CONTEXT_USAGE: ContextUsage = {
   used: 0,
-  size: 1_048_576,
+  size: DEFAULT_CONTEXT_WINDOW_TOKENS,
   inputTokens: 0,
   outputTokens: 0,
   cachedReadTokens: 0,

@@ -152,9 +152,18 @@ describe('AcpClient session/load history replay', () => {
       { id: 'hist-1-assistant', role: 'assistant', text: 'You have one meeting at 3pm.' },
     ]);
     expect(loaded.contextUsage.used).toBe(24874);
-    expect(loaded.contextUsage.size).toBe(1048576);
+    expect(loaded.contextUsage.size).toBe(512_000);
     expect(events.some((e) => e.kind === 'speakable_sentence')).toBe(false);
 
     await client.stop();
+  });
+
+  it('clamps over-reported 1M context sizes to 512k while preserving smaller model windows', async () => {
+    const { normalizeContextWindowSize } = await import('@antigravity-space/shared');
+    expect(normalizeContextWindowSize(undefined)).toBe(512_000);
+    expect(normalizeContextWindowSize(1_048_576)).toBe(512_000);
+    expect(normalizeContextWindowSize(1_000_000)).toBe(512_000);
+    expect(normalizeContextWindowSize(512_000)).toBe(512_000);
+    expect(normalizeContextWindowSize(200_000)).toBe(200_000);
   });
 });

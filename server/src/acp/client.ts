@@ -12,9 +12,11 @@ import { z } from 'zod';
 import {
   CompanionReplyStreamParser,
   DEFAULT_AGENT_MODEL,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   DEFAULT_THOUGHT_LEVEL,
   diversifyCueChoice,
   getMoodCuesForIdol,
+  normalizeContextWindowSize,
   pickVariedCueFromPool,
   resolveVoiceForEmotion,
   sanitizeCueForIdol,
@@ -267,10 +269,10 @@ export class AcpClient {
   private authenticating = false;
   private missingBinary = false;
   private usedTokens = 0;
-  private contextSize = 1_048_576;
+  private contextSize = DEFAULT_CONTEXT_WINDOW_TOKENS;
   private contextUsage: ContextUsage = {
     used: 0,
-    size: 1_048_576,
+    size: DEFAULT_CONTEXT_WINDOW_TOKENS,
     inputTokens: 0,
     outputTokens: 0,
     cachedReadTokens: 0,
@@ -1498,8 +1500,9 @@ export class AcpClient {
         this.contextUsage = { ...this.contextUsage, used: update.used };
       }
       if (typeof update.size === 'number' && update.size > 0) {
-        this.contextSize = update.size;
-        this.contextUsage = { ...this.contextUsage, size: update.size };
+        const effectiveSize = normalizeContextWindowSize(update.size);
+        this.contextSize = effectiveSize;
+        this.contextUsage = { ...this.contextUsage, size: effectiveSize };
       }
       if (this.channel === 'gemini') {
         this.options.onEvent({
@@ -1758,7 +1761,7 @@ export class AcpClient {
     this.usedTokens = 0;
     this.contextUsage = {
       used: 0,
-      size: this.contextSize > 0 ? this.contextSize : 1_048_576,
+      size: normalizeContextWindowSize(this.contextSize),
       inputTokens: 0,
       outputTokens: 0,
       cachedReadTokens: 0,
@@ -1793,7 +1796,7 @@ export class AcpClient {
 
     this.contextUsage = {
       used: this.usedTokens > 0 ? this.usedTokens : totalTokens,
-      size: this.contextSize > 0 ? this.contextSize : 1_048_576,
+      size: normalizeContextWindowSize(this.contextSize),
       inputTokens,
       outputTokens,
       cachedReadTokens,

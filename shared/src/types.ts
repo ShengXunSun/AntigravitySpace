@@ -158,6 +158,16 @@ export const HistoryMessageSchema = z.object({
 });
 export type HistoryMessage = z.infer<typeof HistoryMessageSchema>;
 
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 512_000;
+export const MAX_ANTIGRAVITY_CONTEXT_WINDOW_TOKENS = 512_000;
+
+export function normalizeContextWindowSize(reportedSize?: number | null): number {
+  if (typeof reportedSize !== 'number' || !Number.isFinite(reportedSize) || reportedSize <= 0) {
+    return DEFAULT_CONTEXT_WINDOW_TOKENS;
+  }
+  return Math.min(Math.trunc(reportedSize), MAX_ANTIGRAVITY_CONTEXT_WINDOW_TOKENS);
+}
+
 export const ContextUsageSchema = z.object({
   used: z.number(),
   size: z.number(),

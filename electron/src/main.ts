@@ -549,6 +549,45 @@ async function createAppWindow(): Promise<void> {
     },
   });
 
+  const bridgeOrigin = new URL(bridge.url).origin;
+  const isTrustedBridgeOrigin = (urlStr: string): boolean => {
+    try {
+      return new URL(urlStr).origin === bridgeOrigin;
+    } catch {
+      return false;
+    }
+  };
+  mainWindow.webContents.session.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      const requestingOrigin = details.requestingUrl || webContents.getURL();
+      if (!isTrustedBridgeOrigin(requestingOrigin)) {
+        callback(false);
+        return;
+      }
+      if (permission === 'media') {
+        const mediaTypes =
+          'mediaTypes' in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : null;
+        const audioOnly = !mediaTypes || mediaTypes.every((type) => type === 'audio');
+        callback(audioOnly);
+        return;
+      }
+      callback(false);
+    },
+  );
+  mainWindow.webContents.session.setPermissionCheckHandler(
+    (_webContents, permission, requestingOrigin, details) => {
+      if (!isTrustedBridgeOrigin(requestingOrigin)) return false;
+      if (permission === 'media') {
+        const mediaType =
+          'mediaType' in details && typeof details.mediaType === 'string'
+            ? details.mediaType
+            : 'audio';
+        return mediaType === 'audio';
+      }
+      return false;
+    },
+  );
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('http://') || url.startsWith('https://')) {
       void shell.openExternal(url);

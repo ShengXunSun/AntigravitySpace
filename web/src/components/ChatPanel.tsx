@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { TurnPhase } from '@antigravity-space/shared';
+import { mergeDictatedText } from '../audio/voiceDictation.js';
 import type { ChatMessage } from '../hooks/useCompanion.js';
+import { useVoiceDictation } from '../hooks/useVoiceDictation.js';
 import { useI18n } from '../i18n/index.js';
+import { XIcon } from './space/Icons.js';
+import { VoiceDictateControl } from './space/VoiceDictateControl.js';
 
 export interface ChatPanelProps {
   readonly messages: readonly ChatMessage[];
@@ -86,54 +90,134 @@ export function ChatTranscript({
 export function ComposerBar({
   phase,
   glassOpacity,
+  shortcutEnabled = false,
+  recentContext,
   onSend,
   onStop,
 }: {
   readonly phase: TurnPhase;
   readonly glassOpacity: number;
+  readonly shortcutEnabled?: boolean;
+  readonly recentContext?: string;
   onSend(text: string): void;
   onStop(): void;
 }) {
-  const { t, pick } = useI18n();
+  const { lang, t, pick } = useI18n();
   const [draft, setDraft] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftRef = useRef('');
+  draftRef.current = draft;
   const busy = phase === 'thinking' || phase === 'speaking';
+
+  const dictation = useVoiceDictation({
+    channel: 'gemini',
+    shortcutEnabled,
+    lang,
+    getExistingDraft: () => draftRef.current,
+    getRecentContext: () => recentContext ?? '',
+    onTranscript: (text) => {
+      setDraft((prev) => mergeDictatedText(prev, text));
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange?.(len, len);
+        }
+      });
+    },
+  });
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (!draft) {
+      el.style.height = '';
+      el.style.overflowY = 'hidden';
+      return;
+    }
+    el.style.height = 'auto';
+    const nextHeight = Math.min(120, el.scrollHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden';
+  }, [draft]);
 
   const submit = () => {
     const clean = draft.trim();
     if (clean.length === 0) return;
+    if (dictation.status !== 'idle') {
+      dictation.cancel();
+    }
     onSend(clean);
     setDraft('');
   };
 
   return (
-    <div
-      className="composer-bar"
-      style={{ backgroundColor: `rgba(13, 17, 36, ${Math.min(0.92, glassOpacity + 0.14).toFixed(2)})` }}
-    >
-      <textarea
-        className="composer-input"
-        rows={1}
-        value={draft}
-        placeholder={pick(
-          'Message Gemini (silent, no voice output)...',
-          '向 Gemini 发送消息（静默，无语音输出）...',
-        )}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-      />
-      {busy && (
-        <button type="button" className="btn-stop" onClick={onStop}>
-          {t('common.stop')}
-        </button>
+    <div className="composer-wrap">
+      {dictation.error && (
+        <div className="voice-dictate-error voice-dictate-error--composer" role="alert">
+          <span>{dictation.error}</span>
+          <button
+            type="button"
+            className="voice-dictate-error-close"
+            aria-label={pick('Dismiss voice error', '关闭语音错误提示')}
+            onClick={dictation.clearError}
+          >
+            <XIcon size={12} />
+          </button>
+        </div>
       )}
-      <button type="button" className="btn-send" onClick={submit} disabled={draft.trim().length === 0}>
-        {t('common.send')}
-      </button>
+      <div
+        className="composer-bar"
+        style={{
+          backgroundColor: `rgba(13, 17, 36, ${Math.min(0.92, glassOpacity + 0.14).toFixed(2)})`,
+        }}
+      >
+        <textarea
+          ref={textareaRef}
+          className="composer-input"
+          rows={1}
+          value={draft}
+          placeholder={
+            dictation.status === 'recording'
+              ? pick('Listening... speak naturally', '正在聆听...请自然说话')
+              : dictation.status === 'transcribing'
+                ? pick('Organizing your voice text...', '正在整理语音文本...')
+                : pick(
+                    'Message Gemini (silent, no voice output)...',
+                    '向 Gemini 发送消息（静默，无语音输出）...',
+                  )
+          }
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <VoiceDictateControl
+          status={dictation.status}
+          elapsedSec={dictation.elapsedSec}
+          level={dictation.level}
+          variant="composer"
+          onToggle={dictation.toggle}
+          onCancel={dictation.cancel}
+        />
+        {busy && (
+          <button type="button" className="btn-stop" onClick={onStop}>
+            {t('common.stop')}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn-send"
+          onClick={submit}
+          disabled={draft.trim().length === 0 || dictation.status !== 'idle'}
+        >
+          {t('common.send')}
+        </button>
+      </div>
     </div>
   );
 }

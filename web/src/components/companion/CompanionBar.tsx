@@ -7,7 +7,9 @@ import {
   type TtsHealth,
   type TtsProvider,
 } from '@antigravity-space/shared';
+import { mergeDictatedText } from '../../audio/voiceDictation.js';
 import type { CompanionTurnPhase } from '../../hooks/useCompanion.js';
+import { useVoiceDictation } from '../../hooks/useVoiceDictation.js';
 import { useI18n, type I18nContextValue } from '../../i18n/index.js';
 import {
   ensureModelOptions,
@@ -15,7 +17,8 @@ import {
   formatShortModelName,
   formatThoughtName,
 } from '../../utils/modelLabels.js';
-import { ChevronDownIcon, ClockIcon, SparklesIcon } from '../space/Icons.js';
+import { ChevronDownIcon, ClockIcon, SparklesIcon, XIcon } from '../space/Icons.js';
+import { VoiceDictateControl } from '../space/VoiceDictateControl.js';
 
 export interface CompanionBarProps {
   readonly characterName: string;
@@ -39,6 +42,8 @@ export interface CompanionBarProps {
   readonly onCancel: () => void;
   readonly onToggleHistory: () => void;
   readonly onOpenCharacter: () => void;
+  readonly shortcutEnabled?: boolean;
+  readonly recentContext?: string;
 }
 
 const THOUGHT_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -112,11 +117,41 @@ export function CompanionBar({
   onCancel,
   onToggleHistory,
   onOpenCharacter,
+  shortcutEnabled = false,
+  recentContext,
 }: CompanionBarProps) {
-  const { isZh, t, pick } = useI18n();
+  const { lang, isZh, t, pick } = useI18n();
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelWrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const draftRef = useRef('');
+  draftRef.current = draft;
+
+  const dictation = useVoiceDictation({
+    channel: 'companion',
+    shortcutEnabled,
+    lang,
+    getExistingDraft: () => draftRef.current,
+    getRecentContext: () => recentContext ?? '',
+    onTranscript: (text) => {
+      setDraft((prev) => mergeDictatedText(prev, text));
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange?.(len, len);
+        }
+      });
+    },
+  });
+
+  useEffect(() => {
+    if (!shortcutEnabled && dictation.status === 'recording') {
+      dictation.cancel();
+    }
+  }, [shortcutEnabled, dictation.status, dictation.cancel]);
   const busy = phase === 'thinking' || phase === 'speaking';
   const voiceDot = getVoiceDotState(ttsProvider, ttsHealth, ttsProcess, muted, pick, hasVoiceSample);
   const shortName =
@@ -161,13 +196,29 @@ export function CompanionBar({
   const submit = () => {
     const clean = draft.trim();
     if (!clean) return;
+    if (dictation.status !== 'idle') {
+      dictation.cancel();
+    }
     onSend(clean);
     setDraft('');
   };
 
   return (
     <div className="companion-bar-wrap">
-      {showPetHint && !busy && !modelMenuOpen && (
+      {dictation.error && (
+        <div className="voice-dictate-error voice-dictate-error--companion" role="alert">
+          <span>{dictation.error}</span>
+          <button
+            type="button"
+            className="voice-dictate-error-close"
+            aria-label={pick('Dismiss voice error', '关闭语音错误提示')}
+            onClick={dictation.clearError}
+          >
+            <XIcon size={12} />
+          </button>
+        </div>
+      )}
+      {showPetHint && !busy && !modelMenuOpen && dictation.status === 'idle' && !dictation.error && (
         <div className="companion-pet-hint">
           {pick(`Click ${shortName} to say hi`, `点击${shortName}打个招呼`)}
         </div>
@@ -188,10 +239,17 @@ export function CompanionBar({
         </button>
 
         <input
+          ref={inputRef}
           type="text"
           className="companion-input"
           value={draft}
-          placeholder={pick(`Talk to ${shortName}...`, `和${shortName}说点什么...`)}
+          placeholder={
+            dictation.status === 'recording'
+              ? pick('Listening... speak naturally', '正在聆听...请自然说话')
+              : dictation.status === 'transcribing'
+                ? pick('Organizing your voice text...', '正在整理语音文本...')
+                : pick(`Talk to ${shortName}...`, `和${shortName}说点什么...`)
+          }
           aria-label={pick(`Message ${characterName}`, `向 ${characterName} 发送消息`)}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -310,6 +368,15 @@ export function CompanionBar({
           {turnCount > 0 && <span className="companion-count ds-tabular">{turnCount}</span>}
         </button>
 
+        <VoiceDictateControl
+          status={dictation.status}
+          elapsedSec={dictation.elapsedSec}
+          level={dictation.level}
+          variant="companion"
+          onToggle={dictation.toggle}
+          onCancel={dictation.cancel}
+        />
+
         {busy ? (
           <button type="button" className="companion-stop-btn" onClick={onCancel}>
             {t('common.stop')}
@@ -319,7 +386,7 @@ export function CompanionBar({
             type="button"
             className="companion-send-btn"
             onClick={submit}
-            disabled={draft.trim().length === 0}
+            disabled={draft.trim().length === 0 || dictation.status !== 'idle'}
           >
             {t('common.send')}
           </button>

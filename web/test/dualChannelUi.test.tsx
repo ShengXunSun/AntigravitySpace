@@ -182,9 +182,10 @@ describe('Dual-channel UI isolation', () => {
     expect(bubble.textContent).not.toContain('[cheerful]');
   });
 
-  it('contains zero SpeechRecognition or getUserMedia calls in web/src', () => {
+  it('contains zero legacy SpeechRecognition calls and confines getUserMedia to useVoiceDictation', () => {
     const root = resolve(import.meta.dirname, '../src');
-    const matches: string[] = [];
+    const speechApiMatches: string[] = [];
+    const micMatches: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir)) {
         const full = join(dir, entry);
@@ -192,14 +193,18 @@ describe('Dual-channel UI isolation', () => {
           walk(full);
         } else if (/\.(ts|tsx|js|jsx)$/.test(entry)) {
           const text = readFileSync(full, 'utf8');
-          if (/SpeechRecognition|getUserMedia/i.test(text)) {
-            matches.push(full);
+          if (/SpeechRecognition/i.test(text)) {
+            speechApiMatches.push(full);
+          }
+          if (/getUserMedia/i.test(text)) {
+            micMatches.push(entry);
           }
         }
       }
     };
     walk(root);
-    expect(matches).toEqual([]);
+    expect(speechApiMatches).toEqual([]);
+    expect(micMatches).toEqual(['useVoiceDictation.ts']);
   });
 
   it('renders separate turbo local permission toggles and companion permission card independently', () => {

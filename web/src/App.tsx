@@ -621,6 +621,7 @@ function AppContent({
             showPetHint={c.settings.stage.showPetHint}
             turnCount={c.companionState?.totalTurns ?? 0}
             historyOpen={activeTool === 'history'}
+            shortcutEnabled={activeTool === null && c.settings.stage.viewMode === 'stage'}
             companionModel={companionModel}
             companionThoughtLevel={companionThoughtLevel}
             models={c.models}
@@ -959,6 +960,11 @@ function AppContent({
             <ComposerBar
               phase={c.turnState.phase}
               glassOpacity={c.settings.glassOpacity}
+              shortcutEnabled={activeTool === 'gemini' && !geminiShowSessions}
+              recentContext={c.messages
+                .slice(-4)
+                .map((m) => `${m.role === 'user' ? 'User' : 'Gemini'}: ${m.text.slice(0, 220)}`)
+                .join('\n')}
               onSend={c.sendPrompt}
               onStop={c.bargeInStop}
             />

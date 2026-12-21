@@ -767,6 +767,12 @@ body,
 }
 
 /* Composer */
+.composer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .composer-bar {
   display: flex;
   align-items: flex-end;

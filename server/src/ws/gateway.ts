@@ -52,6 +52,13 @@ import {
   generateScheduleReaction,
 } from '../companion/scheduleReaction.js';
 import {
+  MAX_DICTATION_REQUEST_BYTES,
+  VoiceDictationRequestSchema,
+  transcribeAndOrganizeAudio,
+  type VoiceDictationRequest,
+  type VoiceDictationResult,
+} from '../companion/voiceDictation.js';
+import {
   installAgyPlugin,
   listAgyPlugins,
   setAgyPluginEnabled,
@@ -220,6 +227,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
 
   let acp: AcpClient | null = null;
   let companion: CompanionService | null = null;
+  let dictateAudio:
+    | ((request: VoiceDictationRequest) => Promise<VoiceDictationResult>)
+    | null = null;
   let dispatchAutomationNotification: ((outcome: AutomationRunFinishedEvent) => void) | null = null;
   let onAutomationRemoved: ((job: AutomationJob) => void) | null = null;
   let onAutomationSessionCreated: ((sessionId: string) => void) | undefined;
@@ -652,6 +662,29 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       return;
     }
 
+    if (urlPath === '/api/voice/dictate' && req.method === 'POST') {
+      if (!dictateAudio) {
+        sendJson(res, 503, { ok: false, error: 'Voice dictation service is starting up.' }, cors);
+        return;
+      }
+      try {
+        const rawBody = (await readBody(req, MAX_DICTATION_REQUEST_BYTES)).toString('utf8');
+        const parsed = VoiceDictationRequestSchema.safeParse(JSON.parse(rawBody));
+        if (!parsed.success) {
+          sendJson(res, 400, { ok: false, error: 'Invalid voice dictation payload.' }, cors);
+          return;
+        }
+        const outcome = await dictateAudio(parsed.data);
+        sendJson(res, 200, outcome, cors);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const status = /too short|exceeds|unsupported|invalid/i.test(message) ? 400 : 500;
+        logEvent('warn', 'voice_dictation_failed', { error: message });
+        sendJson(res, status, { ok: false, error: message }, cors);
+      }
+      return;
+    }
+
     if (urlPath === '/api/upload/wallpaper' && req.method === 'POST') {
       try {
         const body = await readBody(req, MAX_UPLOAD_BYTES);
@@ -924,6 +957,42 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     if (acpClient.isRunning() && !acpClient.isBusy()) return acpClient;
     if (!companionClient.isRunning() && !acpClient.isRunning()) return companionClient;
     return null;
+  };
+
+  const pickDictationClient = (channel: 'gemini' | 'companion'): AcpClient => {
+    const primary = channel === 'companion' ? companionClient : acpClient;
+    const secondary = channel === 'companion' ? acpClient : companionClient;
+    if (primary.isRunning() && !primary.isBusy()) return primary;
+    if (secondary.isRunning() && !secondary.isBusy()) return secondary;
+    if (primary.isRunning()) return primary;
+    if (secondary.isRunning()) return secondary;
+    return primary;
+  };
+
+  dictateAudio = async (request: VoiceDictationRequest): Promise<VoiceDictationResult> => {
+    const compSnap = companionService.getSnapshot();
+    const card = compSnap.card;
+    const idol = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+    let recentContext = request.recentContext?.trim() ?? '';
+    if (!recentContext && request.channel === 'companion' && compSnap.turns.length > 0) {
+      recentContext = compSnap.turns
+        .slice(-3)
+        .map(
+          (turn) =>
+            `${turn.userName || 'User'}: ${turn.userMessage.slice(0, 140)}\n${card.name}: ${(turn.displayText || turn.spokenText).slice(0, 140)}`,
+        )
+        .join('\n');
+    }
+    const client = pickDictationClient(request.channel);
+    return transcribeAndOrganizeAudio({
+      request: { ...request, recentContext },
+      client,
+      characterName: card.name,
+      userAddress: idol?.userAddress,
+      dailySummary: spaceService.getCachedTodaySummary(),
+      onSessionCreated: trackBackgroundSession,
+      onSessionClosed: cleanupReminderSession,
+    });
   };
 
   const SCHEDULE_REACTION_DEBOUNCE_MS = options.scheduleReactionDebounceMs ?? 300;

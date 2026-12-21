@@ -76,6 +76,14 @@ export interface AcpAutoApproveRule {
   readonly tools: readonly string[];
 }
 
+export interface AcpAudioAttachment {
+  readonly type: 'audio';
+  readonly mimeType: string;
+  readonly data: string;
+}
+
+export type AcpPromptAttachment = AcpAudioAttachment;
+
 export interface AcpRawTurnResult {
   readonly turnId: string;
   readonly rawText: string;
@@ -838,6 +846,7 @@ export class AcpClient {
       readonly disableMcp?: boolean;
       readonly systemPromptAppend?: string;
       readonly preserveTags?: boolean;
+      readonly attachments?: readonly AcpPromptAttachment[];
       readonly timeoutMs?: number;
       readonly maxQueueWaitMs?: number;
       readonly onSessionCreated?: (sessionId: string) => void;
@@ -941,13 +950,21 @@ export class AcpClient {
           await applySessionConfig(bgSessionId);
           this.capturingBuffer = chunks;
 
+          const promptBlocks: Array<
+            | { readonly type: 'text'; readonly text: string }
+            | AcpPromptAttachment
+          > = [
+            { type: 'text', text: promptText },
+            ...(opts?.attachments ?? []),
+          ];
+
           const runPromptOnce = async (sid: string): Promise<void> => {
             try {
               await this.rpc(
                 'session/prompt',
                 {
                   sessionId: sid,
-                  prompt: [{ type: 'text', text: promptText }],
+                  prompt: promptBlocks,
                 },
                 remainingMs(promptTimeoutMs),
               );

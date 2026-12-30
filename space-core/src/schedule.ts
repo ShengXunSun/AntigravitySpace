@@ -14,6 +14,7 @@ import {
   type SpaceStoreState,
   type TimeBlock,
   type TimeBlockDraft,
+  type TimedItemNotification,
   type WidgetPlacement,
 } from './schema.js';
 
@@ -460,6 +461,26 @@ function materializeGoal(
   };
 }
 
+function normalizeNotificationLeadMinutes(values: readonly number[]): number[] {
+  const unique = new Set<number>();
+  for (const v of values) {
+    if (Number.isFinite(v)) {
+      const n = Math.trunc(v);
+      if (n >= 0 && n <= 120) unique.add(n);
+    }
+  }
+  return [...unique].sort((a, b) => b - a);
+}
+
+function normalizeTimedItemNotification(raw: TimedItemNotification): TimedItemNotification {
+  return {
+    leadMinutes: normalizeNotificationLeadMinutes(raw.leadMinutes),
+    ...(raw.windowsPopup !== undefined ? { windowsPopup: raw.windowsPopup } : {}),
+    ...(raw.speakInCharacter !== undefined ? { speakInCharacter: raw.speakInCharacter } : {}),
+    ...(raw.speechMode !== undefined ? { speechMode: raw.speechMode } : {}),
+  };
+}
+
 function materializeBlock(
   draft: TimeBlockDraft,
   existingById: ReadonlyMap<string, TimeBlock>,
@@ -468,6 +489,12 @@ function materializeBlock(
 ): TimeBlock {
   assertValidTimeRange(draft.startTime, draft.endTime);
   const existing = draft.id ? existingById.get(draft.id) : undefined;
+  const notification: TimedItemNotification =
+    draft.notification !== undefined
+      ? normalizeTimedItemNotification(draft.notification)
+      : existing?.notification !== undefined
+        ? normalizeTimedItemNotification(existing.notification)
+        : { leadMinutes: [0] };
   return {
     id: draft.id ?? makeId('block'),
     startTime: draft.startTime,
@@ -477,6 +504,7 @@ function materializeBlock(
     status: draft.status ?? existing?.status ?? 'planned',
     goalId: draft.goalId === undefined ? (existing?.goalId ?? null) : draft.goalId,
     remindLeadMinutes: draft.remindLeadMinutes ?? existing?.remindLeadMinutes ?? defaultLeadMinutes,
+    notification,
     triggerAgentCheckIn: draft.triggerAgentCheckIn ?? existing?.triggerAgentCheckIn ?? false,
   };
 }

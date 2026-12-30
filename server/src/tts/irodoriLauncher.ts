@@ -146,6 +146,7 @@ export class IrodoriLauncher {
   private servedModelId: string | null = null;
   private servedModelDefaultSteps: number | null = null;
   private servedModelFinetune = '';
+  private servedModelOptions: ReadonlySet<string> = new Set();
   private readonly logs: string[] = [];
   private startInFlight: Promise<IrodoriProcessStatus> | null = null;
   private stopping = false;
@@ -178,6 +179,10 @@ export class IrodoriLauncher {
 
   public getServedModelId(): string | null {
     return this.servedModelId;
+  }
+
+  public getSupportedOptions(): ReadonlySet<string> {
+    return this.servedModelOptions;
   }
 
   public shouldPassCustomSteps(): boolean {
@@ -242,6 +247,7 @@ export class IrodoriLauncher {
       this.servedModelId = null;
       this.servedModelDefaultSteps = null;
       this.servedModelFinetune = '';
+      this.servedModelOptions = new Set();
       return;
     }
     try {
@@ -253,6 +259,7 @@ export class IrodoriLauncher {
         this.servedModelId = info.id;
         this.servedModelDefaultSteps = info.defaultSteps;
         this.servedModelFinetune = info.finetune;
+        this.servedModelOptions = new Set(info.supportedOptions);
       }
     } catch {
       // Ignore transient model metadata fetch failure.

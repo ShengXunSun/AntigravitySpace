@@ -4,12 +4,16 @@ import {
   DEFAULT_THOUGHT_LEVEL,
   getIdolByCardId,
   getIdolById,
+  type AutomationNotification,
+  type ClockMode,
   type CompanionReactionAction,
+  type TimedItemNotification,
 } from '@antigravity-space/shared';
 import {
   formatLocalHHmm,
   resolveNowAndNext,
   type SpaceRangeDay,
+  type TimeBlock,
 } from '@daily-space/core/browser';
 import type { AvatarAdapter } from './avatar/AvatarAdapter.js';
 import { AuthGate } from './components/AuthGate.js';
@@ -24,10 +28,12 @@ import { AutomationsDashboard } from './components/automations/AutomationsDashbo
 import { PermissionCard } from './components/PermissionCard.js';
 import { PluginsPanel } from './components/PluginsPanel.js';
 import { CalendarCard } from './components/space/CalendarCard.js';
+import { ClockCard } from './components/space/ClockCard.js';
 import { GoalsCard } from './components/space/GoalsCard.js';
 import {
   BellIcon,
   CalendarIcon,
+  ClockIcon,
   ListBlocksIcon,
   NewspaperIcon,
   PartlyCloudyIcon,
@@ -37,7 +43,7 @@ import {
   XIcon,
 } from './components/space/Icons.js';
 import { NewsCard } from './components/space/NewsCard.js';
-import { RemindersCard, formatReminderSummary } from './components/space/RemindersCard.js';
+import { RemindersCard } from './components/space/RemindersCard.js';
 import { ScheduleCard } from './components/space/ScheduleCard.js';
 import { WeatherCard } from './components/space/WeatherCard.js';
 import { CelebrationBurst } from './components/stage/CelebrationBurst.js';
@@ -64,6 +70,7 @@ export type ActiveToolId =
   | 'schedule'
   | 'calendar'
   | 'reminders'
+  | 'clock'
   | 'weather'
   | 'news'
   | 'gemini'
@@ -96,6 +103,8 @@ function formatReactionActionLabel(
   if (action === 'done') return t('reaction.done');
   if (action === 'skipped') return t('reaction.skipped');
   if (action === 'goal_done') return t('reaction.goal_done');
+  if (action === 'clock_countdown_start') return t('reaction.clock_countdown_start');
+  if (action === 'clock_stopwatch_start') return t('reaction.clock_stopwatch_start');
   return t('reaction.goal_future');
 }
 
@@ -163,6 +172,7 @@ function AppContent({
 }) {
   const { lang, t, pick } = useI18n();
   const [activeTool, setActiveTool] = useState<ActiveToolId | null>(null);
+  const [clockInitialTab, setClockInitialTab] = useState<ClockMode>('countdown');
   const [geminiShowSessions, setGeminiShowSessions] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [localHour, setLocalHour] = useState(() => new Date().getHours());
@@ -206,6 +216,10 @@ function AppContent({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOver(false);
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('[data-chat-image-drop="true"]')) {
+      return;
+    }
     const file = e.dataTransfer.files[0];
     if (file && file.type.startsWith('image/')) {
       void c.uploadWallpaper(file);
@@ -260,8 +274,48 @@ function AppContent({
   const calendarCount = todayEvents.length;
   const enabledLoopsCount = c.loops.filter((l) => l.enabled).length;
   const connectedWorkspaceCount = c.workspace.services.filter((s) => s.connected).length;
+  const handleUpdateBlockNotification = useCallback(
+    (blockDate: string, block: TimeBlock, notification: TimedItemNotification) => {
+      void c.mutateSpace(
+        {
+          kind: 'upsert_block',
+          date: blockDate,
+          block: {
+            id: block.id,
+            startTime: block.startTime,
+            endTime: block.endTime,
+            title: block.title,
+            instruction: block.instruction,
+            status: block.status,
+            goalId: block.goalId,
+            remindLeadMinutes: block.remindLeadMinutes,
+            notification,
+            triggerAgentCheckIn: block.triggerAgentCheckIn,
+          },
+        },
+        blockDate,
+      );
+    },
+    [c.mutateSpace],
+  );
+
+  const handleUpdateAutomationNotification = useCallback(
+    (jobId: string, notification: AutomationNotification) => {
+      c.updateLoop(jobId, { notification });
+    },
+    [c.updateLoop],
+  );
+
   const canSyncCalendar = c.workspace.services.some((s) => s.id === 'gcalendar' && s.connected);
   const geminiBusy = c.turnState.phase === 'thinking' || c.turnState.phase === 'awaiting_permission';
+  const anyClockRunning =
+    c.clockState.countdown.status === 'running' || c.clockState.stopwatch.status === 'running';
+  const countdownFinished = c.clockState.countdown.status === 'finished';
+
+  const openClockModal = useCallback((mode?: ClockMode) => {
+    if (mode) setClockInitialTab(mode);
+    setActiveTool('clock');
+  }, []);
 
   const leftItems: readonly LauncherItem[] = [
     {
@@ -295,6 +349,24 @@ function AppContent({
       badgeText: !c.reminderSettings.enabled ? t('nav.off') : undefined,
       active: activeTool === 'reminders',
       onClick: () => toggleTool('reminders'),
+    },
+    {
+      id: 'clock',
+      label: t('nav.clock'),
+      icon: <ClockIcon size={20} />,
+      badgeText: countdownFinished ? '!' : undefined,
+      dot: anyClockRunning ? 'accent' : undefined,
+      active: activeTool === 'clock',
+      onClick: () => {
+        if (activeTool === 'clock') {
+          setActiveTool(null);
+          return;
+        }
+        if (c.clockState.countdown.status === 'idle' && c.clockState.stopwatch.status !== 'idle') {
+          setClockInitialTab('stopwatch');
+        }
+        setActiveTool('clock');
+      },
     },
     {
       id: 'weather',
@@ -392,6 +464,11 @@ function AppContent({
       data-lighting={resolvedLighting}
       onDragOver={(e) => {
         e.preventDefault();
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.('[data-chat-image-drop="true"]')) {
+          if (dragOver) setDragOver(false);
+          return;
+        }
         setDragOver(true);
       }}
       onDragLeave={() => setDragOver(false)}
@@ -561,7 +638,10 @@ function AppContent({
             showSeconds={c.settings.stage.showClockSeconds}
             weather={snap?.weather ?? null}
             tempUnit={snap?.settings.tempUnit ?? 'C'}
+            clock={c.clockState}
+            clockOffsetMs={c.clockOffsetMs}
             onOpenWeather={() => toggleTool('weather')}
+            onOpenClock={openClockModal}
           />
 
           <div className="stage-bubble-anchor">
@@ -652,11 +732,18 @@ function AppContent({
           canSyncCalendar={canSyncCalendar}
           reminderSettings={c.reminderSettings}
           mutedReminderKeys={c.mutedReminderKeys}
+          calendarNotifications={c.calendarNotifications}
           automations={c.loops}
           activeShortName={characterShortName ?? characterName}
           hasVoiceSample={hasActiveVoiceSample}
           onSaveReminderSettings={c.saveReminderSettings}
           onSetReminderMuted={c.setReminderMuted}
+          onSetCalendarNotification={c.setCalendarNotification}
+          onCreateCalendarEvent={c.createCalendarEvent}
+          onUpdateCalendarEvent={c.updateCalendarEvent}
+          onDeleteCalendarEvent={c.deleteCalendarEvent}
+          onUpdateBlockNotification={handleUpdateBlockNotification}
+          onUpdateAutomationNotification={handleUpdateAutomationNotification}
           onSendTestReminder={c.sendTestReminder}
           onSelectScheduleDate={setScheduleDate}
           onSelectCalendarDate={setCalendarDate}
@@ -670,6 +757,7 @@ function AppContent({
           onLoadDate={c.loadSpaceDate}
           onImportLegacy={c.importLegacySpace}
           onOpenLink={openExternalLink}
+          onOpenClock={() => openClockModal()}
         />
       )}
 
@@ -731,9 +819,9 @@ function AppContent({
               daysByDate={c.spaceDaysByDate}
               defaultLeadMinutes={snap.settings.reminderLeadMinutes}
               reminderSummary={
-                c.reminderSettings.blocksEnabled
-                  ? formatReminderSummary(c.reminderSettings, lang)
-                  : t('nav.off')
+                !c.reminderSettings.enabled || !c.reminderSettings.blocksEnabled
+                  ? t('nav.off')
+                  : undefined
               }
               mutedReminderKeys={c.mutedReminderKeys}
               onSelectDate={setScheduleDate}
@@ -766,9 +854,14 @@ function AppContent({
               daysByDate={c.spaceDaysByDate}
               canSendMessage={canSyncCalendar}
               mutedReminderKeys={c.mutedReminderKeys}
+              calendarNotifications={c.calendarNotifications}
               onSelectDate={setCalendarDate}
               onLoadRange={c.loadSpaceRange}
               onSetReminderMuted={c.setReminderMuted}
+              onSetCalendarNotification={c.setCalendarNotification}
+              onCreateCalendarEvent={c.createCalendarEvent}
+              onUpdateCalendarEvent={c.updateCalendarEvent}
+              onDeleteCalendarEvent={c.deleteCalendarEvent}
               onOpenLink={openExternalLink}
               onSyncCalendar={c.syncCalendar}
               onSyncCalendarRange={c.syncCalendarRange}
@@ -790,16 +883,40 @@ function AppContent({
               automations={c.loops}
               settings={c.reminderSettings}
               mutedKeys={c.mutedReminderKeys}
+              calendarNotifications={c.calendarNotifications}
               activeShortName={characterShortName ?? characterName}
               hasVoiceSample={hasActiveVoiceSample}
               onSaveSettings={c.saveReminderSettings}
               onSetMuted={c.setReminderMuted}
+              onUpdateBlockNotification={handleUpdateBlockNotification}
+              onSetCalendarNotification={c.setCalendarNotification}
+              onUpdateAutomationNotification={handleUpdateAutomationNotification}
               onSendTest={c.sendTestReminder}
             />
           </div>
         ) : (
           <div className="space-modal-empty">{t('common.connectingSpace')}</div>
         )}
+      </ToolModal>
+
+      <ToolModal open={activeTool === 'clock'} title={t('nav.clock')} onClose={closeTool}>
+        <div className="ds-scope">
+          <ClockCard
+            clock={c.clockState}
+            clockOffsetMs={c.clockOffsetMs}
+            initialTab={clockInitialTab}
+            onConfigureCountdown={c.configureCountdown}
+            onControlCountdown={c.controlCountdown}
+            onAddCountdownReminder={c.addCountdownReminder}
+            onToggleCountdownReminder={c.toggleCountdownReminder}
+            onRemoveCountdownReminder={c.removeCountdownReminder}
+            onConfigureStopwatch={c.configureStopwatch}
+            onControlStopwatch={c.controlStopwatch}
+            onAddStopwatchReminder={c.addStopwatchReminder}
+            onToggleStopwatchReminder={c.toggleStopwatchReminder}
+            onRemoveStopwatchReminder={c.removeStopwatchReminder}
+          />
+        </div>
       </ToolModal>
 
       <ToolModal open={activeTool === 'weather'} title={t('nav.weather')} onClose={closeTool}>
@@ -963,7 +1080,10 @@ function AppContent({
               shortcutEnabled={activeTool === 'gemini' && !geminiShowSessions}
               recentContext={c.messages
                 .slice(-4)
-                .map((m) => `${m.role === 'user' ? 'User' : 'Gemini'}: ${m.text.slice(0, 220)}`)
+                .map(
+                  (m) =>
+                    `${m.role === 'user' ? 'User' : 'Gemini'}: ${(m.text || (m.images?.length ? '[Image]' : '')).slice(0, 220)}`,
+                )
                 .join('\n')}
               onSend={c.sendPrompt}
               onStop={c.bargeInStop}

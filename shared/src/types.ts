@@ -2,10 +2,24 @@ import { z } from 'zod';
 import {
   GeocodedCitySchema,
   LocalDateSchema,
+  LocalTimeSchema,
   SpaceMutationSchema,
   SpaceRangeSnapshotSchema,
   SpaceSnapshotSchema,
 } from '@daily-space/core/schema';
+import {
+  CalendarNotificationsMapSchema,
+  DEFAULT_REMINDER_LEAD_MINUTES,
+  TimedItemNotificationSchema,
+  TimedItemSpeechModeSchema,
+} from './notifications.js';
+import {
+  ClockReminderInputSchema,
+  ClockSnapshotSchema,
+  CountdownControlActionSchema,
+  MAX_CLOCK_SECONDS,
+  StopwatchControlActionSchema,
+} from './clock.js';
 import {
   AutomationCreateInputSchema,
   AutomationJobSchema,
@@ -46,6 +60,20 @@ export type TtsProvider = z.infer<typeof TtsProviderSchema>;
 export const TtsBackendSchema = z.enum(['speech_cpp', 'irodori_server']);
 export type TtsBackend = z.infer<typeof TtsBackendSchema>;
 
+export const TtsCfgGuidanceModeSchema = z.enum(['independent', 'alternating']);
+export type TtsCfgGuidanceMode = z.infer<typeof TtsCfgGuidanceModeSchema>;
+
+export const DEFAULT_TTS_TUNING = {
+  steps: 64,
+  cfgGuidanceMode: 'alternating' as TtsCfgGuidanceMode,
+  cfgScaleText: 2.4,
+  cfgScaleSpeaker: 3.6,
+  cfgScaleInstructions: 2.5,
+  cfgScaleTag: 2.5,
+  truncationFactor: 0.85,
+  keepTail: true,
+} as const;
+
 export const IrodoriTtsConfigSchema = z.object({
   provider: TtsProviderSchema,
   backend: TtsBackendSchema.default('speech_cpp'),
@@ -53,7 +81,14 @@ export const IrodoriTtsConfigSchema = z.object({
   serverDir: z.string().max(400).default(''),
   modelFile: z.string().trim().max(200).default('Irodori-TTS-1.3B-v5-F16.gguf'),
   device: z.string().trim().min(1).max(60).default('auto'),
-  steps: z.number().int().min(1).max(100).default(40),
+  steps: z.number().int().min(1).max(100).default(DEFAULT_TTS_TUNING.steps),
+  cfgGuidanceMode: TtsCfgGuidanceModeSchema.default(DEFAULT_TTS_TUNING.cfgGuidanceMode),
+  cfgScaleText: z.number().min(0).max(10).default(DEFAULT_TTS_TUNING.cfgScaleText),
+  cfgScaleSpeaker: z.number().min(0).max(10).default(DEFAULT_TTS_TUNING.cfgScaleSpeaker),
+  cfgScaleInstructions: z.number().min(0).max(10).default(DEFAULT_TTS_TUNING.cfgScaleInstructions),
+  cfgScaleTag: z.number().min(0).max(10).default(DEFAULT_TTS_TUNING.cfgScaleTag),
+  truncationFactor: z.number().min(0.1).max(2.0).default(DEFAULT_TTS_TUNING.truncationFactor),
+  keepTail: z.boolean().default(DEFAULT_TTS_TUNING.keepTail),
   autoStart: z.boolean().default(true),
   model: z.string().trim().min(1).max(120),
   voice: z.string().trim().max(120),
@@ -225,13 +260,10 @@ export const AgentModelPrefsSchema = z.object({
 });
 export type AgentModelPrefs = z.infer<typeof AgentModelPrefsSchema>;
 
-export const REMINDER_LEAD_OPTIONS = [30, 15, 10, 5, 0] as const;
-export const DEFAULT_REMINDER_LEAD_MINUTES = [30, 15, 0] as const;
-
-export const ReminderSourceSchema = z.enum(['calendar', 'block', 'automation']);
+export const ReminderSourceSchema = z.enum(['calendar', 'block', 'automation', 'clock']);
 export type ReminderSource = z.infer<typeof ReminderSourceSchema>;
 
-export const ReminderSpeechModeSchema = z.enum(['llm', 'template']);
+export const ReminderSpeechModeSchema = TimedItemSpeechModeSchema;
 export type ReminderSpeechMode = z.infer<typeof ReminderSpeechModeSchema>;
 
 export const ReminderDismissReasonSchema = z.enum(['dismiss', 'mute', 'open']);
@@ -243,7 +275,11 @@ export type ScheduleReactionAction = z.infer<typeof ScheduleReactionActionSchema
 export const GoalReactionActionSchema = z.enum(['goal_done', 'goal_future']);
 export type GoalReactionAction = z.infer<typeof GoalReactionActionSchema>;
 
-export const CompanionReactionSourceSchema = z.enum(['schedule_status', 'goal_action']);
+export const CompanionReactionSourceSchema = z.enum([
+  'schedule_status',
+  'goal_action',
+  'clock_start',
+]);
 export type CompanionReactionSource = z.infer<typeof CompanionReactionSourceSchema>;
 
 export const CompanionReactionActionSchema = z.enum([
@@ -252,6 +288,8 @@ export const CompanionReactionActionSchema = z.enum([
   'skipped',
   'goal_done',
   'goal_future',
+  'clock_countdown_start',
+  'clock_stopwatch_start',
 ]);
 export type CompanionReactionAction = z.infer<typeof CompanionReactionActionSchema>;
 
@@ -260,6 +298,7 @@ export const ReminderSettingsSchema = z.object({
   calendarEnabled: z.boolean().default(true),
   blocksEnabled: z.boolean().default(true),
   automationsEnabled: z.boolean().default(true),
+  clockEnabled: z.boolean().default(true),
   scheduleReactionsEnabled: z.boolean().default(true),
   leadMinutes: z.array(z.number().int().min(0).max(120)).default([...DEFAULT_REMINDER_LEAD_MINUTES]),
   windowsPopup: z.boolean().default(true),
@@ -274,6 +313,7 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   calendarEnabled: true,
   blocksEnabled: true,
   automationsEnabled: true,
+  clockEnabled: true,
   scheduleReactionsEnabled: true,
   leadMinutes: [...DEFAULT_REMINDER_LEAD_MINUTES],
   windowsPopup: true,
@@ -281,17 +321,6 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   speechMode: 'llm',
   syncIntervalMinutes: 5,
 };
-
-export function normalizeReminderLeadMinutes(values: readonly number[]): number[] {
-  const unique = new Set<number>();
-  for (const v of values) {
-    if (Number.isFinite(v)) {
-      const n = Math.trunc(v);
-      if (n >= 0 && n <= 120) unique.add(n);
-    }
-  }
-  return [...unique].sort((a, b) => b - a);
-}
 
 export function makeCalendarOccurrenceKey(date: string, eventId: string, startIso: string): string {
   return `${date}:gcal:${eventId}:${startIso}`;
@@ -406,12 +435,56 @@ export const MemoryEntrySchema = z.object({
 });
 export type MemoryEntry = z.infer<typeof MemoryEntrySchema>;
 
+export const ALLOWED_CHAT_IMAGE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+] as const;
+
+export const MAX_CHAT_IMAGES_PER_MESSAGE = 4;
+export const MAX_CHAT_IMAGE_BASE64_LEN = 11_000_000;
+export const MAX_CHAT_THUMBNAIL_DATA_URL_LEN = 120_000;
+
+export const ChatImageMimeTypeSchema = z.enum(ALLOWED_CHAT_IMAGE_MIME_TYPES);
+export type ChatImageMimeType = z.infer<typeof ChatImageMimeTypeSchema>;
+
+const THUMBNAIL_DATA_URL_RE = /^data:image\/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$/;
+
+export const StoredImageThumbnailSchema = z.object({
+  name: z.string().trim().max(160),
+  mimeType: ChatImageMimeTypeSchema,
+  thumbnailDataUrl: z
+    .string()
+    .max(MAX_CHAT_THUMBNAIL_DATA_URL_LEN)
+    .regex(THUMBNAIL_DATA_URL_RE, 'Invalid image thumbnail data URL'),
+  width: z.number().int().min(1).max(16_384).optional(),
+  height: z.number().int().min(1).max(16_384).optional(),
+});
+export type StoredImageThumbnail = z.infer<typeof StoredImageThumbnailSchema>;
+
+export const ChatImageAttachmentSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().max(160).default('image.png'),
+  mimeType: ChatImageMimeTypeSchema,
+  data: z.string().min(4).max(MAX_CHAT_IMAGE_BASE64_LEN),
+  thumbnailDataUrl: z
+    .string()
+    .max(MAX_CHAT_THUMBNAIL_DATA_URL_LEN)
+    .regex(THUMBNAIL_DATA_URL_RE, 'Invalid image thumbnail data URL')
+    .optional(),
+  width: z.number().int().min(1).max(16_384).optional(),
+  height: z.number().int().min(1).max(16_384).optional(),
+});
+export type ChatImageAttachment = z.infer<typeof ChatImageAttachmentSchema>;
+
 export const CompanionTurnSchema = z.object({
   turnId: z.string(),
   index: z.number().int().min(1),
   createdAt: z.string(),
   userName: z.string(),
   userMessage: z.string(),
+  images: z.array(StoredImageThumbnailSchema).max(MAX_CHAT_IMAGES_PER_MESSAGE).optional(),
   spokenText: z.string(),
   displayText: z.string(),
   mood: AvatarMoodSchema,
@@ -497,14 +570,16 @@ export type CompanionStateSnapshot = z.infer<typeof CompanionStateSnapshotSchema
 export const ClientCommandSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('prompt'),
-    text: z.string().trim().min(1),
+    text: z.string().trim().max(200_000),
+    images: z.array(ChatImageAttachmentSchema).max(MAX_CHAT_IMAGES_PER_MESSAGE).optional(),
   }),
   z.object({
     kind: z.literal('cancel'),
   }),
   z.object({
     kind: z.literal('companion_prompt'),
-    text: z.string().trim().min(1),
+    text: z.string().trim().max(200_000),
+    images: z.array(ChatImageAttachmentSchema).max(MAX_CHAT_IMAGES_PER_MESSAGE).optional(),
   }),
   z.object({
     kind: z.literal('companion_cancel'),
@@ -725,6 +800,43 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
     patch: ReminderSettingsSchema.partial(),
   }),
   z.object({
+    kind: z.literal('space_set_calendar_notification'),
+    eventId: z.string().trim().min(1).max(320),
+    startIso: z.string().trim().min(1).max(80),
+    notification: TimedItemNotificationSchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal('space_create_calendar_event'),
+    date: LocalDateSchema,
+    summary: z.string().trim().min(1).max(300),
+    allDay: z.boolean().optional(),
+    startTime: LocalTimeSchema.optional(),
+    endTime: LocalTimeSchema.optional(),
+    location: z.string().max(500).optional(),
+    description: z.string().max(4000).optional(),
+    notification: TimedItemNotificationSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('space_update_calendar_event'),
+    eventId: z.string().trim().min(1).max(320),
+    originalDate: LocalDateSchema,
+    originalStartIso: z.string().trim().min(1).max(80),
+    date: LocalDateSchema,
+    summary: z.string().trim().min(1).max(300),
+    allDay: z.boolean().optional(),
+    startTime: LocalTimeSchema.optional(),
+    endTime: LocalTimeSchema.optional(),
+    location: z.string().max(500).optional(),
+    description: z.string().max(4000).optional(),
+    notification: TimedItemNotificationSchema.nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal('space_delete_calendar_event'),
+    eventId: z.string().trim().min(1).max(320),
+    date: LocalDateSchema,
+    startIso: z.string().trim().min(1).max(80),
+  }),
+  z.object({
     kind: z.literal('space_set_reminder_muted'),
     occurrenceKey: z.string().trim().min(1).max(320),
     muted: z.boolean(),
@@ -736,6 +848,60 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('space_test_reminder'),
+  }),
+  z.object({
+    kind: z.literal('clock_get_state'),
+  }),
+  z.object({
+    kind: z.literal('clock_countdown_configure'),
+    label: z.string().max(80).optional(),
+    durationSec: z.number().int().min(1).max(MAX_CLOCK_SECONDS).optional(),
+    reminders: z.array(ClockReminderInputSchema).max(32).optional(),
+    windowsPopup: z.boolean().nullable().optional(),
+    speakInCharacter: z.boolean().nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal('clock_countdown_control'),
+    action: CountdownControlActionSchema,
+  }),
+  z.object({
+    kind: z.literal('clock_countdown_add_reminder'),
+    atSec: z.number().int().min(0).max(MAX_CLOCK_SECONDS),
+    note: z.string().trim().max(120).optional(),
+  }),
+  z.object({
+    kind: z.literal('clock_countdown_toggle_reminder'),
+    id: z.string().trim().min(1).max(120),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('clock_countdown_remove_reminder'),
+    id: z.string().trim().min(1).max(120),
+  }),
+  z.object({
+    kind: z.literal('clock_stopwatch_configure'),
+    label: z.string().max(80).optional(),
+    reminders: z.array(ClockReminderInputSchema).max(32).optional(),
+    windowsPopup: z.boolean().nullable().optional(),
+    speakInCharacter: z.boolean().nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal('clock_stopwatch_control'),
+    action: StopwatchControlActionSchema,
+  }),
+  z.object({
+    kind: z.literal('clock_stopwatch_add_reminder'),
+    atSec: z.number().int().min(1).max(MAX_CLOCK_SECONDS),
+    note: z.string().trim().max(120).optional(),
+  }),
+  z.object({
+    kind: z.literal('clock_stopwatch_toggle_reminder'),
+    id: z.string().trim().min(1).max(120),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('clock_stopwatch_remove_reminder'),
+    id: z.string().trim().min(1).max(120),
   }),
 ]);
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;
@@ -1009,6 +1175,11 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     kind: z.literal('space_reminder_state'),
     settings: ReminderSettingsSchema,
     mutedKeys: z.array(z.string()),
+    calendarNotifications: CalendarNotificationsMapSchema.default({}),
+  }),
+  z.object({
+    kind: z.literal('clock_state'),
+    clock: ClockSnapshotSchema,
   }),
   z.object({
     kind: z.literal('space_reminder_dismissed'),
@@ -1025,6 +1196,7 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     blockTitle: z.string().optional(),
     goalId: z.string().optional(),
     goalTitle: z.string().optional(),
+    clockLabel: z.string().optional(),
     celebrate: z.boolean().optional(),
     spokenText: z.string(),
     spokenChunks: z.array(z.string()).optional(),

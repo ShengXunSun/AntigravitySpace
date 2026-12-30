@@ -376,7 +376,7 @@ export const IDOL_ROSTER: readonly IdolRosterEntry[] = [
   {
     idolId: 'nasr',
     cardId: 'idol-nasr',
-    voiceId: null,
+    voiceId: 'asari',
     name: 'Neo Asari',
     shortName: 'Asari-sensei',
     jpName: '根緒亜紗里',
@@ -402,7 +402,7 @@ export const IDOL_ROSTER: readonly IdolRosterEntry[] = [
   {
     idolId: 'krnh',
     cardId: 'idol-krnh',
-    voiceId: null,
+    voiceId: 'rinha',
     name: 'Kaya Rinha',
     shortName: 'Rinha',
     jpName: '賀陽燐羽',

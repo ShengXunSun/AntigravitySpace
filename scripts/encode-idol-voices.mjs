@@ -38,7 +38,7 @@ const MIN_SECONDS = 12.0;
 const MAX_CLIP_SECONDS = 15.0;
 const BAD_FOLDER_RE = /不太好|不太行|不行|有点烂|不对|电音|怒音/;
 
-/** @type {Array<{ idolId: string; zhFolder: string; baseVoice: string; groups: Record<string, string[]> }>} */
+/** @type {Array<{ idolId: string; zhFolder: string; baseVoice: string; groups?: Record<string, string[]>; explicitClips?: Record<string, string[]> }>} */
 const IDOL_PLANS = [
   {
     idolId: 'fktn',
@@ -194,6 +194,68 @@ const IDOL_PLANS = [
       soft: ['弱气', '别扭+害羞', '迟疑'],
     },
   },
+  {
+    idolId: 'nasr',
+    zhFolder: '根绪亚纱里',
+    baseVoice: 'asari',
+    explicitClips: {
+      '': [
+        'reference/reference_01.wav',
+        'reference/reference_02.wav',
+        'reference/reference_03.wav',
+        'reference/reference_04.wav',
+        'reference/reference_05.wav',
+        'reference/reference_06.wav',
+        'reference/reference_07.wav',
+        'reference/reference_08.wav',
+        'reference/reference_09.wav',
+      ],
+      soft: ['showcase_reference/audio/ref_10.wav', 'showcase_reference/audio/ref_11.wav'],
+      excited: [
+        'showcase_reference/audio/ref_12.wav',
+        'showcase_reference/audio/ref_13.wav',
+        'showcase_reference/audio/ref_14.wav',
+        'showcase_reference/audio/ref_15.wav',
+        'showcase_reference/audio/ref_16.wav',
+        'showcase_reference/audio/ref_17.wav',
+      ],
+    },
+  },
+  {
+    idolId: 'krnh',
+    zhFolder: '贺阳燐羽',
+    baseVoice: 'rinha',
+    explicitClips: {
+      '': [
+        'reference/reference_01.wav',
+        'reference/reference_02.wav',
+        'reference/reference_03.wav',
+        'reference/reference_04.wav',
+        'reference/reference_05.wav',
+        'reference/reference_06.wav',
+        'reference/reference_07.wav',
+      ],
+      gentle: [
+        'showcase_reference/audio/ref_08.wav',
+        'showcase_reference/audio/ref_09.wav',
+        'showcase_reference/audio/ref_10.wav',
+        'showcase_reference/audio/ref_11.wav',
+      ],
+      soft: [
+        'showcase_reference/audio/ref_12.wav',
+        'showcase_reference/audio/ref_13.wav',
+        'showcase_reference/audio/ref_14.wav',
+      ],
+      excited: [
+        'showcase_reference/audio/ref_15.wav',
+        'showcase_reference/audio/ref_16.wav',
+        'showcase_reference/audio/ref_17.wav',
+        'showcase_reference/audio/ref_18.wav',
+        'showcase_reference/audio/ref_19.wav',
+        'showcase_reference/audio/ref_21.wav',
+      ],
+    },
+  },
 ];
 
 function parseArgs(argv) {
@@ -339,12 +401,14 @@ function main() {
   try {
     for (const plan of IDOL_PLANS) {
       if (opts.only && !opts.only.has(plan.idolId) && !opts.only.has(plan.baseVoice)) continue;
-      const zipPath = join(opts.source, plan.zhFolder, '参考音频.zip');
-      if (!existsSync(zipPath)) {
+      const idolRoot = join(opts.source, plan.zhFolder);
+      const isExplicit = Boolean(plan.explicitClips);
+      const zipPath = join(idolRoot, '参考音频.zip');
+      if (!isExplicit && !existsSync(zipPath)) {
         throw new Error(`Missing voice archive: ${zipPath}`);
       }
 
-      const presetEntries = Object.entries(plan.groups);
+      const presetEntries = Object.entries(plan.explicitClips ?? plan.groups ?? {});
       const needsAny = presetEntries.some(([suffix]) => {
         const voiceId = suffix ? `${plan.baseVoice}_${suffix}` : plan.baseVoice;
         const outFile = join(opts.out, `${voiceId}.voice.gguf`);
@@ -372,21 +436,39 @@ function main() {
       }
 
       const extractDir = join(opts.tmp, plan.idolId);
-      console.log(`[extract] ${plan.idolId} (${plan.zhFolder})`);
-      extractZip(zipPath, extractDir);
-      const wavsByFolder = collectWavsByFolder(extractDir);
+      let wavsByFolder = null;
       const usedPaths = new Set();
+      if (!isExplicit) {
+        console.log(`[extract] ${plan.idolId} (${plan.zhFolder})`);
+        extractZip(zipPath, extractDir);
+        wavsByFolder = collectWavsByFolder(extractDir);
+      } else {
+        console.log(`[folder] ${plan.idolId} (${plan.zhFolder})`);
+      }
 
-      for (const [suffix, folders] of presetEntries) {
+      for (const [suffix, spec] of presetEntries) {
         const voiceId = suffix ? `${plan.baseVoice}_${suffix}` : plan.baseVoice;
         const outFile = join(opts.out, `${voiceId}.voice.gguf`);
-        const { chosen, total, folders: usedFolders } = pickClips(wavsByFolder, folders, usedPaths);
+        let chosen;
+        let total;
+        let usedFolders;
+        if (isExplicit) {
+          chosen = spec.map((rel) => {
+            const full = join(idolRoot, rel);
+            if (!existsSync(full)) throw new Error(`Missing voice clip: ${full}`);
+            return { path: full, name: basename(full), seconds: readWavDurationSeconds(full) };
+          });
+          total = chosen.reduce((acc, c) => acc + c.seconds, 0);
+          usedFolders = [...new Set(spec.map((rel) => rel.split('/')[0]))];
+        } else {
+          ({ chosen, total, folders: usedFolders } = pickClips(wavsByFolder, spec, usedPaths));
+        }
 
         if (chosen.length === 0 || (suffix !== '' && total < MIN_SECONDS)) {
           skipped.push({
             idolId: plan.idolId,
             voiceId,
-            folders,
+            folders: spec,
             clips: chosen.length,
             seconds: Number(total.toFixed(1)),
           });

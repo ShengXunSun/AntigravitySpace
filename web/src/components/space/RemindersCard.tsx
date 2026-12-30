@@ -1,12 +1,16 @@
 import {
-  REMINDER_LEAD_OPTIONS,
   describeCron,
   makeAutomationOccurrenceKey,
   makeBlockOccurrenceKey,
+  makeCalendarNotificationKey,
   makeCalendarOccurrenceKey,
-  normalizeReminderLeadMinutes,
+  normalizeAutomationNotification,
+  normalizeTimedItemNotification,
   type AutomationJob,
+  type AutomationNotification,
+  type CalendarNotificationsMap,
   type ReminderSettings,
+  type TimedItemNotification,
 } from '@antigravity-space/shared';
 import {
   formatLocalHHmm,
@@ -14,10 +18,19 @@ import {
   type CalendarEventItem,
   type TimeBlock,
 } from '@daily-space/core/browser';
-import { memo, useMemo, type ReactElement } from 'react';
+import { memo, useMemo, useState, type ReactElement } from 'react';
 import { useI18n, type UiLanguage } from '../../i18n/index.js';
 import { formatDateTime } from '../automations/formatters.js';
-import { BellIcon, BellOffIcon } from './Icons';
+import { BellIcon, BellOffIcon, ClockIcon } from './Icons';
+import {
+  AutomationNotificationPicker,
+  TimedNotificationPicker,
+  formatAutomationNotificationSummary,
+  formatReminderLeadLabel,
+  formatTimedNotificationSummary,
+} from './NotificationTimingPicker.js';
+
+export { formatReminderLeadLabel };
 
 export interface RemindersCardProps {
   readonly date: string;
@@ -27,38 +40,56 @@ export interface RemindersCardProps {
   readonly automations?: readonly AutomationJob[];
   readonly settings: ReminderSettings;
   readonly mutedKeys: readonly string[];
+  readonly calendarNotifications?: Readonly<CalendarNotificationsMap>;
   readonly activeShortName?: string;
   readonly hasVoiceSample?: boolean;
   readonly onSaveSettings: (patch: Partial<ReminderSettings>) => void;
   readonly onSetMuted: (occurrenceKey: string, muted: boolean) => void;
+  readonly onUpdateBlockNotification?: (
+    date: string,
+    block: TimeBlock,
+    notification: TimedItemNotification,
+  ) => void;
+  readonly onSetCalendarNotification?: (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ) => void;
+  readonly onUpdateAutomationNotification?: (
+    jobId: string,
+    notification: AutomationNotification,
+  ) => void;
   readonly onSendTest: () => void;
 }
 
-interface UnifiedReminderItem {
-  readonly occurrenceKey: string;
-  readonly source: 'schedule' | 'calendar';
-  readonly timeLabel: string;
-  readonly sortMin: number;
-  readonly title: string;
-  readonly sourceEnabled: boolean;
-}
-
-export function formatReminderLeadLabel(minutes: number, lang: UiLanguage = 'en'): string {
-  if (lang === 'zh') {
-    return minutes === 0 ? '开始时' : `${minutes}分钟`;
-  }
-  return minutes === 0 ? 'Now' : `${minutes}m`;
-}
+type UnifiedReminderItem =
+  | {
+      readonly occurrenceKey: string;
+      readonly source: 'schedule';
+      readonly timeLabel: string;
+      readonly sortMin: number;
+      readonly title: string;
+      readonly sourceEnabled: boolean;
+      readonly block: TimeBlock;
+      readonly notification: TimedItemNotification;
+    }
+  | {
+      readonly occurrenceKey: string;
+      readonly source: 'calendar';
+      readonly timeLabel: string;
+      readonly sortMin: number;
+      readonly title: string;
+      readonly sourceEnabled: boolean;
+      readonly event: CalendarEventItem;
+      readonly notification: TimedItemNotification;
+    };
 
 export function formatReminderSummary(
   settings: ReminderSettings,
   lang: UiLanguage = 'en',
 ): string {
   if (!settings.enabled) return lang === 'zh' ? '关闭' : 'Off';
-  if (settings.leadMinutes.length === 0) return lang === 'zh' ? '未设时机' : 'No timings';
-  return settings.leadMinutes
-    .map((mins) => formatReminderLeadLabel(mins, lang))
-    .join(lang === 'zh' ? '、' : ', ');
+  return lang === 'zh' ? '按项设置' : 'Per item';
 }
 
 function formatNextRun(
@@ -95,13 +126,18 @@ export const RemindersCard = memo(function RemindersCard({
   automations = [],
   settings,
   mutedKeys,
+  calendarNotifications,
   activeShortName,
   hasVoiceSample,
   onSaveSettings,
   onSetMuted,
+  onUpdateBlockNotification,
+  onSetCalendarNotification,
+  onUpdateAutomationNotification,
   onSendTest,
 }: RemindersCardProps): ReactElement {
   const { lang, locale, t, pick } = useI18n();
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const mutedSet = useMemo<ReadonlySet<string>>(() => new Set(mutedKeys), [mutedKeys]);
   const summary = formatReminderSummary(settings, lang);
 
@@ -116,6 +152,8 @@ export const RemindersCard = memo(function RemindersCard({
         sortMin: parseTimeToMinutes(block.startTime),
         title: block.title.trim() || pick('Scheduled block', '已安排日程'),
         sourceEnabled: settings.blocksEnabled,
+        block,
+        notification: normalizeTimedItemNotification(block.notification),
       });
     }
     for (const event of events) {
@@ -123,6 +161,8 @@ export const RemindersCard = memo(function RemindersCard({
       const startMs = Date.parse(event.startIso);
       if (!Number.isFinite(startMs)) continue;
       const startHHmm = formatLocalHHmm(new Date(startMs), timezone);
+      const notifKey = makeCalendarNotificationKey(event.id, event.startIso);
+      const saved = calendarNotifications?.[notifKey]?.notification;
       items.push({
         occurrenceKey: makeCalendarOccurrenceKey(date, event.id, event.startIso),
         source: 'calendar',
@@ -130,6 +170,8 @@ export const RemindersCard = memo(function RemindersCard({
         sortMin: parseTimeToMinutes(startHHmm),
         title: event.summary.trim() || pick('(No title)', '（无标题）'),
         sourceEnabled: settings.calendarEnabled,
+        event,
+        notification: normalizeTimedItemNotification(saved),
       });
     }
     items.sort((a, b) => {
@@ -137,7 +179,16 @@ export const RemindersCard = memo(function RemindersCard({
       return a.title.localeCompare(b.title);
     });
     return items;
-  }, [blocks, date, events, pick, settings.blocksEnabled, settings.calendarEnabled, timezone]);
+  }, [
+    blocks,
+    calendarNotifications,
+    date,
+    events,
+    pick,
+    settings.blocksEnabled,
+    settings.calendarEnabled,
+    timezone,
+  ]);
 
   const enabledAutomations = useMemo<readonly AutomationJob[]>(() => {
     return automations
@@ -152,12 +203,8 @@ export const RemindersCard = memo(function RemindersCard({
       });
   }, [automations]);
 
-  const toggleLeadMinute = (minutes: number): void => {
-    const exists = settings.leadMinutes.includes(minutes);
-    const next = exists
-      ? settings.leadMinutes.filter((m) => m !== minutes)
-      : [...settings.leadMinutes, minutes];
-    onSaveSettings({ leadMinutes: normalizeReminderLeadMinutes(next) });
+  const toggleExpanded = (key: string) => {
+    setExpandedKey((prev) => (prev === key ? null : key));
   };
 
   return (
@@ -222,36 +269,22 @@ export const RemindersCard = memo(function RemindersCard({
               />
               <span>{t('notif.source.automations')}</span>
             </label>
+            <label className="ds-rem-check">
+              <input
+                type="checkbox"
+                checked={settings.clockEnabled}
+                disabled={!settings.enabled}
+                onChange={(e) => onSaveSettings({ clockEnabled: e.target.checked })}
+              />
+              <span>{t('notif.source.clock')}</span>
+            </label>
           </div>
           <p className="ds-rem-note">
             {pick(
-              'Muting or unchecking silences notifications only; enabled automations keep running in Automations.',
-              '静音或取消勾选仅会静默通知；已启用的自动化任务仍会在“自动化”中继续运行。',
+              'Each schedule block, calendar event, and automation has its own notification timing (default: Now / On finish). Click any timing badge below or edit directly in Schedule, Calendar, or Automations.',
+              '每个日程时间块、日历事件和自动化任务均独立设置提醒时机（默认：开始时 / 完成时）。点击下方任意提醒标签即可调整，也可在日程、日历或自动化中分别编辑。',
             )}
           </p>
-        </div>
-
-        <div className="ds-rem-group" aria-disabled={!settings.enabled}>
-          <span className="ds-rem-label">
-            {pick('Remind before Calendar and Schedule items', '日历与日程提前提醒时机')}
-          </span>
-          <div className="ds-rem-pills" role="group" aria-label={pick('Reminder timings', '提醒时机')}>
-            {REMINDER_LEAD_OPTIONS.map((mins) => {
-              const active = settings.leadMinutes.includes(mins);
-              return (
-                <button
-                  key={mins}
-                  type="button"
-                  className={active ? 'ds-rem-pill is-active' : 'ds-rem-pill'}
-                  aria-pressed={active}
-                  disabled={!settings.enabled}
-                  onClick={() => toggleLeadMinute(mins)}
-                >
-                  {formatReminderLeadLabel(mins, lang)}
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         <div className="ds-rem-group">
@@ -337,38 +370,95 @@ export const RemindersCard = memo(function RemindersCard({
             {upcomingItems.map((item) => {
               const isMuted = mutedSet.has(item.occurrenceKey);
               const inactive = !settings.enabled || !item.sourceEnabled;
+              const isExpanded = expandedKey === item.occurrenceKey;
+              const canEdit =
+                item.source === 'schedule'
+                  ? Boolean(onUpdateBlockNotification)
+                  : Boolean(onSetCalendarNotification);
+              const timingSummary = formatTimedNotificationSummary(item.notification, lang, {
+                muted: isMuted,
+              });
               return (
                 <li
                   key={item.occurrenceKey}
-                  className={inactive ? 'ds-rem-up-item is-dim' : 'ds-rem-up-item'}
+                  className={
+                    inactive
+                      ? 'ds-rem-up-item ds-rem-up-item--stack is-dim'
+                      : 'ds-rem-up-item ds-rem-up-item--stack'
+                  }
                 >
-                  <span className="ds-tabular ds-rem-up-time">{item.timeLabel}</span>
-                  <span className={`ds-rem-src ds-rem-src--${item.source}`}>
-                    {item.source === 'calendar' ? t('notif.badge.calendar') : t('notif.badge.schedule')}
-                  </span>
-                  <span className="ds-rem-up-title">{item.title}</span>
-                  <button
-                    type="button"
-                    className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
-                    onClick={() => onSetMuted(item.occurrenceKey, !isMuted)}
-                    aria-label={
-                      isMuted
-                        ? pick(`Resume reminders for ${item.title}`, `恢复「${item.title}」的提醒`)
-                        : pick(`Stop reminders for ${item.title}`, `停止「${item.title}」的提醒`)
-                    }
-                  >
-                    {isMuted ? (
-                      <>
-                        <BellOffIcon size={12} />
-                        <span>{pick('Muted · Resume', '已静音 · 恢复')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <BellIcon size={12} />
-                        <span>{t('notif.mute')}</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="ds-rem-up-row">
+                    <span className="ds-tabular ds-rem-up-time">{item.timeLabel}</span>
+                    <span className={`ds-rem-src ds-rem-src--${item.source}`}>
+                      {item.source === 'calendar' ? t('notif.badge.calendar') : t('notif.badge.schedule')}
+                    </span>
+                    <span className="ds-rem-up-title">{item.title}</span>
+                    <button
+                      type="button"
+                      className={
+                        isExpanded
+                          ? 'ds-rem-row-btn ds-rem-timing-btn is-active'
+                          : 'ds-rem-row-btn ds-rem-timing-btn'
+                      }
+                      aria-expanded={isExpanded}
+                      disabled={!canEdit}
+                      onClick={() => toggleExpanded(item.occurrenceKey)}
+                      aria-label={pick(
+                        `Configure notification timing for ${item.title}`,
+                        `设置「${item.title}」的提醒时机`,
+                      )}
+                      title={pick('Set notification times', '设置提醒时机')}
+                    >
+                      <ClockIcon size={11} />
+                      <span>{timingSummary}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
+                      onClick={() => onSetMuted(item.occurrenceKey, !isMuted)}
+                      aria-label={
+                        isMuted
+                          ? pick(`Resume reminders for ${item.title}`, `恢复「${item.title}」的提醒`)
+                          : pick(`Stop reminders for ${item.title}`, `停止「${item.title}」的提醒`)
+                      }
+                    >
+                      {isMuted ? (
+                        <>
+                          <BellOffIcon size={12} />
+                          <span>{pick('Muted · Resume', '已静音 · 恢复')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellIcon size={12} />
+                          <span>{t('notif.mute')}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {isExpanded && canEdit && (
+                    <div className="ds-rem-up-editor">
+                      <TimedNotificationPicker
+                        compact
+                        value={item.notification}
+                        ariaLabel={pick(
+                          `Notification timings for ${item.title}`,
+                          `「${item.title}」的提醒时机`,
+                        )}
+                        onChange={(nextNotif) => {
+                          if (item.source === 'schedule') {
+                            onUpdateBlockNotification?.(date, item.block, nextNotif);
+                          } else {
+                            onSetCalendarNotification?.(
+                              item.event.id,
+                              item.event.startIso,
+                              nextNotif,
+                            );
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -397,46 +487,93 @@ export const RemindersCard = memo(function RemindersCard({
               const occKey = makeAutomationOccurrenceKey(job.id);
               const isMuted = mutedSet.has(occKey);
               const inactive = !settings.enabled || !settings.automationsEnabled;
+              const isExpanded = expandedKey === occKey;
+              const canEdit = Boolean(onUpdateAutomationNotification);
+              const autoSummary = formatAutomationNotificationSummary(job, lang, {
+                muted: isMuted,
+              });
               const nextLabel = job.nextRunAt
                 ? formatNextRun(job.nextRunAt, job.timezone || timezone, lang, locale)
                 : describeCron(job.cron);
               return (
                 <li
                   key={job.id}
-                  className={inactive ? 'ds-rem-up-item is-dim' : 'ds-rem-up-item'}
+                  className={
+                    inactive
+                      ? 'ds-rem-up-item ds-rem-up-item--stack is-dim'
+                      : 'ds-rem-up-item ds-rem-up-item--stack'
+                  }
                 >
-                  <span className="ds-rem-src ds-rem-src--automation">
-                    {t('notif.badge.automation')}
-                  </span>
-                  <span className="ds-rem-src ds-rem-src--runner">
-                    {job.runner === 'character' ? t('nav.character') : t('nav.gemini')}
-                  </span>
-                  <div className="ds-rem-up-meta">
-                    <span className="ds-rem-up-title">{job.name}</span>
-                    <span className="ds-rem-up-sub ds-tabular">{nextLabel}</span>
+                  <div className="ds-rem-up-row">
+                    <span className="ds-rem-src ds-rem-src--automation">
+                      {t('notif.badge.automation')}
+                    </span>
+                    <span className="ds-rem-src ds-rem-src--runner">
+                      {job.runner === 'character' ? t('nav.character') : t('nav.gemini')}
+                    </span>
+                    <div className="ds-rem-up-meta">
+                      <span className="ds-rem-up-title">{job.name}</span>
+                      <span className="ds-rem-up-sub ds-tabular">{nextLabel}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={
+                        isExpanded
+                          ? 'ds-rem-row-btn ds-rem-timing-btn is-active'
+                          : 'ds-rem-row-btn ds-rem-timing-btn'
+                      }
+                      aria-expanded={isExpanded}
+                      disabled={!canEdit}
+                      onClick={() => toggleExpanded(occKey)}
+                      aria-label={pick(
+                        `Configure notification timing for ${job.name}`,
+                        `设置「${job.name}」的通知时机`,
+                      )}
+                      title={pick('Set notification times', '设置提醒时机')}
+                    >
+                      <ClockIcon size={11} />
+                      <span>{autoSummary}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
+                      onClick={() => onSetMuted(occKey, !isMuted)}
+                      aria-label={
+                        isMuted
+                          ? pick(`Resume notifications for ${job.name}`, `恢复「${job.name}」的通知`)
+                          : pick(`Mute notifications for ${job.name}`, `静音「${job.name}」的通知`)
+                      }
+                    >
+                      {isMuted ? (
+                        <>
+                          <BellOffIcon size={12} />
+                          <span>{pick('Muted · Resume', '已静音 · 恢复')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellIcon size={12} />
+                          <span>{t('notif.mute')}</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className={isMuted ? 'ds-rem-row-btn is-muted' : 'ds-rem-row-btn'}
-                    onClick={() => onSetMuted(occKey, !isMuted)}
-                    aria-label={
-                      isMuted
-                        ? pick(`Resume notifications for ${job.name}`, `恢复「${job.name}」的通知`)
-                        : pick(`Mute notifications for ${job.name}`, `静音「${job.name}」的通知`)
-                    }
-                  >
-                    {isMuted ? (
-                      <>
-                        <BellOffIcon size={12} />
-                        <span>{pick('Muted · Resume', '已静音 · 恢复')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <BellIcon size={12} />
-                        <span>{t('notif.mute')}</span>
-                      </>
-                    )}
-                  </button>
+
+                  {isExpanded && canEdit && (
+                    <div className="ds-rem-up-editor">
+                      <AutomationNotificationPicker
+                        compact
+                        runner={job.runner}
+                        value={normalizeAutomationNotification(job.notification, job.announceAudio)}
+                        ariaLabel={pick(
+                          `Notification settings for ${job.name}`,
+                          `「${job.name}」的通知设置`,
+                        )}
+                        onChange={(nextNotif) => {
+                          onUpdateAutomationNotification?.(job.id, nextNotif);
+                        }}
+                      />
+                    </div>
+                  )}
                 </li>
               );
             })}

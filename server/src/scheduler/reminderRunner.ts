@@ -9,10 +9,13 @@ import {
 } from '@daily-space/core';
 import {
   DEFAULT_REMINDER_SETTINGS,
+  type AutomationJob,
+  type CalendarNotificationsMap,
   type ReminderSettings,
 } from '@antigravity-space/shared';
 import {
   DEFAULT_GRACE_MINUTES,
+  evaluateDueAutomationPreReminders,
   evaluateDueCalendarReminders,
   evaluateDueReminders,
   findNextReminderWake,
@@ -25,6 +28,7 @@ export const DEFAULT_PREFETCH_LEAD_SECONDS = 90;
 export const DEFAULT_RESUME_START_GRACE_MINUTES = 10;
 const MAX_TIMER_DELAY_MS = 60 * 60 * 1000;
 const RESUME_DRIFT_THRESHOLD_MS = 30_000;
+const MAX_CUSTOM_LEAD_MINUTES = 120;
 
 export interface ReminderNotification {
   readonly title: string;
@@ -38,6 +42,9 @@ export interface ReminderRunnerOptions {
   readonly onNotify: (notification: ReminderNotification) => void;
   readonly onPrefetch?: (reminder: DueReminder) => void;
   readonly getSettings?: () => ReminderSettings;
+  readonly getCalendarNotifications?: () => CalendarNotificationsMap;
+  readonly getAutomations?: () => readonly AutomationJob[];
+  readonly onPruneCalendarNotifications?: (cutoffMs: number) => void;
   readonly onMutedChange?: (mutedKeys: string[]) => void;
   readonly now?: () => Date;
   readonly graceMinutes?: number;
@@ -64,6 +71,9 @@ export class ReminderRunner {
   private readonly onNotify: (notification: ReminderNotification) => void;
   private readonly onPrefetch?: (reminder: DueReminder) => void;
   private readonly getSettings: () => ReminderSettings;
+  private readonly getCalendarNotifications: () => CalendarNotificationsMap;
+  private readonly getAutomations: () => readonly AutomationJob[];
+  private readonly onPruneCalendarNotifications?: (cutoffMs: number) => void;
   private readonly onMutedChange?: (mutedKeys: string[]) => void;
   private readonly now: () => Date;
   private readonly graceMinutes?: number;
@@ -87,6 +97,9 @@ export class ReminderRunner {
     this.onNotify = options.onNotify;
     this.onPrefetch = options.onPrefetch;
     this.getSettings = options.getSettings ?? (() => DEFAULT_REMINDER_SETTINGS);
+    this.getCalendarNotifications = options.getCalendarNotifications ?? (() => ({}));
+    this.getAutomations = options.getAutomations ?? (() => []);
+    this.onPruneCalendarNotifications = options.onPruneCalendarNotifications;
     this.onMutedChange = options.onMutedChange;
     this.now = options.now ?? (() => new Date());
     this.graceMinutes = options.graceMinutes;
@@ -235,6 +248,8 @@ export class ReminderRunner {
       await this.logStore.loadIfChanged();
       this.loaded = true;
       const settings = this.getSettings();
+      const calendarNotifications = this.getCalendarNotifications();
+      const automations = this.getAutomations();
       const state = await this.loadSpaceState(Boolean(opts?.forceReload));
       const tz = state.settings.timezone;
       const today = formatLocalDate(current, tz);
@@ -245,11 +260,10 @@ export class ReminderRunner {
       const startGrace = opts?.isResume ? this.resumeStartGraceMinutes : baseGrace;
 
       const due: DueReminder[] = [];
-      if (settings.enabled && settings.leadMinutes.length > 0) {
+      if (settings.enabled) {
         const plan = getOrCreateDayPlan(state, today);
-        const maxLead = Math.max(...settings.leadMinutes);
         const nowMin = parseTimeToMinutes(nowHHmm);
-        const needsTomorrowLookahead = maxLead > 0 && nowMin + maxLead >= 24 * 60;
+        const needsTomorrowLookahead = nowMin + MAX_CUSTOM_LEAD_MINUTES >= 24 * 60;
         const tomorrow = needsTomorrowLookahead ? shiftLocalDate(today, 1) : '';
         const tomorrowPlan = needsTomorrowLookahead ? state.days[tomorrow] : undefined;
 
@@ -258,7 +272,7 @@ export class ReminderRunner {
             ...evaluateDueReminders({
               plan,
               nowHHmm,
-              leadMinutesList: settings.leadMinutes,
+              settings,
               sentKeys,
               mutedKeys,
               graceMinutes: baseGrace,
@@ -271,7 +285,7 @@ export class ReminderRunner {
                 plan: tomorrowPlan,
                 nowHHmm,
                 nowMinutesOverride: nowMin - 24 * 60,
-                leadMinutesList: settings.leadMinutes,
+                settings,
                 sentKeys,
                 mutedKeys,
                 graceMinutes: baseGrace,
@@ -290,7 +304,8 @@ export class ReminderRunner {
               events,
               nowMs,
               timezone: tz,
-              leadMinutesList: settings.leadMinutes,
+              settings,
+              calendarNotifications,
               sentKeys,
               mutedKeys,
               graceMinutes: baseGrace,
@@ -308,6 +323,20 @@ export class ReminderRunner {
           if (tomorrowPlan && tomorrowPlan.calendarEvents.length > 0) {
             pushCalendar(tomorrow, tomorrowPlan.calendarEvents);
           }
+        }
+
+        if (settings.automationsEnabled && automations.length > 0) {
+          due.push(
+            ...evaluateDueAutomationPreReminders({
+              automations,
+              nowMs: current.getTime(),
+              timezone: tz,
+              settings,
+              sentKeys,
+              mutedKeys,
+              graceMinutes: baseGrace,
+            }),
+          );
         }
       }
 
@@ -337,6 +366,7 @@ export class ReminderRunner {
           this.onMutedChange?.(this.getMutedKeys());
         }
       }
+      this.onPruneCalendarNotifications?.(current.getTime() - 14 * 24 * 60 * 60 * 1000);
       return due;
     } finally {
       this.ticking = false;
@@ -347,7 +377,7 @@ export class ReminderRunner {
     this.clearWakeTimer();
     if (!this.running) return;
     const settings = this.getSettings();
-    if (!settings.enabled || settings.leadMinutes.length === 0) {
+    if (!settings.enabled) {
       return;
     }
 
@@ -369,13 +399,16 @@ export class ReminderRunner {
       nowMs,
       nowHHmm,
       timezone: tz,
-      leadMinutesList: settings.leadMinutes,
+      settings,
+      calendarNotifications: this.getCalendarNotifications(),
+      automations: this.getAutomations(),
       blocksEnabled: settings.blocksEnabled,
       calendarEnabled: settings.calendarEnabled,
+      automationsEnabled: settings.automationsEnabled,
       sentKeys: this.logStore.getSentKeys(),
       mutedKeys: this.logStore.getMutedKeys(),
       prefetchedKeys: this.prefetchedKeys,
-      prefetchLeadMs: this.onPrefetch && settings.speechMode === 'llm' ? this.prefetchLeadMs : 0,
+      prefetchLeadMs: this.onPrefetch ? this.prefetchLeadMs : 0,
     });
 
     for (const item of wake.duePrefetch) {

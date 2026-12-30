@@ -76,7 +76,7 @@ export class CompanionStore {
         return {
           ...card,
           idolId: card.idolId ?? builtIn.idolId,
-          voiceId: card.voiceId !== undefined ? card.voiceId : builtIn.voiceId,
+          voiceId: card.voiceId ?? builtIn.voiceId,
         };
       });
       for (const builtIn of defaultCards) {

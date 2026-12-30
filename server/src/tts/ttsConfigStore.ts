@@ -1,13 +1,23 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { IrodoriTtsConfig, TtsBackend } from '@antigravity-space/shared';
+import {
+  DEFAULT_TTS_TUNING,
+  type IrodoriTtsConfig,
+  type TtsBackend,
+  type TtsCfgGuidanceMode,
+} from '@antigravity-space/shared';
 import { ensureDirSync, readJsonSafeSync, writeJsonAtomicSync } from '../companion/atomicFs.js';
 import { createPlainSecretBox, type SecretBox } from '../workspace/secretBox.js';
 import { assertLoopbackHttpUrl, DEFAULT_IRODORI_ENDPOINT } from './irodori.js';
 
 export const DEFAULT_SPEECH_CPP_MODEL_FILE = 'Irodori-TTS-1.3B-v5-F16.gguf';
 export const DEFAULT_SPEECH_CPP_MODEL_ID = 'Irodori-TTS-v5-Small';
-export const DEFAULT_SPEECH_CPP_STEPS = 40;
+export const DEFAULT_SPEECH_CPP_STEPS = DEFAULT_TTS_TUNING.steps;
+const LEGACY_DEFAULT_SPEECH_CPP_STEPS = 40;
+
+function clampFloat(value: number, min: number, max: number): number {
+  return Math.round(Math.max(min, Math.min(max, value)) * 100) / 100;
+}
 
 interface StoredTtsFile {
   provider: IrodoriTtsConfig['provider'];
@@ -17,6 +27,13 @@ interface StoredTtsFile {
   modelFile: string;
   device: string;
   steps: number;
+  cfgGuidanceMode: TtsCfgGuidanceMode;
+  cfgScaleText: number;
+  cfgScaleSpeaker: number;
+  cfgScaleInstructions: number;
+  cfgScaleTag: number;
+  truncationFactor: number;
+  keepTail: boolean;
   autoStart: boolean;
   model: string;
   voice: string;
@@ -35,6 +52,13 @@ export interface TtsConfigPatch {
   readonly modelFile?: string;
   readonly device?: string;
   readonly steps?: number;
+  readonly cfgGuidanceMode?: TtsCfgGuidanceMode;
+  readonly cfgScaleText?: number;
+  readonly cfgScaleSpeaker?: number;
+  readonly cfgScaleInstructions?: number;
+  readonly cfgScaleTag?: number;
+  readonly truncationFactor?: number;
+  readonly keepTail?: boolean;
   readonly autoStart?: boolean;
   readonly model?: string;
   readonly voice?: string;
@@ -116,6 +140,13 @@ export class TtsConfigStore {
       modelFile: DEFAULT_SPEECH_CPP_MODEL_FILE,
       device: 'auto',
       steps: DEFAULT_SPEECH_CPP_STEPS,
+      cfgGuidanceMode: DEFAULT_TTS_TUNING.cfgGuidanceMode,
+      cfgScaleText: DEFAULT_TTS_TUNING.cfgScaleText,
+      cfgScaleSpeaker: DEFAULT_TTS_TUNING.cfgScaleSpeaker,
+      cfgScaleInstructions: DEFAULT_TTS_TUNING.cfgScaleInstructions,
+      cfgScaleTag: DEFAULT_TTS_TUNING.cfgScaleTag,
+      truncationFactor: DEFAULT_TTS_TUNING.truncationFactor,
+      keepTail: DEFAULT_TTS_TUNING.keepTail,
       autoStart: true,
       model: DEFAULT_SPEECH_CPP_MODEL_ID,
       voice: 'kotone',
@@ -163,8 +194,35 @@ export class TtsConfigStore {
           : defaults.device,
       steps:
         typeof saved.steps === 'number' && Number.isFinite(saved.steps)
-          ? Math.max(1, Math.min(100, Math.round(saved.steps)))
+          ? saved.cfgGuidanceMode === undefined && Math.round(saved.steps) === LEGACY_DEFAULT_SPEECH_CPP_STEPS
+            ? DEFAULT_SPEECH_CPP_STEPS
+            : Math.max(1, Math.min(100, Math.round(saved.steps)))
           : defaults.steps,
+      cfgGuidanceMode:
+        saved.cfgGuidanceMode === 'independent' || saved.cfgGuidanceMode === 'alternating'
+          ? saved.cfgGuidanceMode
+          : defaults.cfgGuidanceMode,
+      cfgScaleText:
+        typeof saved.cfgScaleText === 'number' && Number.isFinite(saved.cfgScaleText)
+          ? clampFloat(saved.cfgScaleText, 0, 10)
+          : defaults.cfgScaleText,
+      cfgScaleSpeaker:
+        typeof saved.cfgScaleSpeaker === 'number' && Number.isFinite(saved.cfgScaleSpeaker)
+          ? clampFloat(saved.cfgScaleSpeaker, 0, 10)
+          : defaults.cfgScaleSpeaker,
+      cfgScaleInstructions:
+        typeof saved.cfgScaleInstructions === 'number' && Number.isFinite(saved.cfgScaleInstructions)
+          ? clampFloat(saved.cfgScaleInstructions, 0, 10)
+          : defaults.cfgScaleInstructions,
+      cfgScaleTag:
+        typeof saved.cfgScaleTag === 'number' && Number.isFinite(saved.cfgScaleTag)
+          ? clampFloat(saved.cfgScaleTag, 0, 10)
+          : defaults.cfgScaleTag,
+      truncationFactor:
+        typeof saved.truncationFactor === 'number' && Number.isFinite(saved.truncationFactor)
+          ? clampFloat(saved.truncationFactor, 0.1, 2.0)
+          : defaults.truncationFactor,
+      keepTail: typeof saved.keepTail === 'boolean' ? saved.keepTail : defaults.keepTail,
       autoStart: typeof saved.autoStart === 'boolean' ? saved.autoStart : defaults.autoStart,
       model,
       voice: typeof saved.voice === 'string' ? saved.voice.trim().slice(0, 120) : defaults.voice,
@@ -188,6 +246,13 @@ export class TtsConfigStore {
       modelFile: this.data.modelFile,
       device: this.data.device,
       steps: this.data.steps,
+      cfgGuidanceMode: this.data.cfgGuidanceMode,
+      cfgScaleText: this.data.cfgScaleText,
+      cfgScaleSpeaker: this.data.cfgScaleSpeaker,
+      cfgScaleInstructions: this.data.cfgScaleInstructions,
+      cfgScaleTag: this.data.cfgScaleTag,
+      truncationFactor: this.data.truncationFactor,
+      keepTail: this.data.keepTail,
       autoStart: this.data.autoStart,
       model: this.data.model,
       voice: this.data.voice,
@@ -227,6 +292,27 @@ export class TtsConfigStore {
     }
     if (patch.steps !== undefined && Number.isFinite(patch.steps)) {
       next.steps = Math.max(1, Math.min(100, Math.round(patch.steps)));
+    }
+    if (patch.cfgGuidanceMode !== undefined) {
+      next.cfgGuidanceMode = patch.cfgGuidanceMode;
+    }
+    if (patch.cfgScaleText !== undefined && Number.isFinite(patch.cfgScaleText)) {
+      next.cfgScaleText = clampFloat(patch.cfgScaleText, 0, 10);
+    }
+    if (patch.cfgScaleSpeaker !== undefined && Number.isFinite(patch.cfgScaleSpeaker)) {
+      next.cfgScaleSpeaker = clampFloat(patch.cfgScaleSpeaker, 0, 10);
+    }
+    if (patch.cfgScaleInstructions !== undefined && Number.isFinite(patch.cfgScaleInstructions)) {
+      next.cfgScaleInstructions = clampFloat(patch.cfgScaleInstructions, 0, 10);
+    }
+    if (patch.cfgScaleTag !== undefined && Number.isFinite(patch.cfgScaleTag)) {
+      next.cfgScaleTag = clampFloat(patch.cfgScaleTag, 0, 10);
+    }
+    if (patch.truncationFactor !== undefined && Number.isFinite(patch.truncationFactor)) {
+      next.truncationFactor = clampFloat(patch.truncationFactor, 0.1, 2.0);
+    }
+    if (patch.keepTail !== undefined) {
+      next.keepTail = patch.keepTail;
     }
     if (patch.autoStart !== undefined) next.autoStart = patch.autoStart;
     if (patch.model !== undefined && patch.model.trim()) next.model = patch.model.trim().slice(0, 120);

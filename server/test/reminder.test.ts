@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { SpaceStore } from '@daily-space/core';
 import {
+  AutomationJobSchema,
   DEFAULT_REMINDER_SETTINGS,
   IDOL_ROSTER,
   getAllowedCuesForIdol,
   hasJapaneseText,
   makeBlockOccurrenceKey,
+  makeCalendarNotificationKey,
   makeCalendarOccurrenceKey,
   stripIrodoriTags,
 } from '@antigravity-space/shared';
@@ -18,7 +20,6 @@ import {
 } from '../src/companion/reminderSpeech.js';
 import { createDefaultIdolCard } from '../src/companion/idolCards.js';
 import {
-  evaluateDueReminders,
   formatReminderMessage,
   type DueCalendarReminder,
 } from '../src/scheduler/evaluator.js';
@@ -26,6 +27,7 @@ import { CompanionSessionStore } from '../src/acp/companionSessions.js';
 import { ReminderLogStore } from '../src/scheduler/reminderLog.js';
 import { ReminderRunner } from '../src/scheduler/reminderRunner.js';
 import { ReminderSettingsStore } from '../src/scheduler/reminderSettingsStore.js';
+import { buildRfc3339InTimezone } from '../src/ws/gateway.js';
 
 function withTempDir(fn: (dir: string) => Promise<void> | void): () => Promise<void> {
   return async () => {
@@ -56,6 +58,9 @@ function makeSampleCalendarReminder(overrides: Partial<DueCalendarReminder> = {}
     minutesUntilStart: 30,
     eventTitle,
     detail: '',
+    windowsPopup: true,
+    speakInCharacter: true,
+    speechMode: 'llm',
     event: {
       id: 'ev1',
       summary: eventTitle,
@@ -71,7 +76,7 @@ function makeSampleCalendarReminder(overrides: Partial<DueCalendarReminder> = {}
 
 describe('ReminderRunner', () => {
   it(
-    'fires lead and start reminders once and deduplicates across restart',
+    'defaults new schedule blocks and unconfigured calendar events to a single Now (0m) notification',
     withTempDir(async (dir) => {
       const store = new SpaceStore(dir);
       const logDir = join(dir, 'reminders');
@@ -82,50 +87,127 @@ describe('ReminderRunner', () => {
         kind: 'upsert_block',
         date: '2026-12-17',
         block: {
+          id: 'blk-lunch',
+          startTime: '12:00',
+          endTime: '12:30',
+          title: 'Lunch break',
+        },
+      });
+      await store.mutate({
+        kind: 'sync_calendar',
+        date: '2026-12-17',
+        syncedAt: '2026-12-17T08:00:00Z',
+        events: [
+          {
+            id: 'cal-default',
+            summary: 'Quick sync',
+            startIso: '2026-12-17T12:00:00Z',
+            endIso: '2026-12-17T12:30:00Z',
+            allDay: false,
+            location: '',
+            htmlLink: '',
+          },
+        ],
+      });
+
+      const saved = await store.loadState();
+      expect(saved.days['2026-12-17']?.blocks[0]?.notification?.leadMinutes).toEqual([0]);
+
+      const runner = new ReminderRunner({
+        store,
+        logDir,
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS }),
+        onNotify: ({ reminder }) => fired.push(`${reminder.source}:${reminder.leadMinutes}`),
+      });
+
+      // Neither 30m nor 15m nor 5m fires because both items default to Now ([0]).
+      await runner.tick(new Date('2026-12-17T11:30:00Z'));
+      await runner.tick(new Date('2026-12-17T11:45:00Z'));
+      await runner.tick(new Date('2026-12-17T11:55:00Z'));
+      expect(fired).toEqual([]);
+
+      await runner.tick(new Date('2026-12-17T12:00:00Z'));
+      expect(fired).toEqual(['block:0', 'calendar:0']);
+    }),
+  );
+
+  it(
+    'fires independent per-block lead and start reminders, honors Off ([]), and deduplicates across restart',
+    withTempDir(async (dir) => {
+      const store = new SpaceStore(dir);
+      const logDir = join(dir, 'reminders');
+      const fired: Array<{ key: string; popup: boolean; speak: boolean; mode: string }> = [];
+
+      await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+      await store.mutate({
+        kind: 'upsert_block',
+        date: '2026-12-17',
+        block: {
           id: 'blk1',
           startTime: '15:00',
           endTime: '15:30',
           title: 'Stretch',
-          remindLeadMinutes: 5,
+          notification: {
+            leadMinutes: [5, 0],
+            windowsPopup: false,
+            speakInCharacter: true,
+            speechMode: 'template',
+          },
+        },
+      });
+      await store.mutate({
+        kind: 'upsert_block',
+        date: '2026-12-17',
+        block: {
+          id: 'blk-off',
+          startTime: '15:00',
+          endTime: '15:30',
+          title: 'Silent block',
+          notification: { leadMinutes: [] },
         },
       });
 
       const runner1 = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [5, 0] }),
-        onNotify: ({ reminder }) => fired.push(reminder.key),
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, windowsPopup: true, speechMode: 'llm' }),
+        onNotify: ({ reminder }) =>
+          fired.push({
+            key: reminder.key,
+            popup: reminder.windowsPopup,
+            speak: reminder.speakInCharacter,
+            mode: reminder.speechMode,
+          }),
       });
       await runner1.tick(new Date('2026-12-17T14:55:00Z'));
       await runner1.tick(new Date('2026-12-17T14:56:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:m5']);
+      expect(fired).toEqual([
+        { key: '2026-12-17:blk1:m5', popup: false, speak: true, mode: 'template' },
+      ]);
 
       // Simulate restart with a fresh runner reading persisted reminder-log.json.
       const runner2 = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [5, 0] }),
-        onNotify: ({ reminder }) => fired.push(reminder.key),
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS }),
+        onNotify: ({ reminder }) =>
+          fired.push({
+            key: reminder.key,
+            popup: reminder.windowsPopup,
+            speak: reminder.speakInCharacter,
+            mode: reminder.speechMode,
+          }),
       });
       await runner2.tick(new Date('2026-12-17T14:56:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:m5']);
+      expect(fired).toHaveLength(1);
 
       await runner2.tick(new Date('2026-12-17T15:00:00Z'));
-      expect(fired).toEqual(['2026-12-17:blk1:m5', '2026-12-17:blk1:start']);
-
-      // Legacy evaluator call without leadMinutesList keeps the :lead key contract.
-      const state = await store.loadState();
-      const legacy = evaluateDueReminders({
-        plan: state.days['2026-12-17']!,
-        nowHHmm: '14:55',
-        sentKeys: new Set(),
-      });
-      expect(legacy.map((r) => r.key)).toEqual(['2026-12-17:blk1:lead']);
+      expect(fired.map((f) => f.key)).toEqual(['2026-12-17:blk1:m5', '2026-12-17:blk1:start']);
     }),
   );
 
   it(
-    'applies shared timing pills to planned schedule blocks across midnight and respects mute',
+    'evaluates per-block custom timings across midnight and respects mute',
     withTempDir(async (dir) => {
       const store = new SpaceStore(dir);
       const logDir = join(dir, 'reminders');
@@ -140,14 +222,14 @@ describe('ReminderRunner', () => {
           startTime: '00:10',
           endTime: '00:40',
           title: 'Late deploy',
-          remindLeadMinutes: 10,
+          notification: { leadMinutes: [30, 15, 0] },
         },
       });
 
       const runner = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 15, 0] }),
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS }),
         onNotify: ({ reminder }) =>
           fired.push({ lead: reminder.leadMinutes, remaining: reminder.remainingLeadMinutes }),
       });
@@ -190,7 +272,7 @@ describe('ReminderRunner', () => {
             startTime: '12:40',
             endTime: '13:00',
             title: 'Standup',
-            remindLeadMinutes: 10,
+            notification: { leadMinutes: [30, 0] },
           },
         });
 
@@ -199,37 +281,37 @@ describe('ReminderRunner', () => {
           logDir,
           prefetchLeadSeconds: 90,
           resumeStartGraceMinutes: 10,
-          getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 0], speechMode: 'llm' }),
+          getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, speechMode: 'llm' }),
           onPrefetch: (rem) => prefetched.push(rem.key),
           onNotify: ({ reminder, title }) => fired.push({ key: reminder.key, title }),
         });
 
         runner.start();
         await waitUntil(() => runner.getNextScheduledWakeMs() !== null, 'initial wake timer');
-        // 30m before 12:40 is 12:10; prefetch should be armed at 12:08:30.
         expect(runner.getNextScheduledWakeMs()).toBe(Date.parse('2026-12-18T12:08:30Z'));
         expect(runner.spaceReloadCount).toBe(1);
 
-        // Advance past prefetch window: prefetch triggers once, timer re-arms for 12:10:00 without reloading spaces.json.
         vi.advanceTimersByTime(8 * 60_000 + 30_000);
-        await waitUntil(() => prefetched.length === 1 && runner.getNextScheduledWakeMs() === Date.parse('2026-12-18T12:10:00Z'), 'prefetch wake');
+        await waitUntil(
+          () =>
+            prefetched.length === 1 &&
+            runner.getNextScheduledWakeMs() === Date.parse('2026-12-18T12:10:00Z'),
+          'prefetch wake',
+        );
         expect(prefetched).toEqual(['2026-12-18:blk-standup:m30']);
         expect(fired).toEqual([]);
         expect(runner.spaceReloadCount).toBe(1);
 
-        // Advance 90s to 12:10:00: fires 30m checkpoint.
         vi.advanceTimersByTime(90_000);
         await waitUntil(() => fired.length === 1, '30m reminder fire');
         expect(fired).toEqual([{ key: '2026-12-18:blk-standup:m30', title: 'In 30 min: Standup' }]);
 
-        // Simulate sleep across 12:40 -> wake at 12:45 (5 min late, within 10m resume window).
         await runner.onResume(new Date('2026-12-18T12:45:00Z'));
         expect(fired[1]).toEqual({
           key: '2026-12-18:blk-standup:start',
           title: 'Started 5 min ago: Standup',
         });
 
-        // A block that started 20 min ago stays skipped on resume.
         await store.mutate({
           kind: 'upsert_block',
           date: '2026-12-18',
@@ -238,7 +320,7 @@ describe('ReminderRunner', () => {
             startTime: '12:25',
             endTime: '12:35',
             title: 'Old block',
-            remindLeadMinutes: 0,
+            notification: { leadMinutes: [0] },
           },
         });
         await runner.onResume(new Date('2026-12-18T12:46:00Z'));
@@ -265,7 +347,7 @@ describe('ReminderRunner', () => {
         store,
         logDir,
         now: () => current,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 0], speechMode: 'template' }),
+        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, speechMode: 'template' }),
         onNotify: ({ reminder }) => fired.push(reminder.key),
       });
       await runner.reschedule();
@@ -281,7 +363,7 @@ describe('ReminderRunner', () => {
           startTime: '17:00',
           endTime: '17:30',
           title: 'Immediate test',
-          remindLeadMinutes: 10,
+          notification: { leadMinutes: [30, 0] },
         },
       });
       current = new Date('2026-12-18T16:30:15Z');
@@ -293,14 +375,12 @@ describe('ReminderRunner', () => {
       expect((await logStore.loadIfChanged()).kind).toBe('ok');
       expect((await logStore.loadIfChanged()).kind).toBe('cached');
 
-      // CompanionSessionStore retains ID unless explicitly removed (guarded by deleteAgyConversation in gateway).
       const sessStore = new CompanionSessionStore(dir);
       await sessStore.add('rem-sid-1');
       expect(sessStore.has('rem-sid-1')).toBe(true);
       await sessStore.remove('rem-sid-1');
       expect(sessStore.has('rem-sid-1')).toBe(false);
 
-      // Verify formatReminderMessage for late start.
       const late = formatReminderMessage({
         ...makeSampleCalendarReminder({ phase: 'start', minutesUntilStart: 0 }),
         minutesLate: 6,
@@ -310,14 +390,17 @@ describe('ReminderRunner', () => {
   );
 
   it(
-    'fires 30m, 15m, and 0m calendar checkpoints, skips all-day events, and supports mute/resume/reschedule',
+    'fires independent per-event calendar checkpoints, survives sync_calendar overwrites, and supports mute/resume/reschedule',
     withTempDir(async (dir) => {
       const store = new SpaceStore(dir);
+      const settingsStore = new ReminderSettingsStore(dir);
       const logDir = join(dir, 'reminders');
       const fired: Array<{ lead: number; remaining: readonly number[]; id: string }> = [];
 
       await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
       const startIso = '2026-12-18T20:00:00Z';
+      settingsStore.setCalendarNotification('raid', startIso, { leadMinutes: [30, 15, 0] });
+
       await store.mutate({
         kind: 'sync_calendar',
         date: '2026-12-18',
@@ -328,6 +411,15 @@ describe('ReminderRunner', () => {
             summary: 'WoW raid',
             startIso,
             endIso: '2026-12-18T22:00:00Z',
+            allDay: false,
+            location: '',
+            htmlLink: '',
+          },
+          {
+            id: 'other',
+            summary: 'Default now meeting',
+            startIso,
+            endIso: '2026-12-18T20:30:00Z',
             allDay: false,
             location: '',
             htmlLink: '',
@@ -347,15 +439,17 @@ describe('ReminderRunner', () => {
       const runner = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 15, 0] }),
+        getSettings: () => settingsStore.get(),
+        getCalendarNotifications: () => settingsStore.getCalendarNotifications(),
         onNotify: ({ reminder }) =>
           fired.push({
             lead: reminder.leadMinutes,
             remaining: reminder.remainingLeadMinutes,
-            id: reminder.source === 'calendar' ? reminder.event.id : reminder.block.id,
+            id: reminder.source === 'calendar' ? reminder.event.id : reminder.source,
           }),
       });
 
+      // Only 'raid' fires at 30m; 'other' has no override so defaults to Now ([0]).
       await runner.tick(new Date('2026-12-18T19:30:00Z'));
       expect(fired).toEqual([{ lead: 30, remaining: [15, 0], id: 'raid' }]);
 
@@ -366,12 +460,13 @@ describe('ReminderRunner', () => {
       const restarted = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 15, 0] }),
+        getSettings: () => settingsStore.get(),
+        getCalendarNotifications: () => settingsStore.getCalendarNotifications(),
         onNotify: ({ reminder }) =>
           fired.push({
             lead: reminder.leadMinutes,
             remaining: reminder.remainingLeadMinutes,
-            id: reminder.source === 'calendar' ? reminder.event.id : reminder.block.id,
+            id: reminder.source === 'calendar' ? reminder.event.id : reminder.source,
           }),
       });
       await restarted.init();
@@ -379,16 +474,19 @@ describe('ReminderRunner', () => {
       await restarted.tick(new Date('2026-12-18T19:45:00Z'));
       expect(fired).toHaveLength(1);
 
-      // Unmute before 0m: resumes and fires 0m.
+      // Unmute before 0m: resumes and fires 0m for both 'other' and 'raid'.
       await restarted.setMuted(occKey, false);
       await restarted.tick(new Date('2026-12-18T20:00:00Z'));
       expect(fired).toEqual([
         { lead: 30, remaining: [15, 0], id: 'raid' },
+        { lead: 0, remaining: [], id: 'other' },
         { lead: 0, remaining: [], id: 'raid' },
       ]);
 
-      // Mute again, then reschedule to 21:00 -> new occurrenceKey re-enables reminders.
+      // Reschedule 'raid' to 21:00 and migrate override -> fires at 20:30 even after sync_calendar overwrite.
       await restarted.setMuted(occKey, true);
+      const nextStartIso = '2026-12-18T21:00:00Z';
+      settingsStore.migrateCalendarNotification('raid', startIso, nextStartIso);
       await store.mutate({
         kind: 'sync_calendar',
         date: '2026-12-18',
@@ -397,7 +495,7 @@ describe('ReminderRunner', () => {
           {
             id: 'raid',
             summary: 'WoW raid',
-            startIso: '2026-12-18T21:00:00Z',
+            startIso: nextStartIso,
             endIso: '2026-12-18T23:00:00Z',
             allDay: false,
             location: '',
@@ -406,19 +504,24 @@ describe('ReminderRunner', () => {
         ],
       });
       await restarted.tick(new Date('2026-12-18T20:30:00Z'));
-      expect(fired).toHaveLength(3);
-      expect(fired[2]?.lead).toBe(30);
+      expect(fired).toHaveLength(4);
+      expect(fired[3]?.lead).toBe(30);
     }),
   );
 
   it(
-    'looks ahead across midnight and prunes muted entries older than 7 days',
+    'looks ahead across midnight with custom calendar lead time and prunes muted entries older than 7 days',
     withTempDir(async (dir) => {
       const store = new SpaceStore(dir);
+      const settingsStore = new ReminderSettingsStore(dir);
       const logDir = join(dir, 'reminders');
       const fired: string[] = [];
 
       await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+      const lateStartIso = '2026-12-19T00:10:00Z';
+      settingsStore.setCalendarNotification('late-call', lateStartIso, {
+        leadMinutes: [30, 15, 0],
+      });
       await store.mutate({
         kind: 'sync_calendar',
         date: '2026-12-19',
@@ -427,7 +530,7 @@ describe('ReminderRunner', () => {
           {
             id: 'late-call',
             summary: 'Midnight launch',
-            startIso: '2026-12-19T00:10:00Z',
+            startIso: lateStartIso,
             endIso: '2026-12-19T00:40:00Z',
             allDay: false,
             location: '',
@@ -439,7 +542,8 @@ describe('ReminderRunner', () => {
       const runner = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30, 15, 0] }),
+        getSettings: () => settingsStore.get(),
+        getCalendarNotifications: () => settingsStore.getCalendarNotifications(),
         onNotify: ({ reminder }) => fired.push(`${reminder.date}:${reminder.leadMinutes}`),
       });
 
@@ -453,13 +557,16 @@ describe('ReminderRunner', () => {
   );
 
   it(
-    'does not mute the next day instance of a recurring event',
+    'does not mute the next day instance of a recurring event and fires automation pre-run lead reminders',
     withTempDir(async (dir) => {
       const store = new SpaceStore(dir);
+      const settingsStore = new ReminderSettingsStore(dir);
       const logDir = join(dir, 'reminders');
       const fired: string[] = [];
 
       await store.mutate({ kind: 'update_settings', settings: { timezone: 'UTC' } });
+      const nextDayIso = '2026-12-19T09:00:00Z';
+      settingsStore.setCalendarNotification('standup', nextDayIso, { leadMinutes: [30] });
       await store.mutate({
         kind: 'sync_calendar',
         date: '2026-12-19',
@@ -468,7 +575,7 @@ describe('ReminderRunner', () => {
           {
             id: 'standup',
             summary: 'Daily standup',
-            startIso: '2026-12-19T09:00:00Z',
+            startIso: nextDayIso,
             endIso: '2026-12-19T09:15:00Z',
             allDay: false,
             location: '',
@@ -477,10 +584,25 @@ describe('ReminderRunner', () => {
         ],
       });
 
+      const autoJob = AutomationJobSchema.parse({
+        id: 'auto-brief',
+        name: 'Morning Brief',
+        runner: 'gemini',
+        cron: '0 9 * * *',
+        timezone: 'UTC',
+        prompt: 'Brief me',
+        enabled: true,
+        nextRunAt: '2026-12-19T09:00:00Z',
+        nextRuns: ['2026-12-19T09:00:00Z'],
+        notification: { notifyOnFinish: true, preRunLeadMinutes: [30] },
+      });
+
       const runner = new ReminderRunner({
         store,
         logDir,
-        getSettings: () => ({ ...DEFAULT_REMINDER_SETTINGS, leadMinutes: [30] }),
+        getSettings: () => settingsStore.get(),
+        getCalendarNotifications: () => settingsStore.getCalendarNotifications(),
+        getAutomations: () => [autoJob],
         onNotify: ({ reminder }) => fired.push(reminder.occurrenceKey),
       });
 
@@ -490,7 +612,8 @@ describe('ReminderRunner', () => {
       );
       await runner.tick(new Date('2026-12-19T08:30:00Z'));
       expect(fired).toEqual([
-        makeCalendarOccurrenceKey('2026-12-19', 'standup', '2026-12-19T09:00:00Z'),
+        makeCalendarOccurrenceKey('2026-12-19', 'standup', nextDayIso),
+        'auto:auto-brief',
       ]);
     }),
   );
@@ -498,17 +621,40 @@ describe('ReminderRunner', () => {
 
 describe('ReminderSettingsStore', () => {
   it(
-    'defaults to [30, 15, 0] and persists normalized updates',
+    'defaults to single Now ([0]), persists calendar overrides across reloads, and prunes expired overrides',
     withTempDir((dir) => {
       const store1 = new ReminderSettingsStore(dir);
-      expect(store1.get().leadMinutes).toEqual([30, 15, 0]);
+      expect(store1.get().leadMinutes).toEqual([0]);
       expect(store1.get().speechMode).toBe('llm');
 
-      store1.update({ leadMinutes: [0, 30, 10, 30], speechMode: 'template', syncIntervalMinutes: 10 });
+      store1.update({ speechMode: 'template', syncIntervalMinutes: 10 });
+      store1.setCalendarNotification('ev-1', '2026-12-22T14:00:00Z', {
+        leadMinutes: [0, 30, 10, 30],
+        windowsPopup: false,
+      });
+      store1.setCalendarNotification('ev-old', '2026-11-01T09:00:00Z', {
+        leadMinutes: [15, 0],
+      });
+
       const store2 = new ReminderSettingsStore(dir);
-      expect(store2.get().leadMinutes).toEqual([30, 10, 0]);
       expect(store2.get().speechMode).toBe('template');
       expect(store2.get().syncIntervalMinutes).toBe(10);
+      const entry = store2.getCalendarNotification('ev-1', '2026-12-22T14:00:00Z');
+      expect(entry?.notification).toEqual({ leadMinutes: [30, 10, 0], windowsPopup: false });
+      expect(makeCalendarNotificationKey('ev-1', '2026-12-22T14:00:00Z')).toBe(
+        'ev-1:2026-12-22T14:00:00Z',
+      );
+
+      const pruned = store2.pruneCalendarNotificationsOlderThan(
+        Date.parse('2026-12-08T00:00:00Z'),
+      );
+      expect(pruned).toBe(1);
+      expect(store2.getCalendarNotification('ev-old', '2026-11-01T09:00:00Z')).toBeUndefined();
+      expect(store2.getCalendarNotification('ev-1', '2026-12-22T14:00:00Z')).toBeDefined();
+
+      expect(buildRfc3339InTimezone('2026-12-22', '14:30', 'Asia/Shanghai')).toBe(
+        '2026-12-22T14:30:00+08:00',
+      );
     }),
   );
 });
@@ -516,7 +662,11 @@ describe('ReminderSettingsStore', () => {
 describe('reminderSpeech', () => {
   it('provides canon Japanese address, allowed cues, and no stray ASCII words for all 16 idols', () => {
     const leadReminder = makeSampleCalendarReminder();
-    const nowReminder = makeSampleCalendarReminder({ phase: 'start', minutesUntilStart: 0, leadMinutes: 0 });
+    const nowReminder = makeSampleCalendarReminder({
+      phase: 'start',
+      minutesUntilStart: 0,
+      leadMinutes: 0,
+    });
 
     for (const entry of IDOL_ROSTER) {
       const card = createDefaultIdolCard(entry.idolId)!;

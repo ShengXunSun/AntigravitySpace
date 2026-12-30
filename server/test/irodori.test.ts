@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,10 +40,23 @@ describe('Irodori-TTS loopback adapter and routes', () => {
     expect(() => assertLoopbackHttpUrl('http://192.168.1.5:8088')).toThrow(/loopback/i);
   });
 
-  it('builds speech.cpp payload with instructions and optional steps', () => {
+  it('builds speech.cpp payload with instructions, T2 CFG tuning, optional steps, and supportedOptions filtering', () => {
     const payload = buildIrodoriSpeechPayload(
-      { backend: 'speech_cpp', model: 'Irodori-TTS-v5-Small', voice: 'kotone', speed: 1.0, streamSse: false },
-      { input: '[cheerful]おはよう！', voice: 'kotone_happy', styleCaption: '明るい話し方', steps: 40 },
+      {
+        backend: 'speech_cpp',
+        model: 'Irodori-TTS-v5-Small',
+        voice: 'kotone',
+        speed: 1.0,
+        streamSse: false,
+        cfgGuidanceMode: 'alternating',
+        cfgScaleText: 2.4,
+        cfgScaleSpeaker: 3.6,
+        cfgScaleInstructions: 2.5,
+        cfgScaleTag: 2.5,
+        truncationFactor: 0.85,
+        keepTail: true,
+      },
+      { input: '[cheerful]おはよう！', voice: 'kotone_happy', styleCaption: '明るい話し方', steps: 64 },
     );
     expect(payload).toEqual({
       model: 'Irodori-TTS-v5-Small',
@@ -52,8 +65,74 @@ describe('Irodori-TTS loopback adapter and routes', () => {
       instructions: '明るい話し方',
       response_format: 'wav',
       speed: 1.0,
-      steps: 40,
+      steps: 64,
+      cfg_guidance_mode: 'alternating',
+      cfg_scale_text: 2.4,
+      cfg_scale_speaker: 3.6,
+      cfg_scale_instructions: 2.5,
+      cfg_scale_tag: 2.5,
+      truncation_factor: 0.85,
+      keep_tail: true,
     });
+
+    const filtered = buildIrodoriSpeechPayload(
+      {
+        backend: 'speech_cpp',
+        model: 'other-model',
+        voice: 'kotone',
+        speed: 1.0,
+        streamSse: false,
+        cfgGuidanceMode: 'alternating',
+        cfgScaleText: 2.4,
+        cfgScaleTag: 2.5,
+        keepTail: true,
+      },
+      {
+        input: 'おはよう！',
+        steps: 64,
+        supportedOptions: new Set(['steps']),
+      },
+    );
+    expect(filtered).toEqual({
+      model: 'other-model',
+      input: 'おはよう！',
+      voice: 'kotone',
+      response_format: 'wav',
+      speed: 1.0,
+      steps: 64,
+    });
+  });
+
+  it('defaults TtsConfigStore to T2 tuning, migrates untouched legacy 40-step configs to 64, and preserves custom steps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agyspace-tts-t2-'));
+    try {
+      const fresh = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+      expect(fresh.getPublicConfig()).toMatchObject({
+        steps: 64,
+        cfgGuidanceMode: 'alternating',
+        cfgScaleText: 2.4,
+        cfgScaleSpeaker: 3.6,
+        cfgScaleInstructions: 2.5,
+        cfgScaleTag: 2.5,
+        truncationFactor: 0.85,
+        keepTail: true,
+      });
+
+      // Legacy config saved with old 40-step default and no cfgGuidanceMode upgrades to 64 + T2.
+      const cfgPath = join(dir, 'tts-config.json');
+      writeFileSync(cfgPath, JSON.stringify({ backend: 'speech_cpp', steps: 40, voice: 'rinami' }), 'utf8');
+      const migrated = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+      expect(migrated.getPublicConfig().steps).toBe(64);
+      expect(migrated.getPublicConfig().cfgGuidanceMode).toBe('alternating');
+
+      // Legacy config where user explicitly chose 16 steps keeps 16 while picking up T2 CFG defaults.
+      writeFileSync(cfgPath, JSON.stringify({ backend: 'speech_cpp', steps: 16, voice: 'rinami' }), 'utf8');
+      const customSteps = new TtsConfigStore(dir, undefined, { skipAutoDetect: true });
+      expect(customSteps.getPublicConfig().steps).toBe(16);
+      expect(customSteps.getPublicConfig().cfgScaleSpeaker).toBe(3.6);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('nests style_caption inside irodori for irodori_server backend', () => {
@@ -211,16 +290,16 @@ describe('Irodori-TTS loopback adapter and routes', () => {
     }
   });
 
-  it('routes emotion suffixes for any base voice, falls back to loaded presets, honors pinned voices, and rejects empty voice with 409', async () => {
+  it('routes emotion suffixes for any base voice, falls back to loaded presets, honors pinned voices, forwards T2 tuning, and rejects empty voice with 409', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agyspace-tts-route-'));
-    const sentVoices: string[] = [];
+    const sentBodies: Array<Record<string, unknown>> = [];
     const wav = makeTinyWav();
     const upstream = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
       req.on('end', () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { voice?: string };
-        sentVoices.push(body.voice ?? '');
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+        sentBodies.push(body);
         res.writeHead(200, { 'Content-Type': 'audio/wav' });
         res.end(wav);
       });
@@ -263,7 +342,17 @@ describe('Irodori-TTS loopback adapter and routes', () => {
       const unvoiced = await speak('kotone_happy');
       expect(unvoiced.status).toBe(409);
 
-      expect(sentVoices).toEqual(['saki_happy', 'saki_happy', 'saki', 'saki_soft']);
+      expect(sentBodies.map((b) => String(b.voice ?? ''))).toEqual(['saki_happy', 'saki_happy', 'saki', 'saki_soft']);
+      expect(sentBodies[0]).toMatchObject({
+        steps: 64,
+        cfg_guidance_mode: 'alternating',
+        cfg_scale_text: 2.4,
+        cfg_scale_speaker: 3.6,
+        cfg_scale_instructions: 2.5,
+        cfg_scale_tag: 2.5,
+        truncation_factor: 0.85,
+        keep_tail: true,
+      });
     } finally {
       await new Promise<void>((r) => bridge.close(() => r()));
       await new Promise<void>((r) => upstream.close(() => r()));

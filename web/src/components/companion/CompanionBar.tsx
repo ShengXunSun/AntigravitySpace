@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
+  type ChatImageAttachment,
   type IrodoriProcessStatus,
   type ModelOption,
   type TtsHealth,
@@ -11,12 +12,18 @@ import { mergeDictatedText } from '../../audio/voiceDictation.js';
 import type { CompanionTurnPhase } from '../../hooks/useCompanion.js';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation.js';
 import { useI18n, type I18nContextValue } from '../../i18n/index.js';
+import { toWireChatImages } from '../../utils/chatImages.js';
 import {
   ensureModelOptions,
   formatModelName,
   formatShortModelName,
   formatThoughtName,
 } from '../../utils/modelLabels.js';
+import {
+  AttachImageButton,
+  StagedImageStrip,
+  useStagedChatImages,
+} from '../space/ChatImageAttachments.js';
 import { ChevronDownIcon, ClockIcon, SparklesIcon, XIcon } from '../space/Icons.js';
 import { VoiceDictateControl } from '../space/VoiceDictateControl.js';
 
@@ -38,7 +45,7 @@ export interface CompanionBarProps {
   readonly thoughtLevels?: readonly ModelOption[];
   readonly onSetCompanionModel?: (model: string) => void;
   readonly onSetCompanionThoughtLevel?: (level: string) => void;
-  readonly onSend: (text: string) => void;
+  readonly onSend: (text: string, images?: readonly ChatImageAttachment[]) => void;
   readonly onCancel: () => void;
   readonly onToggleHistory: () => void;
   readonly onOpenCharacter: () => void;
@@ -127,6 +134,10 @@ export function CompanionBar({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const draftRef = useRef('');
   draftRef.current = draft;
+  const imageStage = useStagedChatImages({
+    globalPasteEnabled: shortcutEnabled,
+    focusRef: inputRef,
+  });
 
   const dictation = useVoiceDictation({
     channel: 'companion',
@@ -195,16 +206,25 @@ export function CompanionBar({
 
   const submit = () => {
     const clean = draft.trim();
-    if (!clean) return;
+    const hasImages = imageStage.stagedImages.length > 0;
+    if (!clean && !hasImages) return;
     if (dictation.status !== 'idle') {
       dictation.cancel();
     }
-    onSend(clean);
+    const wireImages = hasImages ? toWireChatImages(imageStage.stagedImages) : undefined;
+    onSend(clean, wireImages);
     setDraft('');
+    imageStage.clearImages();
   };
 
   return (
-    <div className="companion-bar-wrap">
+    <div
+      className={imageStage.dragOver ? 'companion-bar-wrap is-image-drag-over' : 'companion-bar-wrap'}
+      data-chat-image-drop="true"
+      onDragOver={imageStage.handleDragOver}
+      onDragLeave={imageStage.handleDragLeave}
+      onDrop={imageStage.handleDrop}
+    >
       {dictation.error && (
         <div className="voice-dictate-error voice-dictate-error--companion" role="alert">
           <span>{dictation.error}</span>
@@ -218,7 +238,20 @@ export function CompanionBar({
           </button>
         </div>
       )}
-      {showPetHint && !busy && !modelMenuOpen && dictation.status === 'idle' && !dictation.error && (
+      <StagedImageStrip
+        variant="companion"
+        images={imageStage.stagedImages}
+        error={imageStage.error}
+        onRemove={imageStage.removeImage}
+        onDismissError={imageStage.dismissError}
+      />
+      {showPetHint &&
+        !busy &&
+        !modelMenuOpen &&
+        dictation.status === 'idle' &&
+        !dictation.error &&
+        imageStage.stagedImages.length === 0 &&
+        !imageStage.error && (
         <div className="companion-pet-hint">
           {pick(`Click ${shortName} to say hi`, `点击${shortName}打个招呼`)}
         </div>
@@ -252,6 +285,7 @@ export function CompanionBar({
           }
           aria-label={pick(`Message ${characterName}`, `向 ${characterName} 发送消息`)}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={imageStage.handlePaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -368,6 +402,13 @@ export function CompanionBar({
           {turnCount > 0 && <span className="companion-count ds-tabular">{turnCount}</span>}
         </button>
 
+        <AttachImageButton
+          variant="companion"
+          disabled={dictation.status !== 'idle'}
+          count={imageStage.stagedImages.length}
+          onFilesSelected={(files) => void imageStage.addFiles(files)}
+        />
+
         <VoiceDictateControl
           status={dictation.status}
           elapsedSec={dictation.elapsedSec}
@@ -386,7 +427,10 @@ export function CompanionBar({
             type="button"
             className="companion-send-btn"
             onClick={submit}
-            disabled={draft.trim().length === 0 || dictation.status !== 'idle'}
+            disabled={
+              (draft.trim().length === 0 && imageStage.stagedImages.length === 0) ||
+              dictation.status !== 'idle'
+            }
           >
             {t('common.send')}
           </button>

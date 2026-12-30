@@ -378,6 +378,7 @@ export function findFacePlaylistIndex(playlist, faceId, options = {}) {
 export const DEFAULT_MOTION_VARIANTS = Object.freeze({
     fktn: 'b', hmsz: 'd', ttmr: 'c', jsna: 'c', atbm: 'c', amao: 'c',
     hski: 'a', hume: 'b', kcna: 'b', kllj: 'd', hrnm: 'd', ssmk: 'a', shro: 'd',
+    krnh: 'c', hkne: 'd', nasr: 'd',
 });
 
 // A small number of characters use an additional untyped clip as a regular

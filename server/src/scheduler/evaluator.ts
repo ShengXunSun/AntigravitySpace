@@ -1,4 +1,5 @@
 import {
+  formatLocalDate,
   formatLocalHHmm,
   formatMinutesToHHmm,
   parseTimeToMinutes,
@@ -8,9 +9,19 @@ import {
   type TimeBlock,
 } from '@daily-space/core';
 import {
+  DEFAULT_ITEM_LEAD_MINUTES,
+  DEFAULT_REMINDER_SETTINGS,
+  makeAutomationOccurrenceKey,
   makeBlockOccurrenceKey,
+  makeCalendarNotificationKey,
   makeCalendarOccurrenceKey,
   normalizeReminderLeadMinutes,
+  resolveAutomationNotification,
+  resolveTimedItemNotification,
+  type AutomationJob,
+  type CalendarNotificationsMap,
+  type ReminderSettings,
+  type ReminderSpeechMode,
 } from '@antigravity-space/shared';
 
 export type ReminderPhase = 'lead' | 'start';
@@ -31,6 +42,9 @@ interface DueReminderBase {
   readonly minutesLate?: number;
   readonly eventTitle: string;
   readonly detail: string;
+  readonly windowsPopup: boolean;
+  readonly speakInCharacter: boolean;
+  readonly speechMode: ReminderSpeechMode;
 }
 
 export interface DueBlockReminder extends DueReminderBase {
@@ -43,13 +57,20 @@ export interface DueCalendarReminder extends DueReminderBase {
   readonly event: CalendarEventItem;
 }
 
-export type DueReminder = DueBlockReminder | DueCalendarReminder;
+export interface DueAutomationPreReminder extends DueReminderBase {
+  readonly source: 'automation';
+  readonly job: AutomationJob;
+  readonly runIso: string;
+}
+
+export type DueReminder = DueBlockReminder | DueCalendarReminder | DueAutomationPreReminder;
 
 export interface EvaluateDueRemindersParams {
   readonly plan: DailyPlan;
   readonly nowHHmm: string;
   readonly nowMinutesOverride?: number;
   readonly leadMinutesList?: readonly number[];
+  readonly settings?: ReminderSettings;
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
@@ -61,11 +82,23 @@ export interface EvaluateDueCalendarRemindersParams {
   readonly events: readonly CalendarEventItem[];
   readonly nowMs: number;
   readonly timezone: string;
-  readonly leadMinutesList: readonly number[];
+  readonly leadMinutesList?: readonly number[];
+  readonly settings?: ReminderSettings;
+  readonly calendarNotifications?: Readonly<CalendarNotificationsMap>;
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys?: ReadonlySet<string>;
   readonly graceMinutes?: number;
   readonly startGraceMinutes?: number;
+}
+
+export interface EvaluateDueAutomationPreRemindersParams {
+  readonly automations: readonly AutomationJob[];
+  readonly nowMs: number;
+  readonly timezone: string;
+  readonly settings?: ReminderSettings;
+  readonly sentKeys: ReadonlySet<string>;
+  readonly mutedKeys?: ReadonlySet<string>;
+  readonly graceMinutes?: number;
 }
 
 export interface FormattedReminderMessage {
@@ -97,7 +130,96 @@ export function makeCalendarReminderKey(
   return `${date}:gcal:${eventId}:m${Math.max(0, Math.trunc(leadMinutes))}:${startIso}`;
 }
 
+export function makeAutomationPreReminderKey(
+  date: string,
+  jobId: string,
+  leadMinutes: number,
+  runIso: string,
+): ReminderKey {
+  return `${date}:auto-pre:${jobId}:m${Math.max(1, Math.trunc(leadMinutes))}:${runIso}`;
+}
+
+function getBlockCheckpoints(
+  block: TimeBlock,
+  settings: ReminderSettings,
+  fallbackLeadMinutes?: readonly number[],
+): {
+  readonly checkpointsDesc: readonly number[];
+  readonly windowsPopup: boolean;
+  readonly speakInCharacter: boolean;
+  readonly speechMode: ReminderSpeechMode;
+} {
+  if (block.notification !== undefined) {
+    const resolved = resolveTimedItemNotification({
+      settings,
+      source: 'block',
+      itemNotification: block.notification,
+    });
+    return {
+      checkpointsDesc: resolved.leadMinutes,
+      windowsPopup: resolved.windowsPopup,
+      speakInCharacter: resolved.speakInCharacter,
+      speechMode: resolved.speechMode,
+    };
+  }
+  const checkpointsDesc =
+    fallbackLeadMinutes !== undefined
+      ? normalizeReminderLeadMinutes(fallbackLeadMinutes)
+      : [...DEFAULT_ITEM_LEAD_MINUTES];
+  return {
+    checkpointsDesc,
+    windowsPopup: settings.windowsPopup,
+    speakInCharacter: settings.speakInCharacter,
+    speechMode: settings.speechMode,
+  };
+}
+
+function getCalendarEventCheckpoints(
+  event: CalendarEventItem,
+  settings: ReminderSettings,
+  calendarNotifications?: Readonly<CalendarNotificationsMap>,
+  fallbackLeadMinutes?: readonly number[],
+): {
+  readonly checkpointsDesc: readonly number[];
+  readonly windowsPopup: boolean;
+  readonly speakInCharacter: boolean;
+  readonly speechMode: ReminderSpeechMode;
+} {
+  const entry = calendarNotifications?.[makeCalendarNotificationKey(event.id, event.startIso)];
+  if (entry !== undefined) {
+    const resolved = resolveTimedItemNotification({
+      settings,
+      source: 'calendar',
+      itemNotification: entry.notification,
+    });
+    return {
+      checkpointsDesc: resolved.leadMinutes,
+      windowsPopup: resolved.windowsPopup,
+      speakInCharacter: resolved.speakInCharacter,
+      speechMode: resolved.speechMode,
+    };
+  }
+  const checkpointsDesc =
+    fallbackLeadMinutes !== undefined
+      ? normalizeReminderLeadMinutes(fallbackLeadMinutes)
+      : [...DEFAULT_ITEM_LEAD_MINUTES];
+  return {
+    checkpointsDesc,
+    windowsPopup: settings.windowsPopup,
+    speakInCharacter: settings.speakInCharacter,
+    speechMode: settings.speechMode,
+  };
+}
+
+function collectJobCandidateRuns(job: AutomationJob): readonly string[] {
+  if (job.nextRuns && job.nextRuns.length > 0) {
+    return job.nextRuns;
+  }
+  return job.nextRunAt ? [job.nextRunAt] : [];
+}
+
 export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlockReminder[] {
+  const settings = params.settings ?? DEFAULT_REMINDER_SETTINGS;
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
   const startGraceMinutes = Math.max(
     graceMinutes,
@@ -107,14 +229,6 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
     params.nowMinutesOverride !== undefined && Number.isFinite(params.nowMinutesOverride)
       ? Math.trunc(params.nowMinutesOverride)
       : parseTimeToMinutes(params.nowHHmm);
-  const sharedCheckpointsDesc =
-    params.leadMinutesList !== undefined
-      ? normalizeReminderLeadMinutes(params.leadMinutesList)
-      : null;
-  if (sharedCheckpointsDesc !== null && sharedCheckpointsDesc.length === 0) {
-    return [];
-  }
-  const sharedCheckpointsAsc = sharedCheckpointsDesc ? [...sharedCheckpointsDesc].reverse() : null;
   const due: DueBlockReminder[] = [];
 
   for (const block of sortBlocks(params.plan.blocks)) {
@@ -128,100 +242,60 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
       continue;
     }
 
+    const { checkpointsDesc, windowsPopup, speakInCharacter, speechMode } = getBlockCheckpoints(
+      block,
+      settings,
+      params.leadMinutesList,
+    );
+    if (checkpointsDesc.length === 0) {
+      continue;
+    }
+    const checkpointsAsc = [...checkpointsDesc].reverse();
+
     const startMin = parseTimeToMinutes(block.startTime);
     const startKey = makeReminderKey(params.plan.date, block.id, 'start');
     const startSent = params.sentKeys.has(startKey);
     const eventTitle = block.title.trim() || 'Scheduled block';
     const detail = block.instruction.trim();
 
-    if (sharedCheckpointsDesc && sharedCheckpointsAsc) {
-      for (const cp of sharedCheckpointsAsc) {
-        if (cp > 0 && (nowMin >= startMin || startSent)) {
-          continue;
-        }
-        const triggerMin = startMin - cp;
-        const elapsedMin = nowMin - triggerMin;
-        const allowedGrace = cp === 0 ? startGraceMinutes : graceMinutes;
-        if (elapsedMin < 0 || elapsedMin > allowedGrace) {
-          continue;
-        }
-        const key = makeBlockCheckpointKey(params.plan.date, block.id, cp);
-        if (params.sentKeys.has(key)) {
-          break;
-        }
-        const remainingLeadMinutes = sharedCheckpointsDesc.filter((c) => c < cp);
-        const normalizedTrigger = ((triggerMin % 1440) + 1440) % 1440;
-        const minutesLate = cp === 0 && elapsedMin >= 2 ? Math.trunc(elapsedMin) : undefined;
-        due.push({
-          source: 'block',
-          key,
-          occurrenceKey,
-          date: params.plan.date,
-          phase: cp === 0 ? 'start' : 'lead',
-          leadMinutes: cp,
-          remainingLeadMinutes,
-          block,
-          triggerHHmm: formatMinutesToHHmm(normalizedTrigger),
-          startHHmm: block.startTime,
-          endHHmm: block.endTime,
-          minutesUntilStart: cp === 0 ? 0 : Math.max(1, startMin - nowMin),
-          ...(minutesLate !== undefined ? { minutesLate } : {}),
-          eventTitle,
-          detail,
-        });
+    for (const cp of checkpointsAsc) {
+      if (cp > 0 && (nowMin >= startMin || startSent)) {
+        continue;
+      }
+      const triggerMin = startMin - cp;
+      const elapsedMin = nowMin - triggerMin;
+      const allowedGrace = cp === 0 ? startGraceMinutes : graceMinutes;
+      if (elapsedMin < 0 || elapsedMin > allowedGrace) {
+        continue;
+      }
+      const key = makeBlockCheckpointKey(params.plan.date, block.id, cp);
+      if (params.sentKeys.has(key)) {
         break;
       }
-      continue;
-    }
-
-    if (!startSent && nowMin >= startMin && nowMin <= startMin + graceMinutes) {
+      const remainingLeadMinutes = checkpointsDesc.filter((c) => c < cp);
+      const normalizedTrigger = ((triggerMin % 1440) + 1440) % 1440;
+      const minutesLate = cp === 0 && elapsedMin >= 2 ? Math.trunc(elapsedMin) : undefined;
       due.push({
         source: 'block',
-        key: startKey,
+        key,
         occurrenceKey,
         date: params.plan.date,
-        phase: 'start',
-        leadMinutes: 0,
-        remainingLeadMinutes: [],
+        phase: cp === 0 ? 'start' : 'lead',
+        leadMinutes: cp,
+        remainingLeadMinutes,
         block,
-        triggerHHmm: block.startTime,
+        triggerHHmm: formatMinutesToHHmm(normalizedTrigger),
         startHHmm: block.startTime,
         endHHmm: block.endTime,
-        minutesUntilStart: 0,
+        minutesUntilStart: cp === 0 ? 0 : Math.max(1, startMin - nowMin),
+        ...(minutesLate !== undefined ? { minutesLate } : {}),
         eventTitle,
         detail,
+        windowsPopup,
+        speakInCharacter,
+        speechMode,
       });
-      continue;
-    }
-
-    if (block.remindLeadMinutes <= 0 || nowMin >= startMin || startSent) {
-      continue;
-    }
-
-    const leadMin = startMin - block.remindLeadMinutes;
-    const leadKey = makeReminderKey(params.plan.date, block.id, 'lead');
-    if (
-      leadMin >= 0 &&
-      nowMin >= leadMin &&
-      nowMin <= leadMin + graceMinutes &&
-      !params.sentKeys.has(leadKey)
-    ) {
-      due.push({
-        source: 'block',
-        key: leadKey,
-        occurrenceKey,
-        date: params.plan.date,
-        phase: 'lead',
-        leadMinutes: block.remindLeadMinutes,
-        remainingLeadMinutes: [0],
-        block,
-        triggerHHmm: formatMinutesToHHmm(leadMin),
-        startHHmm: block.startTime,
-        endHHmm: block.endTime,
-        minutesUntilStart: startMin - nowMin,
-        eventTitle,
-        detail,
-      });
+      break;
     }
   }
 
@@ -244,11 +318,10 @@ export function evaluateDueReminders(params: EvaluateDueRemindersParams): DueBlo
 export function evaluateDueCalendarReminders(
   params: EvaluateDueCalendarRemindersParams,
 ): DueCalendarReminder[] {
-  const checkpointsDesc = normalizeReminderLeadMinutes(params.leadMinutesList);
-  if (checkpointsDesc.length === 0 || params.events.length === 0) {
+  if (params.events.length === 0) {
     return [];
   }
-  const checkpointsAsc = [...checkpointsDesc].reverse();
+  const settings = params.settings ?? DEFAULT_REMINDER_SETTINGS;
   const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
   const startGraceMinutes = Math.max(
     graceMinutes,
@@ -265,6 +338,18 @@ export function evaluateDueCalendarReminders(
     if (params.mutedKeys?.has(occurrenceKey)) {
       continue;
     }
+
+    const { checkpointsDesc, windowsPopup, speakInCharacter, speechMode } =
+      getCalendarEventCheckpoints(
+        event,
+        settings,
+        params.calendarNotifications,
+        params.leadMinutesList,
+      );
+    if (checkpointsDesc.length === 0) {
+      continue;
+    }
+    const checkpointsAsc = [...checkpointsDesc].reverse();
 
     const startKey = makeCalendarReminderKey(params.date, event.id, 0, event.startIso);
     const startSent = params.sentKeys.has(startKey);
@@ -311,6 +396,9 @@ export function evaluateDueCalendarReminders(
         ...(minutesLate !== undefined ? { minutesLate } : {}),
         eventTitle,
         detail,
+        windowsPopup,
+        speakInCharacter,
+        speechMode,
       });
       // Emit only the most urgent due checkpoint for this event on a single tick.
       break;
@@ -330,6 +418,81 @@ export function evaluateDueCalendarReminders(
   return due;
 }
 
+export function evaluateDueAutomationPreReminders(
+  params: EvaluateDueAutomationPreRemindersParams,
+): DueAutomationPreReminder[] {
+  if (params.automations.length === 0) return [];
+  const settings = params.settings ?? DEFAULT_REMINDER_SETTINGS;
+  const graceMinutes = Math.max(0, Math.trunc(params.graceMinutes ?? DEFAULT_GRACE_MINUTES));
+  const due: DueAutomationPreReminder[] = [];
+
+  for (const job of params.automations) {
+    if (!job.enabled) continue;
+    const occurrenceKey = makeAutomationOccurrenceKey(job.id);
+    const eff = resolveAutomationNotification({
+      settings,
+      notification: job.notification,
+      legacyAnnounceAudio: job.announceAudio,
+      muted: params.mutedKeys?.has(occurrenceKey),
+    });
+    if (!eff.preRunActive || eff.preRunLeadMinutes.length === 0) continue;
+
+    const checkpointsDesc = eff.preRunLeadMinutes;
+    const checkpointsAsc = [...checkpointsDesc].reverse();
+    const runs = collectJobCandidateRuns(job);
+
+    for (const runIso of runs) {
+      const startMs = Date.parse(runIso);
+      if (!Number.isFinite(startMs) || params.nowMs >= startMs) continue;
+      const tz = job.timezone?.trim() || params.timezone;
+      const runDate = formatLocalDate(new Date(startMs), tz);
+      const startHHmm = formatLocalHHmm(new Date(startMs), tz);
+
+      for (const cp of checkpointsAsc) {
+        const triggerMs = startMs - cp * 60_000;
+        const elapsedMin = (params.nowMs - triggerMs) / 60_000;
+        if (elapsedMin < 0 || elapsedMin > graceMinutes) {
+          continue;
+        }
+        const key = makeAutomationPreReminderKey(runDate, job.id, cp, runIso);
+        if (params.sentKeys.has(key)) {
+          break;
+        }
+        const remainingLeadMinutes = checkpointsDesc.filter((c) => c < cp);
+        const minutesUntilStart = Math.max(1, Math.round((startMs - params.nowMs) / 60_000));
+        due.push({
+          source: 'automation',
+          key,
+          occurrenceKey,
+          date: runDate,
+          phase: 'lead',
+          leadMinutes: cp,
+          remainingLeadMinutes,
+          job,
+          runIso,
+          triggerHHmm: formatLocalHHmm(new Date(triggerMs), tz),
+          startHHmm,
+          endHHmm: startHHmm,
+          minutesUntilStart,
+          eventTitle: job.name.trim() || 'Automation',
+          detail: job.description.trim(),
+          windowsPopup: eff.windowsPopup,
+          speakInCharacter: eff.speakInCharacter,
+          speechMode: settings.speechMode,
+        });
+        break;
+      }
+    }
+  }
+
+  due.sort((left, right) => {
+    if (left.runIso !== right.runIso) return left.runIso < right.runIso ? -1 : 1;
+    return left.job.id.localeCompare(right.job.id);
+  });
+
+  return due;
+}
+
 export interface NextReminderWakeParams {
   readonly today: string;
   readonly todayPlan: DailyPlan;
@@ -338,9 +501,13 @@ export interface NextReminderWakeParams {
   readonly nowMs: number;
   readonly nowHHmm: string;
   readonly timezone: string;
-  readonly leadMinutesList: readonly number[];
+  readonly leadMinutesList?: readonly number[];
+  readonly settings?: ReminderSettings;
+  readonly calendarNotifications?: Readonly<CalendarNotificationsMap>;
+  readonly automations?: readonly AutomationJob[];
   readonly blocksEnabled: boolean;
   readonly calendarEnabled: boolean;
+  readonly automationsEnabled?: boolean;
   readonly sentKeys: ReadonlySet<string>;
   readonly mutedKeys: ReadonlySet<string>;
   readonly prefetchedKeys: ReadonlySet<string>;
@@ -354,10 +521,7 @@ export interface NextReminderWakeResult {
 }
 
 export function findNextReminderWake(params: NextReminderWakeParams): NextReminderWakeResult {
-  const checkpointsDesc = normalizeReminderLeadMinutes(params.leadMinutesList);
-  if (checkpointsDesc.length === 0) {
-    return { nextDueMs: null, nextPrefetchAtMs: null, duePrefetch: [] };
-  }
+  const settings = params.settings ?? DEFAULT_REMINDER_SETTINGS;
   const nowMin = parseTimeToMinutes(params.nowHHmm);
   const nowMinuteStartMs = params.nowMs - (params.nowMs % 60_000);
   const prefetchLeadMs = Math.max(0, Math.trunc(params.prefetchLeadMs));
@@ -365,12 +529,17 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
   let nextPrefetchAtMs: number | null = null;
   const duePrefetch: DueReminder[] = [];
 
-  const recordWake = (triggerMs: number, buildReminder: () => DueReminder, key: string) => {
+  const recordWake = (
+    triggerMs: number,
+    buildReminder: () => DueReminder,
+    key: string,
+    shouldPrefetch: boolean,
+  ) => {
     if (triggerMs <= params.nowMs) return;
     if (nextDueMs === null || triggerMs < nextDueMs) {
       nextDueMs = triggerMs;
     }
-    if (prefetchLeadMs > 0 && !params.prefetchedKeys.has(key)) {
+    if (shouldPrefetch && prefetchLeadMs > 0 && !params.prefetchedKeys.has(key)) {
       const prefetchAt = triggerMs - prefetchLeadMs;
       if (prefetchAt <= params.nowMs) {
         duePrefetch.push(buildReminder());
@@ -387,6 +556,12 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
       if (params.mutedKeys.has(occurrenceKey)) continue;
       const startKey = makeReminderKey(plan.date, block.id, 'start');
       if (params.sentKeys.has(startKey)) continue;
+      const { checkpointsDesc, windowsPopup, speakInCharacter, speechMode } = getBlockCheckpoints(
+        block,
+        settings,
+        params.leadMinutesList,
+      );
+      if (checkpointsDesc.length === 0) continue;
       const startMin = parseTimeToMinutes(block.startTime);
       const eventTitle = block.title.trim() || 'Scheduled block';
       const detail = block.instruction.trim();
@@ -414,8 +589,12 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
             minutesUntilStart: cp,
             eventTitle,
             detail,
+            windowsPopup,
+            speakInCharacter,
+            speechMode,
           }),
           key,
+          speechMode === 'llm',
         );
       }
     }
@@ -430,6 +609,14 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
       if (params.mutedKeys.has(occurrenceKey)) continue;
       const startKey = makeCalendarReminderKey(date, event.id, 0, event.startIso);
       if (params.sentKeys.has(startKey)) continue;
+      const { checkpointsDesc, windowsPopup, speakInCharacter, speechMode } =
+        getCalendarEventCheckpoints(
+          event,
+          settings,
+          params.calendarNotifications,
+          params.leadMinutesList,
+        );
+      if (checkpointsDesc.length === 0) continue;
       const startHHmm = formatLocalHHmm(new Date(startMs), params.timezone);
       const endMs = Date.parse(event.endIso);
       const endHHmm = Number.isFinite(endMs)
@@ -459,9 +646,66 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
             minutesUntilStart: cp,
             eventTitle,
             detail,
+            windowsPopup,
+            speakInCharacter,
+            speechMode,
           }),
           key,
+          speechMode === 'llm',
         );
+      }
+    }
+  };
+
+  const scanAutomations = (jobs: readonly AutomationJob[]) => {
+    for (const job of jobs) {
+      if (!job.enabled) continue;
+      const occurrenceKey = makeAutomationOccurrenceKey(job.id);
+      const eff = resolveAutomationNotification({
+        settings,
+        notification: job.notification,
+        legacyAnnounceAudio: job.announceAudio,
+        muted: params.mutedKeys.has(occurrenceKey),
+      });
+      if (!eff.preRunActive || eff.preRunLeadMinutes.length === 0) continue;
+      const checkpointsDesc = eff.preRunLeadMinutes;
+      const tz = job.timezone?.trim() || params.timezone;
+      for (const runIso of collectJobCandidateRuns(job)) {
+        const startMs = Date.parse(runIso);
+        if (!Number.isFinite(startMs) || startMs <= params.nowMs) continue;
+        const runDate = formatLocalDate(new Date(startMs), tz);
+        const startHHmm = formatLocalHHmm(new Date(startMs), tz);
+        for (const cp of checkpointsDesc) {
+          const key = makeAutomationPreReminderKey(runDate, job.id, cp, runIso);
+          if (params.sentKeys.has(key)) continue;
+          const triggerMs = startMs - cp * 60_000;
+          if (triggerMs <= params.nowMs) continue;
+          recordWake(
+            triggerMs,
+            () => ({
+              source: 'automation',
+              key,
+              occurrenceKey,
+              date: runDate,
+              phase: 'lead',
+              leadMinutes: cp,
+              remainingLeadMinutes: checkpointsDesc.filter((c) => c < cp),
+              job,
+              runIso,
+              triggerHHmm: formatLocalHHmm(new Date(triggerMs), tz),
+              startHHmm,
+              endHHmm: startHHmm,
+              minutesUntilStart: cp,
+              eventTitle: job.name.trim() || 'Automation',
+              detail: job.description.trim(),
+              windowsPopup: eff.windowsPopup,
+              speakInCharacter: eff.speakInCharacter,
+              speechMode: settings.speechMode,
+            }),
+            key,
+            settings.speechMode === 'llm',
+          );
+        }
       }
     }
   };
@@ -476,6 +720,9 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
       scanCalendar(params.tomorrow, params.tomorrowPlan.calendarEvents);
     }
   }
+  if ((params.automationsEnabled ?? settings.automationsEnabled) && params.automations) {
+    scanAutomations(params.automations);
+  }
 
   // Dedupe calendar items that appear in both today and tomorrow plans across midnight.
   const uniquePrefetch: DueReminder[] = [];
@@ -484,7 +731,9 @@ export function findNextReminderWake(params: NextReminderWakeParams): NextRemind
     const id =
       item.source === 'calendar'
         ? `cal:${item.event.id}:${item.event.startIso}:m${item.leadMinutes}`
-        : `blk:${item.key}`;
+        : item.source === 'automation'
+          ? `auto:${item.key}`
+          : `blk:${item.key}`;
     if (emitted.has(id)) continue;
     emitted.add(id);
     uniquePrefetch.push(item);

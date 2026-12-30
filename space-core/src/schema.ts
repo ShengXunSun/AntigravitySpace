@@ -151,6 +151,15 @@ export const RemindLeadMinutesSchema = z.union([
   z.literal(15),
 ]);
 
+export const TimedItemSpeechModeSchema = z.enum(['llm', 'template']);
+
+export const TimedItemNotificationSchema = z.object({
+  leadMinutes: z.array(z.number().int().min(0).max(120)).default([0]),
+  windowsPopup: z.boolean().optional(),
+  speakInCharacter: z.boolean().optional(),
+  speechMode: TimedItemSpeechModeSchema.optional(),
+});
+
 const TimeBlockFieldsSchema = z.object({
   id: z.string().trim().min(1),
   startTime: LocalTimeSchema,
@@ -160,6 +169,7 @@ const TimeBlockFieldsSchema = z.object({
   status: BlockStatusSchema,
   goalId: z.string().trim().min(1).nullable(),
   remindLeadMinutes: RemindLeadMinutesSchema,
+  notification: TimedItemNotificationSchema.optional(),
   triggerAgentCheckIn: z.boolean(),
 });
 
@@ -366,6 +376,7 @@ export const TimeBlockDraftSchema = z
     status: BlockStatusSchema.optional(),
     goalId: z.string().trim().min(1).nullable().optional(),
     remindLeadMinutes: RemindLeadMinutesSchema.optional(),
+    notification: TimedItemNotificationSchema.optional(),
     triggerAgentCheckIn: z.boolean().optional(),
   })
   .refine((block) => block.startTime < block.endTime, {
@@ -508,6 +519,8 @@ export type DailyGoal = z.infer<typeof DailyGoalSchema>;
 export type Goal = DailyGoal;
 export type BlockStatus = z.infer<typeof BlockStatusSchema>;
 export type RemindLeadMinutes = z.infer<typeof RemindLeadMinutesSchema>;
+export type TimedItemSpeechMode = z.infer<typeof TimedItemSpeechModeSchema>;
+export type TimedItemNotification = z.infer<typeof TimedItemNotificationSchema>;
 export type TimeBlock = z.infer<typeof TimeBlockSchema>;
 export type CalendarEventItem = z.infer<typeof CalendarEventItemSchema>;
 export type NewsLink = z.infer<typeof NewsLinkSchema>;

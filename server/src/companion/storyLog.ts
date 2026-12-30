@@ -78,7 +78,7 @@ function buildTurnPreview(turn: CompanionTurn): string {
     stripMemorySummaryTags(turn.displayText || '') ||
     stripIrodoriTags(stripMemorySummaryTags(turn.spokenText || '')) ||
     turn.userMessage ||
-    '';
+    (turn.images && turn.images.length > 0 ? `[Image${turn.images.length > 1 ? ` x${turn.images.length}` : ''}]` : '');
   const collapsed = raw.replace(/\s+/g, ' ').trim();
   if (collapsed.length <= 120) return collapsed;
   return `${collapsed.slice(0, 119).trimEnd()}…`;
@@ -286,8 +286,13 @@ export class CompanionStoryLog {
       if (!entry) continue;
       const { turn, includeUserFull } = entry;
       const parts: string[] = [];
-      if (includeUserFull && turn.userMessage) {
-        parts.push(`Turn ${turn.index} (${turn.userName || defaultUserName}): ${turn.userMessage}`);
+      const imgTag =
+        turn.images && turn.images.length > 0
+          ? `[Attached ${turn.images.length} ${turn.images.length === 1 ? 'image' : 'images'}]`
+          : '';
+      const userLine = [turn.userMessage, imgTag].filter(Boolean).join(' ');
+      if (includeUserFull && userLine) {
+        parts.push(`Turn ${turn.index} (${turn.userName || defaultUserName}): ${userLine}`);
       }
       const aiText = stripMemorySummaryTags(turn.displayText || turn.spokenText);
       const jaNote =

@@ -6,13 +6,13 @@ Both `.wav` and `.gguf` files are ignored by Git and blocked by `scripts/secret-
 
 ## Summary
 
-- 13 of 16 roster characters have local 48 kHz mono 16-bit PCM source audio in `参考音频.zip`.
-- 63 pre-encoded `.voice.gguf` presets (410 distinct clips, 7.11 MiB total) cover 11 idols with 5 presets each and 2 idols (`shro` and `hmsz`) with 4 presets each.
-- Folders flagged with quality warnings (`不太好`, `不太行`, `不行`, `有点烂`, `不对`, `电音`, `怒音`) are skipped automatically, and no clip is reused across two presets for the same idol.
-- When a character lacks an emotion suffix (for example `hiro_excited` or `misuzu_excited`), `resolveVoiceVariant` in `shared/src/idols.ts` falls back to the nearest loaded preset (`happy`, then the base voice). Selecting a base voice name in **Tweaks** (`Voice` tab) enables automatic emotion routing. Selecting a specific suffixed preset pins that preset.
-- 3 roster characters have no local source audio and stay silent by default (`voiceId: null`, stored `voice: ""`). These are `nasr` (Neo Asari), `krnh` (Kaya Rinha), and `hkne` (Hiwatari Kanae). Drop a custom `.voice.gguf` into `resources\speech-cpp\voices\` and restart the voice engine, or pick a manual override in **Tweaks** (`Voice` tab).
+- 15 of 16 roster characters have local 48 kHz mono 16-bit PCM source audio (`参考音频.zip` for the original 13 idols, plus curated `reference/` and `showcase_reference/audio/` WAV folders for `nasr` and `krnh`).
+- 70 pre-encoded `.voice.gguf` presets (447 distinct clips, 7.65 MiB total) cover 11 idols with 5 presets each, 3 idols (`shro`, `hmsz`, `krnh`) with 4 presets each, and 1 character (`nasr`) with 3 presets.
+- Folders flagged with quality warnings (`不太好`, `不太行`, `不行`, `有点烂`, `不对`, `电音`, `怒音`) are skipped automatically, and no clip is reused across two presets for the same character.
+- When a character lacks an emotion suffix (for example `hiro_excited`, `misuzu_excited`, `asari_happy`, `asari_gentle`, or `rinha_happy`), `resolveVoiceVariant` in `shared/src/idols.ts` falls back to the nearest loaded preset (`happy`/`excited`, `gentle`/`soft`, then the base voice). Selecting a base voice name in **Tweaks** (`Voice` tab) enables automatic emotion routing. Selecting a specific suffixed preset pins that preset.
+- 1 roster character has no local source audio and stays silent by default (`voiceId: null`, stored `voice: ""`): `hkne` (Hiwatari Kanae). Drop a custom `.voice.gguf` into `resources\speech-cpp\voices\` and restart the voice engine, or pick a manual override in **Tweaks** (`Voice` tab).
 
-## Pre-encoded voice presets (63 files, 7.11 MiB)
+## Pre-encoded voice presets (70 files, 7.65 MiB)
 
 | Idol | Name | Voice ID | Source folders in `参考音频.zip` | Clips | Total length | Pre-encoded file |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -79,6 +79,13 @@ Both `.wav` and `.gguf` files are ignored by Git and blocked by `scripts/secret-
 | `atbm` | Amaya Tsubame | `tsubame_excited` | `激动`, `傲慢` | 4 | 24.4 s | `tsubame_excited.voice.gguf` (77.2 KB) |
 | `atbm` | Amaya Tsubame | `tsubame_gentle` | `认真`, `思考` | 8 | 47.8 s | `tsubame_gentle.voice.gguf` (150.4 KB) |
 | `atbm` | Amaya Tsubame | `tsubame_soft` | `弱气`, `别扭+害羞`, `迟疑` | 6 | 33.7 s | `tsubame_soft.voice.gguf` (106.3 KB) |
+| `nasr` | Neo Asari | `asari` | `reference/` (`reference_01`–`09`) | 9 | 34.9 s | `asari.voice.gguf` (110.2 KB) |
+| `nasr` | Neo Asari | `asari_soft` | `showcase_reference/audio/` (`ref_10`–`11`) | 2 | 12.2 s | `asari_soft.voice.gguf` (39.0 KB) |
+| `nasr` | Neo Asari | `asari_excited` | `showcase_reference/audio/` (`ref_12`–`17`) | 6 | 30.0 s | `asari_excited.voice.gguf` (94.8 KB) |
+| `krnh` | Kaya Rinha | `rinha` | `reference/` (`reference_01`–`07`) | 7 | 31.0 s | `rinha.voice.gguf` (97.9 KB) |
+| `krnh` | Kaya Rinha | `rinha_gentle` | `showcase_reference/audio/` (`ref_08`–`11`) | 4 | 21.3 s | `rinha_gentle.voice.gguf` (67.5 KB) |
+| `krnh` | Kaya Rinha | `rinha_soft` | `showcase_reference/audio/` (`ref_12`–`14`) | 3 | 16.8 s | `rinha_soft.voice.gguf` (53.4 KB) |
+| `krnh` | Kaya Rinha | `rinha_excited` | `showcase_reference/audio/` (`ref_15`–`19`, `21`) | 6 | 29.1 s | `rinha_excited.voice.gguf` (91.9 KB) |
 
 ## Batch re-encoding with `scripts/encode-idol-voices.mjs`
 

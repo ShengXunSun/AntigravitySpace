@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
   TtsBackendSchema,
+  TtsCfgGuidanceModeSchema,
   TtsProviderSchema,
   resolveConfiguredVoiceForRequest,
 } from '@antigravity-space/shared';
@@ -23,6 +24,13 @@ const ConfigPatchSchema = z.object({
   modelFile: z.string().trim().min(1).max(200).optional(),
   device: z.string().trim().min(1).max(60).optional(),
   steps: z.number().int().min(1).max(100).optional(),
+  cfgGuidanceMode: TtsCfgGuidanceModeSchema.optional(),
+  cfgScaleText: z.number().min(0).max(10).optional(),
+  cfgScaleSpeaker: z.number().min(0).max(10).optional(),
+  cfgScaleInstructions: z.number().min(0).max(10).optional(),
+  cfgScaleTag: z.number().min(0).max(10).optional(),
+  truncationFactor: z.number().min(0.1).max(2.0).optional(),
+  keepTail: z.boolean().optional(),
   autoStart: z.boolean().optional(),
   model: z.string().trim().min(1).max(120).optional(),
   voice: z.string().trim().max(120).optional(),
@@ -224,12 +232,14 @@ export function createTtsRoutesHandler(options: TtsRoutesOptions) {
             : effectiveModel === 'Irodori-TTS-v5-Small')
             ? cfg.steps
             : undefined;
+        const supportedOptions = options.launcher?.getSupportedOptions?.();
         const upstream = await callIrodoriSpeech({
           config: { ...cfg, model: effectiveModel },
           request: {
             ...body,
             voice: resolvedVoice,
             ...(passSteps !== undefined ? { steps: passSteps } : {}),
+            ...(supportedOptions && supportedOptions.size > 0 ? { supportedOptions } : {}),
           },
           apiKey: options.store.getApiKey(),
           fetchImpl: options.fetchImpl,

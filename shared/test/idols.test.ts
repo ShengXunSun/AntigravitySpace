@@ -42,8 +42,8 @@ describe('IDOL_ROSTER', () => {
     expect(cardIds.size).toBe(16);
 
     const voiceIds = IDOL_ROSTER.map((e) => e.voiceId).filter((v): v is string => v !== null);
-    expect(voiceIds).toHaveLength(13);
-    expect(new Set(voiceIds).size).toBe(13);
+    expect(voiceIds).toHaveLength(15);
+    expect(new Set(voiceIds).size).toBe(15);
   });
 
   it('keeps Fujita Kotone cardId as kotone-default for existing history', () => {
@@ -55,10 +55,12 @@ describe('IDOL_ROSTER', () => {
     expect(getIdolByVoiceId('kotone_happy')?.idolId).toBe('fktn');
   });
 
-  it('marks nasr, krnh, and hkne as having no local voice sample', () => {
-    for (const id of ['nasr', 'krnh', 'hkne']) {
-      expect(getIdolById(id)?.voiceId).toBeNull();
-    }
+  it('assigns local voices to nasr and krnh while keeping hkne unvoiced', () => {
+    expect(getIdolById('nasr')?.voiceId).toBe('asari');
+    expect(getIdolById('krnh')?.voiceId).toBe('rinha');
+    expect(getIdolByVoiceId('asari_excited')?.idolId).toBe('nasr');
+    expect(getIdolByVoiceId('rinha_gentle')?.idolId).toBe('krnh');
+    expect(getIdolById('hkne')?.voiceId).toBeNull();
   });
 
   it('uses verified canon Producer addresses and second-person pronouns', () => {
@@ -184,7 +186,9 @@ describe('voice emotion resolution', () => {
 
   it('resolves card voice bases and groups presets per speaker', () => {
     expect(getIdolVoiceBase({ id: 'idol-hski' })).toBe('saki');
-    expect(getIdolVoiceBase({ id: 'idol-nasr' })).toBeNull();
+    expect(getIdolVoiceBase({ id: 'idol-nasr' })).toBe('asari');
+    expect(getIdolVoiceBase({ id: 'idol-krnh' })).toBe('rinha');
+    expect(getIdolVoiceBase({ id: 'idol-hkne' })).toBeNull();
     expect(getIdolVoiceBase({ id: 'idol-nasr', voiceId: 'custom_asari' })).toBe('custom_asari');
     expect(getIdolVoiceBase({ id: 'custom-card' })).toBeUndefined();
     expect(getVoicesForBase('saki_soft', ['saki', 'saki_soft', 'sena'])).toEqual(['saki', 'saki_soft']);

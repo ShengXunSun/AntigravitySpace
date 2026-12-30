@@ -1,6 +1,11 @@
 import { request as httpRequest } from 'node:http';
 import { Readable } from 'node:stream';
-import type { IrodoriTtsConfig, TtsBackend, TtsHealth } from '@antigravity-space/shared';
+import type {
+  IrodoriTtsConfig,
+  TtsBackend,
+  TtsCfgGuidanceMode,
+  TtsHealth,
+} from '@antigravity-space/shared';
 
 export const DEFAULT_IRODORI_ENDPOINT = 'http://127.0.0.1:8088';
 export const MAX_TTS_AUDIO_BYTES = 15 * 1024 * 1024;
@@ -43,12 +48,26 @@ export interface IrodoriSpeechRequest {
   readonly speed?: number;
   readonly steps?: number;
   readonly streamSse?: boolean;
+  readonly supportedOptions?: ReadonlySet<string>;
+}
+
+export interface IrodoriSpeechConfig {
+  readonly backend?: TtsBackend;
+  readonly model: string;
+  readonly voice: string;
+  readonly speed: number;
+  readonly streamSse: boolean;
+  readonly cfgGuidanceMode?: TtsCfgGuidanceMode;
+  readonly cfgScaleText?: number;
+  readonly cfgScaleSpeaker?: number;
+  readonly cfgScaleInstructions?: number;
+  readonly cfgScaleTag?: number;
+  readonly truncationFactor?: number;
+  readonly keepTail?: boolean;
 }
 
 export function buildIrodoriSpeechPayload(
-  config: Pick<IrodoriTtsConfig, 'model' | 'voice' | 'speed' | 'streamSse'> & {
-    readonly backend?: TtsBackend;
-  },
+  config: IrodoriSpeechConfig,
   req: IrodoriSpeechRequest,
 ): Record<string, unknown> {
   const backend = config.backend ?? 'speech_cpp';
@@ -56,17 +75,61 @@ export function buildIrodoriSpeechPayload(
   const styleCaption = req.styleCaption?.trim() ?? '';
 
   if (backend === 'speech_cpp') {
-    return {
+    const allows = (name: string) =>
+      !req.supportedOptions || req.supportedOptions.size === 0 || req.supportedOptions.has(name);
+    const out: Record<string, unknown> = {
       model: config.model.trim() || 'Irodori-TTS-v5-Small',
       input: req.input,
       ...(voice ? { voice } : {}),
-      ...(styleCaption ? { instructions: styleCaption } : {}),
+      ...(styleCaption && allows('instructions') ? { instructions: styleCaption } : {}),
       response_format: 'wav',
       speed: req.speed ?? config.speed,
-      ...(typeof req.steps === 'number' && Number.isFinite(req.steps)
-        ? { steps: Math.max(1, Math.min(100, Math.round(req.steps))) }
-        : {}),
     };
+    if (typeof req.steps === 'number' && Number.isFinite(req.steps) && allows('steps')) {
+      out.steps = Math.max(1, Math.min(100, Math.round(req.steps)));
+    }
+    if (config.cfgGuidanceMode && allows('cfg_guidance_mode')) {
+      out.cfg_guidance_mode = config.cfgGuidanceMode;
+    }
+    if (
+      typeof config.cfgScaleText === 'number' &&
+      Number.isFinite(config.cfgScaleText) &&
+      allows('cfg_scale_text')
+    ) {
+      out.cfg_scale_text = config.cfgScaleText;
+    }
+    if (
+      typeof config.cfgScaleSpeaker === 'number' &&
+      Number.isFinite(config.cfgScaleSpeaker) &&
+      allows('cfg_scale_speaker')
+    ) {
+      out.cfg_scale_speaker = config.cfgScaleSpeaker;
+    }
+    if (
+      typeof config.cfgScaleInstructions === 'number' &&
+      Number.isFinite(config.cfgScaleInstructions) &&
+      allows('cfg_scale_instructions')
+    ) {
+      out.cfg_scale_instructions = config.cfgScaleInstructions;
+    }
+    if (
+      typeof config.cfgScaleTag === 'number' &&
+      Number.isFinite(config.cfgScaleTag) &&
+      allows('cfg_scale_tag')
+    ) {
+      out.cfg_scale_tag = config.cfgScaleTag;
+    }
+    if (
+      typeof config.truncationFactor === 'number' &&
+      Number.isFinite(config.truncationFactor) &&
+      allows('truncation_factor')
+    ) {
+      out.truncation_factor = config.truncationFactor;
+    }
+    if (typeof config.keepTail === 'boolean' && allows('keep_tail')) {
+      out.keep_tail = config.keepTail;
+    }
+    return out;
   }
 
   const stream = req.streamSse ?? config.streamSse;
@@ -133,6 +196,7 @@ export interface SpeechCppModelInfo {
   readonly finetune: string;
   readonly defaultSteps: number | null;
   readonly voices: readonly string[];
+  readonly supportedOptions: readonly string[];
   readonly device: string | null;
 }
 
@@ -166,9 +230,13 @@ export async function fetchSpeechCppModelInfo(
   }
   const optsRaw = Array.isArray(speech?.options) ? speech.options : [];
   let defaultSteps: number | null = null;
+  const supportedOptions: string[] = [];
   for (const opt of optsRaw) {
     if (opt && typeof opt === 'object') {
       const rec = opt as Record<string, unknown>;
+      if (typeof rec.name === 'string' && rec.name.trim()) {
+        supportedOptions.push(rec.name.trim());
+      }
       if (rec.name === 'steps' && typeof rec.default === 'number' && Number.isFinite(rec.default)) {
         defaultSteps = rec.default;
       }
@@ -179,6 +247,7 @@ export async function fetchSpeechCppModelInfo(
     finetune: typeof speech?.finetune === 'string' ? speech.finetune : '',
     defaultSteps,
     voices: [...new Set(voices)].sort(),
+    supportedOptions: [...new Set(supportedOptions)],
     device: typeof speech?.device === 'string' ? speech.device : null,
   };
 }
@@ -312,9 +381,7 @@ function postLoopbackHttp(
 }
 
 export async function callIrodoriSpeech(params: {
-  readonly config: Pick<IrodoriTtsConfig, 'endpointUrl' | 'model' | 'voice' | 'speed' | 'streamSse'> & {
-    readonly backend?: TtsBackend;
-  };
+  readonly config: IrodoriSpeechConfig & Pick<IrodoriTtsConfig, 'endpointUrl'>;
   readonly request: IrodoriSpeechRequest;
   readonly apiKey?: string;
   readonly fetchImpl?: typeof fetch;

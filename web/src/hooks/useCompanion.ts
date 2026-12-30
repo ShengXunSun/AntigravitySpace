@@ -7,12 +7,14 @@ import {
   DEFAULT_BUBBLE_AUTO_HIDE_MS,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   DEFAULT_REMINDER_SETTINGS,
+  DEFAULT_TTS_TUNING,
   INITIAL_TURN_STATE,
   IrodoriProcessStatusSchema,
   IrodoriTtsConfigSchema,
   ServerEventSchema,
   TtsHealthSchema,
   clampBubbleAutoHideMs,
+  createInitialClockSnapshot,
   getClickZoneCuesForIdol,
   getIdolByCardId,
   getIdolById,
@@ -28,10 +30,13 @@ import {
   type AutomationUpdateInput,
   type AvatarClickZone,
   type AvatarMood,
+  type CalendarNotificationsMap,
   type ChannelPermissions,
   type CharacterProfile,
+  type ChatImageAttachment,
   type CliPluginSummary,
   type ClientCommand,
+  type ClockSnapshot,
   type CompanionConversationSummary,
   type CompanionCue,
   type CompanionHistoryPage,
@@ -40,6 +45,7 @@ import {
   type CompanionReactionSource,
   type CompanionStateSnapshot,
   type ContextUsage,
+  type CountdownControlAction,
   type IrodoriProcessStatus,
   type IrodoriTtsConfig,
   type LayoutPreset,
@@ -54,7 +60,11 @@ import {
   type ReminderSource,
   type SessionSummary,
   type StageConfig,
+  type StopwatchControlAction,
+  type StoredImageThumbnail,
+  type TimedItemNotification,
   type TtsBackend,
+  type TtsCfgGuidanceMode,
   type TtsHealth,
   type TtsProvider,
   type TurnState,
@@ -89,6 +99,7 @@ export interface ChatMessage {
   readonly text: string;
   readonly timestamp: string;
   readonly label?: string;
+  readonly images?: readonly StoredImageThumbnail[];
 }
 
 export interface WallpaperSettings {
@@ -196,6 +207,13 @@ export interface TtsConfigPatch {
   readonly modelFile?: string;
   readonly device?: string;
   readonly steps?: number;
+  readonly cfgGuidanceMode?: TtsCfgGuidanceMode;
+  readonly cfgScaleText?: number;
+  readonly cfgScaleSpeaker?: number;
+  readonly cfgScaleInstructions?: number;
+  readonly cfgScaleTag?: number;
+  readonly truncationFactor?: number;
+  readonly keepTail?: boolean;
   readonly autoStart?: boolean;
   readonly model?: string;
   readonly voice?: string;
@@ -224,7 +242,14 @@ export const DEFAULT_TTS_CONFIG: IrodoriTtsConfig = {
   serverDir: '',
   modelFile: 'Irodori-TTS-1.3B-v5-F16.gguf',
   device: 'auto',
-  steps: 40,
+  steps: DEFAULT_TTS_TUNING.steps,
+  cfgGuidanceMode: DEFAULT_TTS_TUNING.cfgGuidanceMode,
+  cfgScaleText: DEFAULT_TTS_TUNING.cfgScaleText,
+  cfgScaleSpeaker: DEFAULT_TTS_TUNING.cfgScaleSpeaker,
+  cfgScaleInstructions: DEFAULT_TTS_TUNING.cfgScaleInstructions,
+  cfgScaleTag: DEFAULT_TTS_TUNING.cfgScaleTag,
+  truncationFactor: DEFAULT_TTS_TUNING.truncationFactor,
+  keepTail: DEFAULT_TTS_TUNING.keepTail,
   autoStart: true,
   model: 'Irodori-TTS-v5-Small',
   voice: 'kotone',
@@ -432,6 +457,31 @@ function buildBubbleFromState(state: CompanionStateSnapshot): CompanionBubbleSta
   return EMPTY_BUBBLE;
 }
 
+export interface CalendarEventCreatePayload {
+  readonly date: string;
+  readonly summary: string;
+  readonly allDay?: boolean;
+  readonly startTime?: string;
+  readonly endTime?: string;
+  readonly location?: string;
+  readonly description?: string;
+  readonly notification?: TimedItemNotification;
+}
+
+export interface CalendarEventUpdatePayload {
+  readonly eventId: string;
+  readonly originalDate: string;
+  readonly originalStartIso: string;
+  readonly date: string;
+  readonly summary: string;
+  readonly allDay?: boolean;
+  readonly startTime?: string;
+  readonly endTime?: string;
+  readonly location?: string;
+  readonly description?: string;
+  readonly notification?: TimedItemNotification | null;
+}
+
 export interface CompanionController {
   readonly connected: boolean;
   readonly statusMessage: string;
@@ -464,6 +514,9 @@ export interface CompanionController {
   readonly reminderToasts: readonly ReminderToast[];
   readonly reminderSettings: ReminderSettings;
   readonly mutedReminderKeys: readonly string[];
+  readonly calendarNotifications: CalendarNotificationsMap;
+  readonly clockState: ClockSnapshot;
+  readonly clockOffsetMs: number;
   readonly workspace: WorkspaceStatus;
   readonly cliPlugins: readonly CliPluginSummary[];
   readonly pluginsBusy: string | null;
@@ -509,7 +562,7 @@ export interface CompanionController {
   toggleMute(): void;
   clearErrorBanner(): void;
 
-  sendPrompt(text: string): void;
+  sendPrompt(text: string, images?: readonly ChatImageAttachment[]): void;
   bargeInStop(): void;
   answerPermission(requestId: string, optionId: string): void;
   updateChannelPermissions(patch: {
@@ -524,7 +577,7 @@ export interface CompanionController {
   deleteSession(sessionId: string): void;
   refreshQuota(): void;
 
-  sendCompanionPrompt(text: string): void;
+  sendCompanionPrompt(text: string, images?: readonly ChatImageAttachment[]): void;
   cancelCompanion(): void;
   replayCompanionBubble(): void;
   setCompanionBubblePaused(paused: boolean): void;
@@ -584,8 +637,35 @@ export interface CompanionController {
   importLegacySpace(): void;
   dismissReminderToast(key: string): void;
   saveReminderSettings(patch: Partial<ReminderSettings>): void;
+  setCalendarNotification(
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ): void;
+  createCalendarEvent(input: CalendarEventCreatePayload): void;
+  updateCalendarEvent(input: CalendarEventUpdatePayload): void;
+  deleteCalendarEvent(eventId: string, date: string, startIso: string): void;
   setReminderMuted(occurrenceKey: string, muted: boolean): void;
   sendTestReminder(): void;
+  configureCountdown(patch: {
+    readonly label?: string;
+    readonly durationSec?: number;
+    readonly windowsPopup?: boolean | null;
+    readonly speakInCharacter?: boolean | null;
+  }): void;
+  controlCountdown(action: CountdownControlAction): void;
+  addCountdownReminder(atSec: number, note?: string): void;
+  toggleCountdownReminder(id: string, enabled: boolean): void;
+  removeCountdownReminder(id: string): void;
+  configureStopwatch(patch: {
+    readonly label?: string;
+    readonly windowsPopup?: boolean | null;
+    readonly speakInCharacter?: boolean | null;
+  }): void;
+  controlStopwatch(action: StopwatchControlAction): void;
+  addStopwatchReminder(atSec: number, note?: string): void;
+  toggleStopwatchReminder(id: string, enabled: boolean): void;
+  removeStopwatchReminder(id: string): void;
 
   createLoop(input: LoopCreateInput): void;
   updateLoop(id: string, patch: AutomationUpdateInput): void;
@@ -660,6 +740,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const [reminderToasts, setReminderToasts] = useState<ReminderToast[]>([]);
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
   const [mutedReminderKeys, setMutedReminderKeys] = useState<string[]>([]);
+  const [calendarNotifications, setCalendarNotifications] = useState<CalendarNotificationsMap>({});
+  const [clockState, setClockState] = useState<ClockSnapshot>(() => createInitialClockSnapshot());
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [workspace, setWorkspace] = useState<WorkspaceStatus>(EMPTY_WORKSPACE_STATUS);
   const [cliPlugins, setCliPlugins] = useState<CliPluginSummary[]>([]);
   const [pluginsBusy, setPluginsBusy] = useState<string | null>(null);
@@ -1622,6 +1705,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
           case 'space_reminder_state': {
             setReminderSettings(event.settings);
             setMutedReminderKeys(event.mutedKeys);
+            setCalendarNotifications(event.calendarNotifications ?? {});
             const mutedSet = new Set(event.mutedKeys);
             setReminderToasts((prev) =>
               prev.map((r) => {
@@ -1631,6 +1715,12 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
                 return { ...r, mutedConfirmed: isMuted };
               }),
             );
+            break;
+          }
+
+          case 'clock_state': {
+            setClockOffsetMs(event.clock.serverNowMs - Date.now());
+            setClockState(event.clock);
             break;
           }
 
@@ -1685,7 +1775,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
           case 'companion_reaction': {
             const spokenPreview = stripIrodoriTags(event.spokenText);
-            const targetTitle = event.goalTitle ?? event.blockTitle ?? '';
+            const targetTitle = event.goalTitle ?? event.blockTitle ?? event.clockLabel ?? '';
             const celebrate = Boolean(event.celebrate || event.action === 'goal_done');
             const speechPayload: PendingReminderSpeech = {
               key: event.id,
@@ -1907,22 +1997,37 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   }, [sendCommand]);
 
   const sendPrompt = useCallback(
-    (rawText: string) => {
+    (rawText: string, rawImages?: readonly ChatImageAttachment[]) => {
       const text = rawText.trim();
-      if (text.length === 0) return;
+      const images = rawImages && rawImages.length > 0 ? [...rawImages] : undefined;
+      if (text.length === 0 && !images) return;
 
       if (turnStateRef.current.phase !== 'idle') {
         sendCommand({ kind: 'cancel' });
       }
 
+      const thumbnails: StoredImageThumbnail[] | undefined = images?.map((img) => ({
+        name: img.name,
+        mimeType: img.mimeType,
+        thumbnailDataUrl: img.thumbnailDataUrl || `data:${img.mimeType};base64,${img.data}`,
+        ...(img.width ? { width: img.width } : {}),
+        ...(img.height ? { height: img.height } : {}),
+      }));
+
       const clientTurnId = `user-${Date.now()}`;
       setMessages((prev) => [
         ...prev,
-        { id: clientTurnId, role: 'user', text, timestamp: new Date().toISOString() },
+        {
+          id: clientTurnId,
+          role: 'user',
+          text,
+          timestamp: new Date().toISOString(),
+          ...(thumbnails && thumbnails.length > 0 ? { images: thumbnails } : {}),
+        },
       ]);
       setErrorBanner(null);
       setTurnState((prev) => reduceTurnState(prev, { kind: 'prompt_sent', turnId: clientTurnId }));
-      sendCommand({ kind: 'prompt', text });
+      sendCommand(images ? { kind: 'prompt', text, images } : { kind: 'prompt', text });
     },
     [sendCommand],
   );
@@ -2002,9 +2107,10 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
 
   // Companion channel actions (isolated from Gemini).
   const sendCompanionPrompt = useCallback(
-    (rawText: string) => {
+    (rawText: string, rawImages?: readonly ChatImageAttachment[]) => {
       const text = rawText.trim();
-      if (text.length === 0) return;
+      const images = rawImages && rawImages.length > 0 ? [...rawImages] : undefined;
+      if (text.length === 0 && !images) return;
       voiceRef.current?.interrupt();
       if (companionTurnPhaseRef.current === 'thinking') {
         sendCommand({ kind: 'companion_cancel' });
@@ -2023,7 +2129,9 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
         displayText: '',
         mood: 'thinking',
       });
-      sendCommand({ kind: 'companion_prompt', text });
+      sendCommand(
+        images ? { kind: 'companion_prompt', text, images } : { kind: 'companion_prompt', text },
+      );
     },
     [sendCommand, triggerCue],
   );
@@ -2510,6 +2618,54 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     [sendCommand],
   );
 
+  const setCalendarNotification = useCallback(
+    (eventId: string, startIso: string, notification: TimedItemNotification | null) => {
+      const key = `${eventId.trim()}:${startIso.trim()}`;
+      setCalendarNotifications((prev) => {
+        const next = { ...prev };
+        if (notification === null) {
+          delete next[key];
+        } else {
+          next[key] = {
+            eventId: eventId.trim(),
+            startIso: startIso.trim(),
+            notification,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return next;
+      });
+      sendCommand({
+        kind: 'space_set_calendar_notification',
+        eventId,
+        startIso,
+        notification,
+      });
+    },
+    [sendCommand],
+  );
+
+  const createCalendarEvent = useCallback(
+    (input: CalendarEventCreatePayload) => {
+      sendCommand({ kind: 'space_create_calendar_event', ...input });
+    },
+    [sendCommand],
+  );
+
+  const updateCalendarEvent = useCallback(
+    (input: CalendarEventUpdatePayload) => {
+      sendCommand({ kind: 'space_update_calendar_event', ...input });
+    },
+    [sendCommand],
+  );
+
+  const deleteCalendarEvent = useCallback(
+    (eventId: string, date: string, startIso: string) => {
+      sendCommand({ kind: 'space_delete_calendar_event', eventId, date, startIso });
+    },
+    [sendCommand],
+  );
+
   const setReminderMuted = useCallback(
     (occurrenceKey: string, muted: boolean) => {
       if (muted) {
@@ -2528,6 +2684,85 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
   const sendTestReminder = useCallback(() => {
     sendCommand({ kind: 'space_test_reminder' });
   }, [sendCommand]);
+
+  const configureCountdown = useCallback(
+    (patch: {
+      readonly label?: string;
+      readonly durationSec?: number;
+      readonly windowsPopup?: boolean | null;
+      readonly speakInCharacter?: boolean | null;
+    }) => {
+      sendCommand({ kind: 'clock_countdown_configure', ...patch });
+    },
+    [sendCommand],
+  );
+
+  const controlCountdown = useCallback(
+    (action: CountdownControlAction) => {
+      sendCommand({ kind: 'clock_countdown_control', action });
+    },
+    [sendCommand],
+  );
+
+  const addCountdownReminder = useCallback(
+    (atSec: number, note?: string) => {
+      sendCommand({ kind: 'clock_countdown_add_reminder', atSec, ...(note ? { note } : {}) });
+    },
+    [sendCommand],
+  );
+
+  const toggleCountdownReminder = useCallback(
+    (id: string, enabled: boolean) => {
+      sendCommand({ kind: 'clock_countdown_toggle_reminder', id, enabled });
+    },
+    [sendCommand],
+  );
+
+  const removeCountdownReminder = useCallback(
+    (id: string) => {
+      sendCommand({ kind: 'clock_countdown_remove_reminder', id });
+    },
+    [sendCommand],
+  );
+
+  const configureStopwatch = useCallback(
+    (patch: {
+      readonly label?: string;
+      readonly windowsPopup?: boolean | null;
+      readonly speakInCharacter?: boolean | null;
+    }) => {
+      sendCommand({ kind: 'clock_stopwatch_configure', ...patch });
+    },
+    [sendCommand],
+  );
+
+  const controlStopwatch = useCallback(
+    (action: StopwatchControlAction) => {
+      sendCommand({ kind: 'clock_stopwatch_control', action });
+    },
+    [sendCommand],
+  );
+
+  const addStopwatchReminder = useCallback(
+    (atSec: number, note?: string) => {
+      sendCommand({ kind: 'clock_stopwatch_add_reminder', atSec, ...(note ? { note } : {}) });
+    },
+    [sendCommand],
+  );
+
+  const toggleStopwatchReminder = useCallback(
+    (id: string, enabled: boolean) => {
+      sendCommand({ kind: 'clock_stopwatch_toggle_reminder', id, enabled });
+    },
+    [sendCommand],
+  );
+
+  const removeStopwatchReminder = useCallback(
+    (id: string) => {
+      sendCommand({ kind: 'clock_stopwatch_remove_reminder', id });
+    },
+    [sendCommand],
+  );
 
   const createLoop = useCallback(
     (job: LoopCreateInput) => {
@@ -2822,6 +3057,7 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     reminderToasts,
     reminderSettings,
     mutedReminderKeys,
+    calendarNotifications,
     workspace,
     cliPlugins,
     pluginsBusy,
@@ -2913,8 +3149,24 @@ export function useCompanion(options: UseCompanionOptions = {}): CompanionContro
     importLegacySpace,
     dismissReminderToast,
     saveReminderSettings,
+    setCalendarNotification,
+    createCalendarEvent,
+    updateCalendarEvent,
+    deleteCalendarEvent,
     setReminderMuted,
     sendTestReminder,
+    clockState,
+    clockOffsetMs,
+    configureCountdown,
+    controlCountdown,
+    addCountdownReminder,
+    toggleCountdownReminder,
+    removeCountdownReminder,
+    configureStopwatch,
+    controlStopwatch,
+    addStopwatchReminder,
+    toggleStopwatchReminder,
+    removeStopwatchReminder,
     createLoop,
     updateLoop,
     toggleLoop,

@@ -2,7 +2,7 @@
 /**
  * Builds and audits the self-contained GitHub Release bundle for AntigravitySpace:
  *   1. AntigravitySpace-v<ver>-win-x64-app.zip         (unpacked Electron app, zero data/)
- *   2. AntigravitySpace-v<ver>-tts-engine-and-voices.zip (speech.cpp + 63 .voice.gguf)
+ *   2. AntigravitySpace-v<ver>-tts-engine-and-voices.zip (speech.cpp + 70 .voice.gguf)
  *   3. Irodori-TTS-1.3B-v5-F16.gguf.part1 + .part2      (< 1.95 GiB each, under GitHub 2 GiB cap)
  *   4. AntigravitySpace-v<ver>-gakumas-3d-pack.zip      (SHA-256 verified offline 3D cache)
  *   5. Assemble-AntigravitySpace.cmd + .ps1 + SHA256SUMS.txt
@@ -35,6 +35,8 @@ const MAX_GITHUB_ASSET_BYTES = Math.floor(1.95 * 1024 * 1024 * 1024);
 const GGUF_PART_BYTES = 1_500_000_000; // ~1.40 GiB per part (safely under 2 GiB cap)
 const MODEL_FILENAME = 'Irodori-TTS-1.3B-v5-F16.gguf';
 const SHA256_RE = /^[a-f0-9]{64}$/i;
+const ROSTER_VOICE_FILE_RE =
+  /^(kotone|mao|temari|china|hiro|saki|ume|rinami|sumika|lilja|sena|misuzu|tsubame|asari|rinha)(?:_(?:happy|excited|gentle|soft))?\.voice\.gguf$/i;
 
 const BANNED_RELEASE_NAMES = [
   /(^|\/)data(\/|$)/i,
@@ -48,6 +50,7 @@ const BANNED_RELEASE_NAMES = [
   /(^|\/)agent-permissions\.json$/i,
   /(^|\/)agent-model-prefs\.json$/i,
   /(^|\/)reminder-settings\.json$/i,
+  /(^|\/)calendar-notifications\.json$/i,
   /(^|\/)reminder-log\.json$/i,
   /(^|\/)\.env(\.|$)/i,
   /\.jsonl$/i,
@@ -57,7 +60,7 @@ const BANNED_RELEASE_NAMES = [
 function parseArgs(argv) {
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
   const opts = {
-    version: String(pkg.version || '2.6.0'),
+    version: String(pkg.version || '2.7.0'),
     appDir: resolve(repoRoot, 'release/win-unpacked'),
     speechDir: '',
     gakumasCache: '',
@@ -175,13 +178,14 @@ function stageSpeechEngineAndVoices(speechDir, stagingDir) {
     }
   }
 
-  // Strict allowlist for voice presets: voices/*.voice.gguf only.
+  // Strict allowlist for voice presets: official 15-character roster *.voice.gguf only
+  // (excludes local side-project voices such as producer*.voice.gguf).
   const voicesSrc = join(speechDir, 'voices');
   let voiceCount = 0;
   if (existsSync(voicesSrc)) {
     for (const entry of readdirSync(voicesSrc, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
-      if (entry.name.toLowerCase().endsWith('.voice.gguf')) {
+      if (ROSTER_VOICE_FILE_RE.test(entry.name)) {
         copyFileSync(join(voicesSrc, entry.name), join(voicesOut, entry.name));
         voiceCount += 1;
       }

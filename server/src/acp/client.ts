@@ -84,7 +84,13 @@ export interface AcpAudioAttachment {
   readonly data: string;
 }
 
-export type AcpPromptAttachment = AcpAudioAttachment;
+export interface AcpImageAttachment {
+  readonly type: 'image';
+  readonly mimeType: string;
+  readonly data: string;
+}
+
+export type AcpPromptAttachment = AcpAudioAttachment | AcpImageAttachment;
 
 export interface AcpRawTurnResult {
   readonly turnId: string;
@@ -811,11 +817,14 @@ export class AcpClient {
     return sid;
   }
 
-  public prompt(text: string): Promise<void> {
-    return this.promptWithResult(text).then(() => undefined);
+  public prompt(text: string, attachments?: readonly AcpPromptAttachment[]): Promise<void> {
+    return this.promptWithResult(text, attachments).then(() => undefined);
   }
 
-  public promptWithResult(text: string): Promise<AcpRawTurnResult> {
+  public promptWithResult(
+    text: string,
+    attachments?: readonly AcpPromptAttachment[],
+  ): Promise<AcpRawTurnResult> {
     let outcome: AcpRawTurnResult = {
       turnId: '',
       rawText: '',
@@ -829,7 +838,7 @@ export class AcpClient {
     this.turnQueueDepth += 1;
     const task = this.turnQueue.then(async () => {
       try {
-        outcome = await this.runInteractiveTurn(text);
+        outcome = await this.runInteractiveTurn(text, attachments);
       } finally {
         this.turnQueueDepth = Math.max(0, this.turnQueueDepth - 1);
       }
@@ -1144,7 +1153,10 @@ export class AcpClient {
     }
   }
 
-  private async runInteractiveTurn(text: string): Promise<AcpRawTurnResult> {
+  private async runInteractiveTurn(
+    text: string,
+    attachments?: readonly AcpPromptAttachment[],
+  ): Promise<AcpRawTurnResult> {
     if (!this.proc) {
       await this.start();
     }
@@ -1164,12 +1176,20 @@ export class AcpClient {
     this.companionParser.reset();
     const startedAtMs = performance.now();
 
+    const promptBlocks: Array<
+      | { readonly type: 'text'; readonly text: string }
+      | AcpPromptAttachment
+    > = [
+      { type: 'text', text },
+      ...(attachments ?? []),
+    ];
+
     try {
       const rawResult = await this.rpc(
         'session/prompt',
         {
           sessionId: sid,
-          prompt: [{ type: 'text', text }],
+          prompt: promptBlocks,
         },
         180_000,
       );

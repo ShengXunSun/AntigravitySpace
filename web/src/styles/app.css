@@ -1021,6 +1021,30 @@ body,
   accent-color: #a78bfa;
 }
 
+.tts-tuning-details {
+  margin: 8px 0 10px;
+  border: 1px solid var(--border-glass);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.tts-tuning-details > summary {
+  cursor: pointer;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.tts-tuning-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
 .toggle-row {
   display: flex;
   align-items: center;

@@ -71,6 +71,12 @@ function applyLightOverride(uniforms, light) {
     if (Number.isFinite(light.rimStrength) && uniforms.gkRimStrength) uniforms.gkRimStrength.value = light.rimStrength;
 }
 
+const IDLE_STAND_IN_PREFS = Object.freeze({
+    krnh: Object.freeze(['jsna', 'ttmr', 'atbm', 'fktn']),
+    hkne: Object.freeze(['hrnm', 'kllj', 'hmsz', 'fktn']),
+});
+const DEFAULT_IDLE_STAND_IN_ORDER = Object.freeze(['fktn', 'jsna', 'hrnm', 'ttmr']);
+
 function portraitMotionLoops(item) {
     const family = item?.family || item?.catalog?.family || '';
     if (family === 'walk' || family === 'running') return true;
@@ -1196,15 +1202,46 @@ export class LivePortraitRuntime {
         });
     }
 
+    findStandInIdleItem() {
+        const allCatalog = this.catalogItems({ anyCharacter: true });
+        const readyCatalog = this.indexByPack
+            ? allCatalog.filter(item => motionAvailability(item, this.indexByPack).ready)
+            : allCatalog;
+        const pool = readyCatalog.length ? readyCatalog : allCatalog;
+        const idolId = this.idolId || LIVE_PORTRAIT_IDOL_ID;
+        const prefs = [
+            ...(IDLE_STAND_IN_PREFS[idolId] || []),
+            ...DEFAULT_IDLE_STAND_IN_ORDER,
+        ];
+        for (const candidateIdol of prefs) {
+            const candidateIndex = findIdlePlaylistIndex(pool, candidateIdol);
+            if (candidateIndex >= 0) {
+                const picked = pool[candidateIndex];
+                if ((picked.character || picked.catalog?.character) === candidateIdol) {
+                    return picked;
+                }
+            }
+        }
+        const fallbackIndex = findIdlePlaylistIndex(pool, '');
+        return fallbackIndex >= 0 ? pool[fallbackIndex] : null;
+    }
+
     async ensureFamily(family, { play = false, skipFace = false, preferPairing = '', preferPhase = '' } = {}) {
         if (!this.model) return -1;
         const catalog = this.catalogItems();
         let index = -1;
+        let item = null;
+        let effectiveSkipFace = skipFace;
         if (family === 'idle') {
             index = findIdlePlaylistIndex(catalog, this.idolId || LIVE_PORTRAIT_IDOL_ID);
-            if (index < 0) {
-                await this.playPlannedStandIn({ play, skipFace });
-                return -1;
+            if (index >= 0) {
+                item = catalog[index];
+            } else {
+                const playedStandIn = await this.playPlannedStandIn({ play, skipFace });
+                if (playedStandIn) return -1;
+                item = this.findStandInIdleItem();
+                if (!item) return -1;
+                effectiveSkipFace = true;
             }
         } else {
             index = findGesturePlaylistIndex(catalog, family, this.idolId || LIVE_PORTRAIT_IDOL_ID, {
@@ -1212,22 +1249,24 @@ export class LivePortraitRuntime {
             });
             if (preferPhase && index >= 0) {
                 const selected = catalog[index];
-                const preferred = catalog.findIndex((item, itemIndex) => {
-                    const familyId = item.catalog?.family || item.family || '';
+                const preferred = catalog.findIndex((entry, itemIndex) => {
+                    const familyId = entry.catalog?.family || entry.family || '';
                     return (familyId === family || familyId.startsWith(`${family}-`))
-                        && (item.catalog?.phase || item.phase) === preferPhase
-                        && (item.catalog?.variant || item.variant || '') === (selected.catalog?.variant || selected.variant || '')
-                        && (item.catalog?.character || item.character) === (selected.catalog?.character || selected.character)
-                        && (!preferPairing || (item.catalog?.pairing || item.pairing) === preferPairing);
+                        && (entry.catalog?.phase || entry.phase) === preferPhase
+                        && (entry.catalog?.variant || entry.variant || '') === (selected.catalog?.variant || selected.variant || '')
+                        && (entry.catalog?.character || entry.character) === (selected.catalog?.character || selected.character)
+                        && (!preferPairing || (entry.catalog?.pairing || entry.pairing) === preferPairing);
                 });
                 if (preferred >= 0) index = preferred;
             }
+            if (index >= 0) item = catalog[index];
         }
-        if (index < 0) return -1;
-        const item = catalog[index];
+        if (!item) return -1;
         const files = motionAssetUrls(item, this.config, this.indexByPack);
         if (!files.length) return -1;
-        await this.importMotionEntries(files.map(file => ({
+        const loadFiles = effectiveSkipFace ? files.filter(file => file.kind === 'body') : files;
+        if (!loadFiles.length) return -1;
+        await this.importMotionEntries(loadFiles.map(file => ({
             id: file.id,
             label: item.label,
             url: file.url,
@@ -1235,8 +1274,17 @@ export class LivePortraitRuntime {
             additive: Boolean(item.additive),
         })));
         const playlistIndex = this.playlist.findIndex(entry => entry.key === (item.stem || item.key)
-            || playlistClipIds(entry).some(id => files.some(file => file.id === id)));
-        if (play && playlistIndex >= 0) this.playPlaylistIndex(playlistIndex, { skipFace, fade: MOTION_FADE.standing });
+            || playlistClipIds(entry).some(id => loadFiles.some(file => file.id === id)));
+        if (play && playlistIndex >= 0) {
+            const initialPose = this.liveActions.length === 0;
+            const played = this.playPlaylistIndex(playlistIndex, {
+                skipFace: effectiveSkipFace,
+                fade: initialPose ? 0 : MOTION_FADE.standing,
+            });
+            if (played && initialPose) {
+                this.prepareCurrentFirstFrame({ render: false });
+            }
+        }
         return playlistIndex;
     }
 
@@ -1791,7 +1839,9 @@ export class LivePortraitRuntime {
         if (!keepBreath) this.clearAdditiveClip();
         this.basePerformanceFinished = false;
         mixer.timeScale = 1;
-        const requestedFade = options.fade ?? (this.liveActions.length ? fadeDurationForTransition(fromItem, item) : 0);
+        const requestedFade = this.liveActions.length
+            ? (options.fade ?? fadeDurationForTransition(fromItem, item))
+            : 0;
         // One-shot poses may last only one frame. The mixer freezes when the
         // longest clip finishes, so both channel fades must finish by then.
         const performanceDuration = Math.max(0, ...clips.map(({ clip }) => clip.duration));

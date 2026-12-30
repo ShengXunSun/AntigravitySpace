@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
 import {
   AutomationCreateInputSchema,
+  normalizeAutomationNotification,
   type AutomationCreateInput,
   type AutomationJob,
+  type AutomationNotification,
   type AutomationRun,
   type AutomationRunner,
   type AutomationUpdateInput,
@@ -43,6 +45,7 @@ export interface AutomationRunFinishedEvent {
   readonly status: 'ok' | 'error';
   readonly summary: string;
   readonly announceAudio: boolean;
+  readonly notification?: AutomationNotification;
   readonly ranAt: string;
   readonly spokenText?: string;
   readonly subtitle?: string;
@@ -60,6 +63,7 @@ export interface LoopRunnerOptions {
   readonly onEvent: (event: ServerEvent) => void;
   readonly onRunFinished?: (outcome: AutomationRunFinishedEvent) => void;
   readonly onRemoved?: (job: AutomationJob) => void;
+  readonly onChanged?: () => void;
 }
 
 export function previewCronRuns(
@@ -84,6 +88,7 @@ export class LoopRunner {
   private readonly onEvent: (event: ServerEvent) => void;
   private readonly onRunFinished?: (outcome: AutomationRunFinishedEvent) => void;
   private readonly onRemoved?: (job: AutomationJob) => void;
+  private readonly onChanged?: () => void;
   private jobs: AutomationJob[] = [];
   private readonly timers = new Map<string, Cron>();
 
@@ -94,6 +99,7 @@ export class LoopRunner {
     this.onEvent = options.onEvent;
     this.onRunFinished = options.onRunFinished;
     this.onRemoved = options.onRemoved;
+    this.onChanged = options.onChanged;
   }
 
   public async init(): Promise<void> {
@@ -132,6 +138,14 @@ export class LoopRunner {
     probe.stop();
 
     const now = new Date().toISOString();
+    const notification =
+      input.notification !== undefined
+        ? normalizeAutomationNotification(input.notification)
+        : normalizeAutomationNotification(undefined, input.announceAudio);
+    const effectiveAnnounceAudio =
+      input.notification?.speakInCharacter !== undefined
+        ? input.notification.speakInCharacter
+        : input.announceAudio;
     const job: AutomationJob = {
       id: randomUUID(),
       name: input.name,
@@ -144,7 +158,8 @@ export class LoopRunner {
       reuseConversation: input.reuseConversation,
       conversationId: null,
       model: input.model,
-      announceAudio: input.announceAudio,
+      announceAudio: effectiveAnnounceAudio,
+      notification,
       createdAt: now,
       updatedAt: now,
       lastRunAt: null,
@@ -159,6 +174,7 @@ export class LoopRunner {
       this.armCron(job);
     }
     this.emitList();
+    this.onChanged?.();
     return this.withNextRun(job);
   }
 
@@ -176,6 +192,28 @@ export class LoopRunner {
     const nextRunner = patch.runner !== undefined ? patch.runner : target.runner;
     const nextReuse =
       patch.reuseConversation !== undefined ? patch.reuseConversation : target.reuseConversation;
+    const baseNotification = normalizeAutomationNotification(
+      target.notification,
+      target.announceAudio,
+    );
+    const nextNotification =
+      patch.notification !== undefined
+        ? normalizeAutomationNotification(patch.notification)
+        : patch.announceAudio !== undefined
+          ? normalizeAutomationNotification({
+              ...baseNotification,
+              speakInCharacter: patch.announceAudio,
+            })
+          : target.notification;
+    const nextAnnounceAudio =
+      patch.notification !== undefined
+        ? patch.notification.speakInCharacter !== undefined
+          ? patch.notification.speakInCharacter
+          : target.announceAudio
+        : patch.announceAudio !== undefined
+          ? patch.announceAudio
+          : target.announceAudio;
+
     const updatedJob: AutomationJob = {
       ...target,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
@@ -188,7 +226,8 @@ export class LoopRunner {
       reuseConversation: nextReuse,
       conversationId: nextRunner === 'gemini' && nextReuse ? target.conversationId : null,
       ...(patch.model !== undefined ? { model: patch.model.trim() } : {}),
-      ...(patch.announceAudio !== undefined ? { announceAudio: patch.announceAudio } : {}),
+      announceAudio: nextAnnounceAudio,
+      ...(nextNotification !== undefined ? { notification: nextNotification } : {}),
       updatedAt: new Date().toISOString(),
     };
 
@@ -200,6 +239,7 @@ export class LoopRunner {
       this.armCron(updatedJob);
     }
     this.emitList();
+    this.onChanged?.();
     return this.withNextRun(updatedJob);
   }
 
@@ -217,6 +257,7 @@ export class LoopRunner {
     await this.runStore.removeForJob(target.id);
     this.onRemoved?.(target);
     this.emitList();
+    this.onChanged?.();
     return target;
   }
 
@@ -362,6 +403,7 @@ export class LoopRunner {
         status: 'ok',
         summary: output,
         announceAudio: current.announceAudio,
+        ...(current.notification !== undefined ? { notification: current.notification } : {}),
         ranAt: startedAt,
         spokenText: normalized.spokenText,
         subtitle: normalized.subtitle,
@@ -416,6 +458,7 @@ export class LoopRunner {
         status: 'error',
         summary: message,
         announceAudio: current.announceAudio,
+        ...(current.notification !== undefined ? { notification: current.notification } : {}),
         ranAt: startedAt,
       });
     }

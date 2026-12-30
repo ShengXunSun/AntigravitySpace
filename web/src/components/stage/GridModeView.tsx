@@ -1,21 +1,32 @@
 import { useMemo, useState } from 'react';
-import type { AutomationJob, ReminderSettings } from '@antigravity-space/shared';
+import type {
+  AutomationJob,
+  AutomationNotification,
+  CalendarNotificationsMap,
+  ReminderSettings,
+  TimedItemNotification,
+} from '@antigravity-space/shared';
 import type {
   GeocodedCity,
   SpaceMutation,
   SpaceRangeDay,
   SpaceSnapshot,
+  TimeBlock,
   WidgetId,
 } from '@daily-space/core/browser';
+import type {
+  CalendarEventCreatePayload,
+  CalendarEventUpdatePayload,
+} from '../../hooks/useCompanion.js';
 import { useI18n } from '../../i18n/index.js';
 import { formatDayHeaderLabel } from '../../utils/format.js';
 import { CalendarCard } from '../space/CalendarCard.js';
 import { ClockNowCard } from '../space/ClockNowCard.js';
 import { CustomizeDrawer } from '../space/CustomizeDrawer.js';
 import { GoalsCard } from '../space/GoalsCard.js';
-import { SlidersIcon } from '../space/Icons.js';
+import { ClockIcon, SlidersIcon } from '../space/Icons.js';
 import { NewsCard } from '../space/NewsCard.js';
-import { RemindersCard, formatReminderSummary } from '../space/RemindersCard.js';
+import { RemindersCard } from '../space/RemindersCard.js';
 import { ScheduleCard } from '../space/ScheduleCard.js';
 import { WeatherCard } from '../space/WeatherCard.js';
 
@@ -34,11 +45,29 @@ export interface GridModeViewProps {
   readonly canSyncCalendar: boolean;
   readonly reminderSettings?: ReminderSettings;
   readonly mutedReminderKeys?: readonly string[];
+  readonly calendarNotifications?: Readonly<CalendarNotificationsMap>;
   readonly automations?: readonly AutomationJob[];
   readonly activeShortName?: string;
   readonly hasVoiceSample?: boolean;
   readonly onSaveReminderSettings?: (patch: Partial<ReminderSettings>) => void;
   readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
+  readonly onSetCalendarNotification?: (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ) => void;
+  readonly onCreateCalendarEvent?: (input: CalendarEventCreatePayload) => void;
+  readonly onUpdateCalendarEvent?: (input: CalendarEventUpdatePayload) => void;
+  readonly onDeleteCalendarEvent?: (eventId: string, date: string, startIso: string) => void;
+  readonly onUpdateBlockNotification?: (
+    date: string,
+    block: TimeBlock,
+    notification: TimedItemNotification,
+  ) => void;
+  readonly onUpdateAutomationNotification?: (
+    jobId: string,
+    notification: AutomationNotification,
+  ) => void;
   readonly onSendTestReminder?: () => void;
   readonly onSelectScheduleDate?: (date: string) => void;
   readonly onSelectCalendarDate?: (date: string) => void;
@@ -52,6 +81,7 @@ export interface GridModeViewProps {
   readonly onLoadDate?: (date?: string) => void;
   readonly onImportLegacy: () => void;
   readonly onOpenLink: (url: string) => Promise<void>;
+  readonly onOpenClock?: () => void;
 }
 
 export function GridModeView({
@@ -69,11 +99,18 @@ export function GridModeView({
   canSyncCalendar,
   reminderSettings,
   mutedReminderKeys,
+  calendarNotifications,
   automations,
   activeShortName,
   hasVoiceSample,
   onSaveReminderSettings,
   onSetReminderMuted,
+  onSetCalendarNotification,
+  onCreateCalendarEvent,
+  onUpdateCalendarEvent,
+  onDeleteCalendarEvent,
+  onUpdateBlockNotification,
+  onUpdateAutomationNotification,
   onSendTestReminder,
   onSelectScheduleDate,
   onSelectCalendarDate,
@@ -86,6 +123,7 @@ export function GridModeView({
   onSyncCalendarRange,
   onImportLegacy,
   onOpenLink,
+  onOpenClock,
 }: GridModeViewProps) {
   const { lang, pick } = useI18n();
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -181,10 +219,8 @@ export function GridModeView({
             daysByDate={spaceDaysByDate}
             defaultLeadMinutes={snapshot.settings.reminderLeadMinutes}
             reminderSummary={
-              reminderSettings
-                ? reminderSettings.blocksEnabled
-                  ? formatReminderSummary(reminderSettings, lang)
-                  : pick('Off', '关闭')
+              reminderSettings && (!reminderSettings.enabled || !reminderSettings.blocksEnabled)
+                ? pick('Off', '关闭')
                 : undefined
             }
             mutedReminderKeys={mutedReminderKeys}
@@ -207,9 +243,14 @@ export function GridModeView({
             daysByDate={spaceDaysByDate}
             canSendMessage={canSyncCalendar}
             mutedReminderKeys={mutedReminderKeys}
+            calendarNotifications={calendarNotifications}
             onSelectDate={handleSelectCalendarDate}
             onLoadRange={onLoadRange}
             onSetReminderMuted={onSetReminderMuted}
+            onSetCalendarNotification={onSetCalendarNotification}
+            onCreateCalendarEvent={onCreateCalendarEvent}
+            onUpdateCalendarEvent={onUpdateCalendarEvent}
+            onDeleteCalendarEvent={onDeleteCalendarEvent}
             onOpenLink={onOpenLink}
             onSyncCalendar={onSyncCalendar}
             onSyncCalendarRange={onSyncCalendarRange}
@@ -225,10 +266,14 @@ export function GridModeView({
             automations={automations ?? []}
             settings={reminderSettings}
             mutedKeys={mutedReminderKeys ?? []}
+            calendarNotifications={calendarNotifications}
             activeShortName={activeShortName}
             hasVoiceSample={hasVoiceSample}
             onSaveSettings={onSaveReminderSettings}
             onSetMuted={onSetReminderMuted}
+            onUpdateBlockNotification={onUpdateBlockNotification}
+            onSetCalendarNotification={onSetCalendarNotification}
+            onUpdateAutomationNotification={onUpdateAutomationNotification}
             onSendTest={onSendTestReminder}
           />
         ) : null;
@@ -264,6 +309,16 @@ export function GridModeView({
               <span className="ds-pill ds-pill--muted ds-tabular">
                 {formatDayHeaderLabel(todayDate, todayDate, lang)}
               </span>
+              {onOpenClock && (
+                <button
+                  type="button"
+                  className="ds-btn"
+                  onClick={onOpenClock}
+                >
+                  <ClockIcon size={14} />
+                  <span>{pick('Clock', '时钟')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="ds-btn"

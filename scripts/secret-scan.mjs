@@ -42,6 +42,7 @@ const BANNED_FILENAMES = [
   /(^|\/)agent-permissions\.json$/i,
   /(^|\/)agent-model-prefs\.json$/i,
   /(^|\/)reminder-settings\.json$/i,
+  /(^|\/)calendar-notifications\.json$/i,
   /(^|\/)companion-sessions\.json$/i,
   /(^|\/)reminder-log\.json$/i,
   /(^|\/)data\//i,

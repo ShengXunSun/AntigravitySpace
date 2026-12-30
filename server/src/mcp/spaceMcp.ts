@@ -9,11 +9,26 @@ import {
   NewsLinkDraftSchema,
   SpaceSettingsSchema,
   TimeBlockDraftSchema,
+  TimedItemNotificationSchema,
   WidgetIdSchema,
   WidgetSpanSchema,
   formatLocalDate,
   type SpaceMutation,
+  type TimedItemNotification,
 } from '@daily-space/core';
+import {
+  ClockReminderInputSchema,
+  CountdownControlActionSchema,
+  MAX_CLOCK_SECONDS,
+  StopwatchControlActionSchema,
+  computeCountdownRemainingMs,
+  computeStopwatchElapsedMs,
+  formatClockCheckpointLabel,
+  formatClockDigits,
+  formatClockDurationShort,
+  type ClockSnapshot,
+} from '@antigravity-space/shared';
+import type { ClockTimerService } from '../scheduler/clockTimerService.js';
 import type { SpaceService } from '../space/spaceService.js';
 import { formatSnapshotText } from '../space/summary.js';
 
@@ -30,7 +45,11 @@ export const SPACE_DAILY_MCP_TOOLS = [
   'space_delete_time_block',
   'space_plan_day',
   'space_sync_calendar',
+  'space_set_calendar_notification',
   'space_configure_layout',
+  'space_clock_get',
+  'space_clock_set_timer',
+  'space_clock_set_stopwatch',
 ] as const;
 
 const JsonRpcRequestSchema = z.object({
@@ -181,6 +200,17 @@ const TOOL_DEFINITIONS = [
             status: { type: 'string', enum: ['planned', 'active', 'done', 'skipped'] },
             goalId: { type: ['string', 'null'] },
             remindLeadMinutes: { type: 'number', enum: [0, 5, 10, 15, 30] },
+            notification: {
+              type: 'object',
+              description:
+                'Independent per-block notification timings. Defaults to { leadMinutes: [0] } (Now only). Pass e.g. [15, 0] for 15m before + Now, or [] for off.',
+              properties: {
+                leadMinutes: { type: 'array', items: { type: 'number', minimum: 0, maximum: 120 } },
+                windowsPopup: { type: 'boolean' },
+                speakInCharacter: { type: 'boolean' },
+                speechMode: { type: 'string', enum: ['llm', 'template'] },
+              },
+            },
           },
           required: ['startTime', 'endTime', 'title'],
         },
@@ -222,6 +252,17 @@ const TOOL_DEFINITIONS = [
               instruction: { type: 'string' },
               status: { type: 'string', enum: ['planned', 'active', 'done', 'skipped'] },
               remindLeadMinutes: { type: 'number', enum: [0, 5, 10, 15, 30] },
+              notification: {
+                type: 'object',
+                description:
+                  'Independent per-block notification timings. Defaults to { leadMinutes: [0] } (Now).',
+                properties: {
+                  leadMinutes: { type: 'array', items: { type: 'number', minimum: 0, maximum: 120 } },
+                  windowsPopup: { type: 'boolean' },
+                  speakInCharacter: { type: 'boolean' },
+                  speechMode: { type: 'string', enum: ['llm', 'template'] },
+                },
+              },
             },
             required: ['startTime', 'endTime', 'title'],
           },
@@ -240,6 +281,29 @@ const TOOL_DEFINITIONS = [
         date: { type: 'string' },
         events: { type: 'array', items: { type: 'object' } },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_set_calendar_notification',
+    description:
+      'Set independent local notification timings for a specific synced Google Calendar event (survives re-syncs). Pass null to reset to default Now ([0]).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        eventId: { type: 'string' },
+        startIso: { type: 'string', description: 'Exact startIso of the calendar event.' },
+        notification: {
+          type: ['object', 'null'],
+          properties: {
+            leadMinutes: { type: 'array', items: { type: 'number', minimum: 0, maximum: 120 } },
+            windowsPopup: { type: 'boolean' },
+            speakInCharacter: { type: 'boolean' },
+            speechMode: { type: 'string', enum: ['llm', 'template'] },
+          },
+        },
+      },
+      required: ['eventId', 'startIso', 'notification'],
       additionalProperties: false,
     },
   },
@@ -268,7 +332,158 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'space_clock_get',
+    description:
+      'Read the current in-memory Countdown Timer and Count-up Stopwatch state (status, remaining or elapsed time, label, laps, and scheduled character reminders).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_clock_set_timer',
+    description:
+      'Configure and/or control the Countdown Timer. Defaults to one reminder (atSec: 0, Time up). Pass reminders array with exact remaining seconds (e.g. [{ atSec: 600 }, { atSec: 300 }, { atSec: 30 }, { atSec: 0 }]) or addReminders to append checkpoints. State is one-time in memory and resets when the app closes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        durationSec: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 86399,
+          description: 'Total countdown duration in seconds (1 to 86399).',
+        },
+        label: {
+          type: 'string',
+          description: 'Optional short label such as "Laundry" or "Oven".',
+        },
+        reminders: {
+          type: 'array',
+          description:
+            'Replace the countdown reminder list. Each item has atSec (exact seconds remaining, 0 = Time up), optional enabled (default true), and optional note.',
+          items: {
+            type: 'object',
+            properties: {
+              atSec: { type: 'integer', minimum: 0, maximum: 86399 },
+              enabled: { type: 'boolean' },
+              note: { type: 'string' },
+            },
+            required: ['atSec'],
+          },
+        },
+        addReminders: {
+          type: 'array',
+          description: 'Append/enable one or more remaining-time reminders without removing existing ones.',
+          items: {
+            type: 'object',
+            properties: {
+              atSec: { type: 'integer', minimum: 0, maximum: 86399 },
+              note: { type: 'string' },
+            },
+            required: ['atSec'],
+          },
+        },
+        action: {
+          type: 'string',
+          enum: ['configure', 'start', 'pause', 'resume', 'reset', 'add_minute'],
+          description:
+            'Action to perform after applying settings. Defaults to "start" when durationSec is given and action is omitted; otherwise "configure".',
+        },
+        windowsPopup: { type: ['boolean', 'null'] },
+        speakInCharacter: { type: ['boolean', 'null'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'space_clock_set_stopwatch',
+    description:
+      'Configure and/or control the Count-up Stopwatch. Pass reminders or addReminders with exact elapsed seconds (atSec >= 1, e.g. [{ atSec: 900 }, { atSec: 1800 }]) so the character reminds the user when elapsed time reaches each milestone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        label: {
+          type: 'string',
+          description: 'Optional short label for the stopwatch.',
+        },
+        reminders: {
+          type: 'array',
+          description:
+            'Replace the stopwatch elapsed-time milestone reminders. Each item has atSec (>= 1 second), optional enabled (default true), and optional note.',
+          items: {
+            type: 'object',
+            properties: {
+              atSec: { type: 'integer', minimum: 1, maximum: 86399 },
+              enabled: { type: 'boolean' },
+              note: { type: 'string' },
+            },
+            required: ['atSec'],
+          },
+        },
+        addReminders: {
+          type: 'array',
+          description: 'Append/enable elapsed-time milestone reminders without removing existing ones.',
+          items: {
+            type: 'object',
+            properties: {
+              atSec: { type: 'integer', minimum: 1, maximum: 86399 },
+              note: { type: 'string' },
+            },
+            required: ['atSec'],
+          },
+        },
+        action: {
+          type: 'string',
+          enum: ['configure', 'start', 'pause', 'resume', 'reset', 'lap'],
+          description: 'Action to perform after applying settings.',
+        },
+        windowsPopup: { type: ['boolean', 'null'] },
+        speakInCharacter: { type: ['boolean', 'null'] },
+      },
+      additionalProperties: false,
+    },
+  },
 ] as const;
+
+const ClockSetTimerArgsSchema = z.object({
+  durationSec: z.number().int().min(1).max(MAX_CLOCK_SECONDS).optional(),
+  label: z.string().max(80).optional(),
+  reminders: z.array(ClockReminderInputSchema).max(32).optional(),
+  addReminders: z.array(ClockReminderInputSchema).max(32).optional(),
+  action: z.union([z.literal('configure'), CountdownControlActionSchema]).optional(),
+  windowsPopup: z.boolean().nullable().optional(),
+  speakInCharacter: z.boolean().nullable().optional(),
+});
+
+const ClockSetStopwatchArgsSchema = z.object({
+  label: z.string().max(80).optional(),
+  reminders: z.array(ClockReminderInputSchema).max(32).optional(),
+  addReminders: z.array(ClockReminderInputSchema).max(32).optional(),
+  action: z.union([z.literal('configure'), StopwatchControlActionSchema]).optional(),
+  windowsPopup: z.boolean().nullable().optional(),
+  speakInCharacter: z.boolean().nullable().optional(),
+});
+
+function formatClockSnapshotText(snap: ClockSnapshot): string {
+  const cdRemMs = computeCountdownRemainingMs(snap.countdown, snap.serverNowMs);
+  const swElMs = computeStopwatchElapsedMs(snap.stopwatch, snap.serverNowMs);
+  const cdReminders = snap.countdown.reminders
+    .filter((r) => r.enabled)
+    .map((r) => `${formatClockCheckpointLabel('countdown', r.atSec, 'en')}${r.fired ? ' (fired)' : ''}`)
+    .join(', ');
+  const swReminders = snap.stopwatch.reminders
+    .filter((r) => r.enabled)
+    .map((r) => `${formatClockCheckpointLabel('stopwatch', r.atSec, 'en')}${r.fired ? ' (fired)' : ''}`)
+    .join(', ');
+  return [
+    `Countdown Timer (${snap.countdown.status}): ${formatClockDigits(cdRemMs, { ceilSeconds: true })} / ${formatClockDurationShort(snap.countdown.durationSec, 'en')}${snap.countdown.label ? ` — "${snap.countdown.label}"` : ''}`,
+    `  Reminders: ${cdReminders || 'none'}`,
+    `Stopwatch (${snap.stopwatch.status}): ${formatClockDigits(swElMs)}${snap.stopwatch.label ? ` — "${snap.stopwatch.label}"` : ''} (${snap.stopwatch.laps.length} laps)`,
+    `  Milestones: ${swReminders || 'none'}`,
+  ].join('\n');
+}
 
 const ConfigureLayoutSchema = z.object({
   activeProfileId: z.string().trim().min(1).optional(),
@@ -314,8 +529,14 @@ function sendRpcJson(res: ServerResponse, status: number, body: unknown, session
 
 export interface SpaceMcpHandlerOptions {
   readonly space: SpaceService;
+  readonly clock?: ClockTimerService;
   readonly authToken?: string;
   readonly version?: string;
+  readonly onSetCalendarNotification?: (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ) => void;
 }
 
 export function createSpaceMcpHandler(
@@ -573,6 +794,17 @@ export function createSpaceMcpHandler(
           }
           break;
         }
+        case 'space_set_calendar_notification': {
+          const eventId = z.string().trim().min(1).parse(args.eventId);
+          const startIso = z.string().trim().min(1).parse(args.startIso);
+          const notification =
+            args.notification === null
+              ? null
+              : TimedItemNotificationSchema.parse(args.notification);
+          options.onSetCalendarNotification?.(eventId, startIso, notification);
+          snapshot = await options.space.getSnapshot();
+          break;
+        }
         case 'space_configure_layout': {
           const input = ConfigureLayoutSchema.parse(args);
           const mutations: SpaceMutation[] = [];
@@ -599,6 +831,121 @@ export function createSpaceMcpHandler(
           }
           snapshot = await options.space.mutateMany(mutations);
           break;
+        }
+        case 'space_clock_get': {
+          if (!options.clock) {
+            throw new Error('Clock service is not available');
+          }
+          const clockSnap = options.clock.getSnapshot();
+          sendRpcJson(
+            res,
+            200,
+            {
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                content: [{ type: 'text', text: formatClockSnapshotText(clockSnap) }],
+                structuredContent: clockSnap,
+              },
+            },
+            sessionId,
+          );
+          return;
+        }
+        case 'space_clock_set_timer': {
+          if (!options.clock) {
+            throw new Error('Clock service is not available');
+          }
+          const input = ClockSetTimerArgsSchema.parse(args);
+          const hasConfig =
+            input.label !== undefined ||
+            input.durationSec !== undefined ||
+            input.reminders !== undefined ||
+            input.windowsPopup !== undefined ||
+            input.speakInCharacter !== undefined;
+          let clockSnap = options.clock.getSnapshot();
+          if (hasConfig) {
+            clockSnap = options.clock.configureCountdown({
+              ...(input.label !== undefined ? { label: input.label } : {}),
+              ...(input.durationSec !== undefined ? { durationSec: input.durationSec } : {}),
+              ...(input.reminders !== undefined ? { reminders: input.reminders } : {}),
+              ...(input.windowsPopup !== undefined ? { windowsPopup: input.windowsPopup } : {}),
+              ...(input.speakInCharacter !== undefined
+                ? { speakInCharacter: input.speakInCharacter }
+                : {}),
+            });
+          }
+          if (input.addReminders && input.addReminders.length > 0) {
+            for (const rem of input.addReminders) {
+              clockSnap = options.clock.addCountdownReminder(rem.atSec, rem.note);
+            }
+          }
+          const effectiveAction =
+            input.action ?? (input.durationSec !== undefined ? 'start' : 'configure');
+          if (effectiveAction !== 'configure') {
+            clockSnap = options.clock.controlCountdown(effectiveAction);
+          }
+          sendRpcJson(
+            res,
+            200,
+            {
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                content: [{ type: 'text', text: formatClockSnapshotText(clockSnap) }],
+                structuredContent: clockSnap,
+              },
+            },
+            sessionId,
+          );
+          return;
+        }
+        case 'space_clock_set_stopwatch': {
+          if (!options.clock) {
+            throw new Error('Clock service is not available');
+          }
+          const input = ClockSetStopwatchArgsSchema.parse(args);
+          const hasConfig =
+            input.label !== undefined ||
+            input.reminders !== undefined ||
+            input.windowsPopup !== undefined ||
+            input.speakInCharacter !== undefined;
+          let clockSnap = options.clock.getSnapshot();
+          if (hasConfig) {
+            clockSnap = options.clock.configureStopwatch({
+              ...(input.label !== undefined ? { label: input.label } : {}),
+              ...(input.reminders !== undefined ? { reminders: input.reminders } : {}),
+              ...(input.windowsPopup !== undefined ? { windowsPopup: input.windowsPopup } : {}),
+              ...(input.speakInCharacter !== undefined
+                ? { speakInCharacter: input.speakInCharacter }
+                : {}),
+            });
+          }
+          if (input.addReminders && input.addReminders.length > 0) {
+            for (const rem of input.addReminders) {
+              if (rem.atSec >= 1) {
+                clockSnap = options.clock.addStopwatchReminder(rem.atSec, rem.note);
+              }
+            }
+          }
+          const effectiveAction = input.action ?? 'configure';
+          if (effectiveAction !== 'configure') {
+            clockSnap = options.clock.controlStopwatch(effectiveAction);
+          }
+          sendRpcJson(
+            res,
+            200,
+            {
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                content: [{ type: 'text', text: formatClockSnapshotText(clockSnap) }],
+                structuredContent: clockSnap,
+              },
+            },
+            sessionId,
+          );
+          return;
         }
         default:
           sendRpcJson(

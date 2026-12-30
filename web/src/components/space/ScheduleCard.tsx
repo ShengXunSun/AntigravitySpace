@@ -1,4 +1,9 @@
-import { makeBlockOccurrenceKey } from '@antigravity-space/shared';
+import {
+  DEFAULT_ITEM_LEAD_MINUTES,
+  makeBlockOccurrenceKey,
+  normalizeTimedItemNotification,
+  type TimedItemNotification,
+} from '@antigravity-space/shared';
 import {
   formatMinutesToHHmm,
   isValidLocalTime,
@@ -23,11 +28,14 @@ import {
 } from '../../utils/format.js';
 import { DateNavBar, type SpaceViewMode } from './DateNavBar.js';
 import {
+  InlineLeadPills,
+  TimedNotificationPicker,
+} from './NotificationTimingPicker.js';
+import {
   AlertTriangleIcon,
   BellIcon,
   BellOffIcon,
   CheckIcon,
-  ClockIcon,
   ListBlocksIcon,
   PlusIcon,
   TargetIcon,
@@ -63,6 +71,7 @@ interface BlockDraft {
   readonly instruction: string;
   readonly goalId: string;
   readonly remindLeadMinutes: RemindLeadMinutes;
+  readonly notification: TimedItemNotification;
   readonly triggerAgentCheckIn: boolean;
 }
 
@@ -88,6 +97,7 @@ function createNextDraft(
     instruction: '',
     goalId: '',
     remindLeadMinutes: defaultLeadMinutes,
+    notification: { leadMinutes: [...DEFAULT_ITEM_LEAD_MINUTES] },
     triggerAgentCheckIn: false,
   };
 }
@@ -187,7 +197,14 @@ export const ScheduleCard = memo(function ScheduleCard({
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [optimisticNotifs, setOptimisticNotifs] = useState<
+    Readonly<Record<string, TimedItemNotification>>
+  >({});
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    setOptimisticNotifs({});
+  }, [blocks, daysByDate]);
 
   const weekDates = useMemo(() => getWeekDatesMonday(date), [date]);
   const monthGrid = useMemo(() => getMonthGridDatesMonday(date), [date]);
@@ -248,6 +265,7 @@ export const ScheduleCard = memo(function ScheduleCard({
       instruction: block.instruction,
       goalId: block.goalId ?? '',
       remindLeadMinutes: block.remindLeadMinutes,
+      notification: normalizeTimedItemNotification(block.notification),
       triggerAgentCheckIn: block.triggerAgentCheckIn,
     });
     setMode({ kind: 'edit', blockId: block.id, originalDate: blockDate });
@@ -303,6 +321,7 @@ export const ScheduleCard = memo(function ScheduleCard({
             instruction: draft.instruction.trim(),
             goalId: draft.goalId.length > 0 ? draft.goalId : null,
             remindLeadMinutes: draft.remindLeadMinutes,
+            notification: normalizeTimedItemNotification(draft.notification),
             triggerAgentCheckIn: draft.triggerAgentCheckIn,
           },
         },
@@ -321,6 +340,37 @@ export const ScheduleCard = memo(function ScheduleCard({
 
   const setStatus = (blockDate: string, blockId: string, status: BlockStatus): void => {
     void onMutate({ kind: 'set_block_status', date: blockDate, blockId, status }, blockDate);
+  };
+
+  const handleInlineNotificationChange = (
+    blockDate: string,
+    block: TimeBlock,
+    next: TimedItemNotification,
+  ): void => {
+    const normalized = normalizeTimedItemNotification(next);
+    const optimisticKey = `${blockDate}:${block.id}`;
+    setOptimisticNotifs((prev) => ({ ...prev, [optimisticKey]: normalized }));
+    if (mode.kind === 'edit' && mode.blockId === block.id) {
+      setDraft((prev) => ({ ...prev, notification: normalized }));
+    }
+    void onMutate(
+      {
+        kind: 'upsert_block',
+        date: blockDate,
+        block: {
+          id: block.id,
+          startTime: block.startTime,
+          endTime: block.endTime,
+          title: block.title,
+          instruction: block.instruction,
+          goalId: block.goalId,
+          remindLeadMinutes: block.remindLeadMinutes,
+          notification: normalized,
+          triggerAgentCheckIn: block.triggerAgentCheckIn,
+        },
+      },
+      blockDate,
+    );
   };
 
   const visibleCount = useMemo(() => {
@@ -361,11 +411,14 @@ export const ScheduleCard = memo(function ScheduleCard({
           ]
             .filter(Boolean)
             .join(' ');
-          const remindLabel =
-            reminderSummary ??
-            (block.remindLeadMinutes === 0
-              ? pick('At start', '开始时')
-              : pick(`${block.remindLeadMinutes}m`, `${block.remindLeadMinutes}分钟`));
+          const occKey = makeBlockOccurrenceKey(blockDate, block.id, block.startTime);
+          const isMuted = mutedSet.has(occKey);
+          const leadsDimmed =
+            isMuted ||
+            block.status === 'done' ||
+            block.status === 'skipped' ||
+            reminderSummary === 'Off' ||
+            reminderSummary === '关闭';
 
           return (
             <li
@@ -384,12 +437,16 @@ export const ScheduleCard = memo(function ScheduleCard({
                   {block.status === 'done' && <CheckIcon size={11} />}
                   {statusLabels[block.status]}
                 </span>
-                <span
-                  className="ds-pill ds-pill--subtle ds-block-remind"
-                  title={pick(`Remind ${remindLabel}`, `提醒：${remindLabel}`)}
-                >
-                  <ClockIcon size={11} />
-                  <span>{remindLabel}</span>
+                <div className="ds-block-remind-group">
+                  <InlineLeadPills
+                    value={optimisticNotifs[`${blockDate}:${block.id}`] ?? block.notification}
+                    onChange={(next) => handleInlineNotificationChange(blockDate, block, next)}
+                    dimmed={leadsDimmed}
+                    ariaLabel={pick(
+                      `Notification timings for ${block.title}`,
+                      `「${block.title}」的提醒时机`,
+                    )}
+                  />
                   {block.triggerAgentCheckIn && (
                     <span
                       className="ds-checkin-dot"
@@ -397,7 +454,7 @@ export const ScheduleCard = memo(function ScheduleCard({
                       aria-label={pick('Also opens Antigravity check-in', '同时打开 Antigravity 签到提示')}
                     />
                   )}
-                </span>
+                </div>
               </div>
 
               <div className="ds-block-head">
@@ -668,12 +725,12 @@ export const ScheduleCard = memo(function ScheduleCard({
             </div>
             <div className="ds-field ds-field--grow">
               <span className="ds-label">{t('notif.title')}</span>
-              <p className="ds-rem-hint">
-                {pick(
-                  `Uses shared timings from the Notifications cell${reminderSummary ? ` (${reminderSummary})` : ''}.`,
-                  `使用「通知」中的统一提醒时机${reminderSummary ? `（${reminderSummary}）` : ''}。`,
-                )}
-              </p>
+              <TimedNotificationPicker
+                value={draft.notification}
+                onChange={(notification) => setDraft((prev) => ({ ...prev, notification }))}
+                disabled={submitting}
+                ariaLabel={pick('Schedule block notifications', '日程提醒时机')}
+              />
             </div>
           </div>
 

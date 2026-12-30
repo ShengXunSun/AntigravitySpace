@@ -341,11 +341,12 @@ describe('companion memory engine', () => {
       expect(store.getActiveCard().voiceId).toBe('kotone');
 
       const allBuiltIn = createAllDefaultIdolCards();
-      expect(allBuiltIn.find((c) => c.idolId === 'nasr')?.voiceId).toBeNull();
-      expect(allBuiltIn.find((c) => c.idolId === 'krnh')?.voiceId).toBeNull();
+      expect(allBuiltIn.find((c) => c.idolId === 'nasr')?.voiceId).toBe('asari');
+      expect(allBuiltIn.find((c) => c.idolId === 'krnh')?.voiceId).toBe('rinha');
       expect(allBuiltIn.find((c) => c.idolId === 'hkne')?.voiceId).toBeNull();
 
-      // Simulate a legacy user-edited Kotone card saved without idolId/voiceId and with only 1 card.
+      // Simulate a legacy user-edited Kotone card saved without idolId/voiceId plus edited
+      // Asari/Rinha cards saved with voiceId: null from before their local voices existed.
       const legacyEdited = {
         ...store.getActiveCard(),
         personality: 'Custom user note for Kotone',
@@ -353,11 +354,23 @@ describe('companion memory engine', () => {
       };
       delete legacyEdited.idolId;
       delete legacyEdited.voiceId;
+      const legacyEditedAsari = {
+        ...allBuiltIn.find((c) => c.id === 'idol-nasr')!,
+        personality: 'Custom user note for Asari',
+        voiceId: null,
+        updatedAt: '2026-12-20T10:00:00.000Z',
+      };
+      const legacyEditedRinha = {
+        ...allBuiltIn.find((c) => c.id === 'idol-krnh')!,
+        personality: 'Custom user note for Rinha',
+        voiceId: null,
+        updatedAt: '2026-12-20T10:00:00.000Z',
+      };
       const statePath = join(dir, 'companion', 'state.json');
       writeFileSync(
         statePath,
         JSON.stringify({
-          cards: [legacyEdited],
+          cards: [legacyEdited, legacyEditedAsari, legacyEditedRinha],
           persona: { name: 'プロデューサー', description: 'Old Kotone-only text', updatedAt: new Date(0).toISOString() },
           memories: [],
           runtime: { activeCardId: 'kotone-default', activeSlotId: 'default' },
@@ -371,6 +384,14 @@ describe('companion memory engine', () => {
       expect(kotone.personality).toBe('Custom user note for Kotone');
       expect(kotone.idolId).toBe('fktn');
       expect(kotone.voiceId).toBe('kotone');
+      const migratedAsari = migrated.getCards().find((c) => c.id === 'idol-nasr');
+      const migratedRinha = migrated.getCards().find((c) => c.id === 'idol-krnh');
+      const migratedKanae = migrated.getCards().find((c) => c.id === 'idol-hkne');
+      expect(migratedAsari?.personality).toBe('Custom user note for Asari');
+      expect(migratedAsari?.voiceId).toBe('asari');
+      expect(migratedRinha?.personality).toBe('Custom user note for Rinha');
+      expect(migratedRinha?.voiceId).toBe('rinha');
+      expect(migratedKanae?.voiceId).toBeNull();
       expect(migrated.getPersona().description).toContain('Hatsuboshi Academy');
 
       // Switching cards emits the new character voice base and updates default outfit.

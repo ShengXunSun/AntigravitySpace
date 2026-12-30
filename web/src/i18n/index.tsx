@@ -46,6 +46,7 @@ export const MESSAGES_EN = {
   'nav.schedule': 'Schedule',
   'nav.calendar': 'Calendar',
   'nav.notifications': 'Notifications',
+  'nav.clock': 'Clock',
   'nav.weather': 'Weather',
   'nav.news': 'News',
   'nav.gemini': 'Gemini',
@@ -70,6 +71,8 @@ export const MESSAGES_EN = {
   'reaction.skipped': 'Skipped',
   'reaction.goal_done': 'Goal Done!',
   'reaction.goal_future': 'Future',
+  'reaction.clock_countdown_start': 'Timer Started',
+  'reaction.clock_stopwatch_start': 'Stopwatch Started',
   'reaction.dismiss': 'Dismiss character reaction',
 
   // Reminder toasts
@@ -118,6 +121,7 @@ export const MESSAGES_EN = {
   'notif.source.calendar': 'Google Calendar',
   'notif.source.blocks': 'Schedule blocks',
   'notif.source.automations': 'Automations',
+  'notif.source.clock': 'Clock timers',
   'notif.alerts': 'Alerts',
   'notif.windowsPopup': 'Windows pop-up',
   'notif.speakInCharacter': 'Speak in character',
@@ -184,6 +188,7 @@ export const MESSAGES_ZH: Record<MessageKey, string> = {
   'nav.schedule': '日程',
   'nav.calendar': '日历',
   'nav.notifications': '通知',
+  'nav.clock': '时钟',
   'nav.weather': '天气',
   'nav.news': '资讯',
   'nav.gemini': 'Gemini',
@@ -208,6 +213,8 @@ export const MESSAGES_ZH: Record<MessageKey, string> = {
   'reaction.skipped': '已跳过',
   'reaction.goal_done': '目标达成！',
   'reaction.goal_future': '未来',
+  'reaction.clock_countdown_start': '倒计时开始',
+  'reaction.clock_stopwatch_start': '正计时开始',
   'reaction.dismiss': '关闭角色回应',
 
   // Reminder toasts
@@ -256,6 +263,7 @@ export const MESSAGES_ZH: Record<MessageKey, string> = {
   'notif.source.calendar': 'Google 日历',
   'notif.source.blocks': '日程安排',
   'notif.source.automations': '自动化',
+  'notif.source.clock': '时钟计时',
   'notif.alerts': '提醒方式',
   'notif.windowsPopup': 'Windows 弹窗',
   'notif.speakInCharacter': '角色语音播报',

@@ -10,6 +10,7 @@ import {
   stripIrodoriTags,
   type AvatarMood,
   type CharacterProfile,
+  type ChatImageAttachment,
   type CompanionConversationSummary,
   type CompanionCue,
   type CompanionHistoryPage,
@@ -17,9 +18,10 @@ import {
   type CompanionServerEvent,
   type CompanionStateSnapshot,
   type MemoryEntry,
+  type StoredImageThumbnail,
   type UserPersona,
 } from '@antigravity-space/shared';
-import type { AcpClient } from '../acp/client.js';
+import type { AcpClient, AcpImageAttachment } from '../acp/client.js';
 import { STYLE_CAPTION_BY_MOOD } from '../acp/prompts.js';
 import { safeFileKey } from './atomicFs.js';
 import { parseCharacterCardJson, parseCharacterCardPng } from './cardImporter.js';
@@ -216,9 +218,40 @@ export class CompanionService {
     });
   }
 
-  public async sendMessage(userMessage: string): Promise<void> {
+  public async sendMessage(
+    userMessage: string,
+    images?: readonly ChatImageAttachment[],
+  ): Promise<void> {
     const trimmed = userMessage.trim();
-    if (!trimmed) return;
+    const validImages = (images ?? []).filter((img) => Boolean(img.data && img.mimeType));
+    if (!trimmed && validImages.length === 0) return;
+
+    const acpImages: AcpImageAttachment[] = validImages.map((img) => ({
+      type: 'image',
+      mimeType: img.mimeType,
+      data: img.data,
+    }));
+    const storedThumbnails: StoredImageThumbnail[] = validImages
+      .filter((img): img is ChatImageAttachment & { readonly thumbnailDataUrl: string } =>
+        Boolean(img.thumbnailDataUrl),
+      )
+      .map((img) => ({
+        name: img.name || 'image.png',
+        mimeType: img.mimeType,
+        thumbnailDataUrl: img.thumbnailDataUrl,
+        ...(img.width ? { width: img.width } : {}),
+        ...(img.height ? { height: img.height } : {}),
+      }));
+    const imageHintText =
+      validImages.length === 1
+        ? '[User attached 1 image. Inspect it carefully and respond naturally.]'
+        : `[User attached ${validImages.length} images. Inspect them carefully and respond naturally.]`;
+    const effectiveUserMessage =
+      trimmed.length > 0
+        ? validImages.length > 0
+          ? `${trimmed}\n${imageHintText}`
+          : trimmed
+        : imageHintText;
 
     const card = this.store.getActiveCard();
     this.syncClientVoice();
@@ -243,7 +276,7 @@ export class CompanionService {
 
     const recentTexts = [
       ...turns.slice(-6).flatMap((t) => [t.userMessage, t.displayText || t.spokenText]),
-      trimmed,
+      trimmed || imageHintText,
     ];
     const scan = scanMemoryEntries(this.store.getMemories(), {
       recentMessages: recentTexts,
@@ -290,7 +323,7 @@ export class CompanionService {
     const promptPayload = assembleTurnPrompt({
       card,
       persona,
-      userMessage: trimmed,
+      userMessage: effectiveUserMessage,
       triggeredMemories: scan.triggered,
       resumeBlock,
       isFreshEmptySession: rotatedSession && turns.length === 0,
@@ -301,13 +334,21 @@ export class CompanionService {
       now,
     });
 
-    const result = await this.client.promptWithResult(promptPayload);
+    const result = await this.client.promptWithResult(
+      promptPayload,
+      acpImages.length > 0 ? acpImages : undefined,
+    );
 
+    const fallbackUserDesc =
+      trimmed ||
+      (validImages.length === 1
+        ? `[Shared image: ${validImages[0]?.name || 'image'}]`
+        : `[Shared ${validImages.length} images]`);
     const extracted = extractMemorySummary(result.rawText);
     const summary =
       extracted.summary ||
       result.memorySummary ||
-      buildFallbackSummary(trimmed, result.displayText || result.spokenText, config.summaryLengthHint);
+      buildFallbackSummary(fallbackUserDesc, result.displayText || result.spokenText, config.summaryLengthHint);
 
     let totalTurns = turns.length;
     if (result.stopReason !== 'error' || result.displayText || result.spokenText) {
@@ -321,6 +362,7 @@ export class CompanionService {
         turnId: result.turnId || `turn-${Date.now()}`,
         userName: persona.name || 'プロデューサー',
         userMessage: trimmed,
+        ...(storedThumbnails.length > 0 ? { images: storedThumbnails } : {}),
         spokenText: result.spokenText,
         displayText: result.displayText,
         mood: result.mood,

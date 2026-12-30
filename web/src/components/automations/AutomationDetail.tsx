@@ -13,6 +13,7 @@ import {
   RefreshIcon,
   TrashIcon,
 } from '../space/Icons.js';
+import { formatAutomationNotificationSummary } from '../space/NotificationTimingPicker.js';
 import { AutomationEditor, type AutomationFormValues } from './AutomationEditor.js';
 import {
   copyTextToClipboard,
@@ -124,6 +125,7 @@ export function AutomationDetail({
       reuseConversation: values.runner === 'gemini' ? values.reuseConversation : false,
       model: values.model,
       announceAudio: values.announceAudio,
+      notification: values.notification,
     });
   };
 
@@ -305,7 +307,12 @@ export function AutomationDetail({
               {pick(`Model: ${resolvedModelName}`, `模型：${resolvedModelName}`)}
             </span>
             <span className="ds-pill ds-pill--muted">
-              {!job.announceAudio
+              {pick('Notify: ', '通知：')}
+              {formatAutomationNotificationSummary(job, lang)}
+            </span>
+            <span className="ds-pill ds-pill--muted">
+              {job.notification?.speakInCharacter === false ||
+              (job.notification?.speakInCharacter === undefined && !job.announceAudio)
                 ? pick('Silent completion', '静默完成')
                 : job.runner === 'character'
                   ? pick('Speaks full reply (TTS)', '语音朗读完整回复 (TTS)')

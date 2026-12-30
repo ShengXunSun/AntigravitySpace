@@ -1,18 +1,28 @@
 import { useEffect, useState } from 'react';
 import {
+  computeCountdownRemainingMs,
+  computeStopwatchElapsedMs,
+  formatClockDigits,
+  type ClockMode,
+  type ClockSnapshot,
+} from '@antigravity-space/shared';
+import {
   formatTemperature,
   type TempUnit,
   type WeatherSnapshot,
 } from '@daily-space/core/browser';
 import { useI18n } from '../../i18n/index.js';
-import { WeatherIcon } from '../space/Icons.js';
+import { ClockIcon, WeatherIcon } from '../space/Icons.js';
 
 export interface FloatingClockPillProps {
   readonly timezone?: string;
   readonly showSeconds: boolean;
   readonly weather: WeatherSnapshot | null;
   readonly tempUnit: TempUnit;
+  readonly clock?: ClockSnapshot;
+  readonly clockOffsetMs?: number;
   readonly onOpenWeather: () => void;
+  readonly onOpenClock?: (mode?: ClockMode) => void;
 }
 
 interface FormattedClock {
@@ -87,16 +97,23 @@ export function FloatingClockPill({
   showSeconds,
   weather,
   tempUnit,
+  clock,
+  clockOffsetMs = 0,
   onOpenWeather,
+  onOpenClock,
 }: FloatingClockPillProps) {
   const { locale, isZh, pick } = useI18n();
   const [now, setNow] = useState(() => new Date());
 
+  const anyTimerRunning = Boolean(
+    clock && (clock.countdown.status === 'running' || clock.stopwatch.status === 'running'),
+  );
+
   useEffect(() => {
-    const intervalMs = showSeconds ? 1000 : 15_000;
+    const intervalMs = anyTimerRunning ? 250 : showSeconds ? 1000 : 15_000;
     const timer = window.setInterval(() => setNow(new Date()), intervalMs);
     return () => window.clearInterval(timer);
-  }, [showSeconds]);
+  }, [showSeconds, anyTimerRunning]);
 
   const formatted = formatNow(now, locale, timezone);
   const conditionText = weather
@@ -105,30 +122,104 @@ export function FloatingClockPill({
       : weather.conditionLabel
     : '';
 
+  const syncedNowMs = now.getTime() + clockOffsetMs;
+  const showCountdownChip = Boolean(clock && clock.countdown.status !== 'idle');
+  const showStopwatchChip = Boolean(clock && clock.stopwatch.status !== 'idle');
+  const cdRemainingMs = clock ? computeCountdownRemainingMs(clock.countdown, syncedNowMs) : 0;
+  const swElapsedMs = clock ? computeStopwatchElapsedMs(clock.stopwatch, syncedNowMs) : 0;
+
   return (
-    <section className="floating-clock-pill" aria-label={pick('Local clock and weather', '本地时钟与天气')}>
-      <div className="floating-clock-time ds-tabular">
-        <span className="floating-clock-hm">{formatted.hm}</span>
-        {showSeconds && <span className="floating-clock-sec">{formatted.sec}</span>}
-      </div>
-      <div className="floating-clock-date">{formatted.dateLine}</div>
-      <button
-        type="button"
-        className="floating-weather-chip"
-        onClick={onOpenWeather}
-        aria-label={pick('Open weather details', '打开天气详情')}
-      >
-        {weather ? (
-          <>
-            <WeatherIcon icon={weather.icon} size={15} />
-            <span className="ds-tabular">{formatTemperature(weather.temperatureC, tempUnit)}</span>
-            <span className="floating-weather-sep">·</span>
-            <span className="floating-weather-cond">{conditionText}</span>
-          </>
+    <>
+      <section className="floating-clock-pill" aria-label={pick('Local clock and weather', '本地时钟与天气')}>
+        {onOpenClock ? (
+          <button
+            type="button"
+            className="floating-clock-trigger"
+            onClick={() => onOpenClock()}
+            aria-label={pick('Open Clock timer and stopwatch', '打开时钟（倒计时与正计时）')}
+            title={pick('Open Clock', '打开时钟')}
+          >
+            <div className="floating-clock-time ds-tabular">
+              <span className="floating-clock-hm">{formatted.hm}</span>
+              {showSeconds && <span className="floating-clock-sec">{formatted.sec}</span>}
+            </div>
+            <div className="floating-clock-date">{formatted.dateLine}</div>
+          </button>
         ) : (
-          <span className="floating-weather-cond">{pick('Set weather city', '设置天气城市')}</span>
+          <>
+            <div className="floating-clock-time ds-tabular">
+              <span className="floating-clock-hm">{formatted.hm}</span>
+              {showSeconds && <span className="floating-clock-sec">{formatted.sec}</span>}
+            </div>
+            <div className="floating-clock-date">{formatted.dateLine}</div>
+          </>
         )}
-      </button>
-    </section>
+        <button
+          type="button"
+          className="floating-weather-chip"
+          onClick={onOpenWeather}
+          aria-label={pick('Open weather details', '打开天气详情')}
+        >
+          {weather ? (
+            <>
+              <WeatherIcon icon={weather.icon} size={15} />
+              <span className="ds-tabular">{formatTemperature(weather.temperatureC, tempUnit)}</span>
+              <span className="floating-weather-sep">·</span>
+              <span className="floating-weather-cond">{conditionText}</span>
+            </>
+          ) : (
+            <span className="floating-weather-cond">{pick('Set weather city', '设置天气城市')}</span>
+          )}
+        </button>
+      </section>
+      {clock && onOpenClock && (showCountdownChip || showStopwatchChip) && (
+        <div className="floating-timer-dock" aria-label={pick('Active timers', '运行中的计时器')}>
+          {showCountdownChip && (
+            <button
+              type="button"
+              className={[
+                'floating-timer-chip',
+                clock.countdown.status === 'running' ? 'is-running' : '',
+                clock.countdown.status === 'finished' ? 'is-finished' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              onClick={() => onOpenClock('countdown')}
+              aria-label={pick('Open running countdown timer', '打开倒计时')}
+            >
+              <ClockIcon size={14} />
+              <span className="floating-timer-chip-name">
+                {clock.countdown.label || pick('Timer', '倒计时')}
+              </span>
+              <span className="ds-tabular floating-timer-chip-val">
+                {clock.countdown.status === 'finished'
+                  ? pick('Time up', '时间到')
+                  : formatClockDigits(cdRemainingMs, { ceilSeconds: clock.countdown.status === 'running' })}
+              </span>
+            </button>
+          )}
+          {showStopwatchChip && (
+            <button
+              type="button"
+              className={
+                clock.stopwatch.status === 'running'
+                  ? 'floating-timer-chip is-running'
+                  : 'floating-timer-chip'
+              }
+              onClick={() => onOpenClock('stopwatch')}
+              aria-label={pick('Open running stopwatch', '打开正计时')}
+            >
+              <ClockIcon size={14} />
+              <span className="floating-timer-chip-name">
+                {clock.stopwatch.label || pick('Stopwatch', '正计时')}
+              </span>
+              <span className="ds-tabular floating-timer-chip-val">
+                +{formatClockDigits(swElapsedMs)}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }

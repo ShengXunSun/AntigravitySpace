@@ -26,6 +26,7 @@ import {
   formatShortModelName,
   formatTurnTimestamp,
 } from '../../utils/modelLabels.js';
+import { ChatImageThumbnails } from '../space/ChatImageAttachments.js';
 import { PlusIcon, RefreshIcon, SearchIcon, TrashIcon, XIcon } from '../space/Icons.js';
 
 const PAGE_SIZE = 100;
@@ -359,7 +360,13 @@ export function CompanionHistoryModal({
     const needle = debouncedQuery.trim().toLowerCase();
     if (!needle) return activeTurns;
     return activeTurns.filter((t) =>
-      [t.userMessage, stripIrodoriTags(t.spokenText), t.displayText, t.memorySummary ?? '']
+      [
+        t.userMessage,
+        stripIrodoriTags(t.spokenText),
+        t.displayText,
+        t.memorySummary ?? '',
+        ...(t.images ?? []).map((img) => img.name),
+      ]
         .join('\n')
         .toLowerCase()
         .includes(needle),
@@ -864,7 +871,7 @@ export function CompanionHistoryModal({
                         ) : (
                           <button
                             type="button"
-                            className="ds-btn ds-btn--sm"
+                            className="ds-btn ds-btn--sm ch-btn-delete"
                             onClick={() => setConfirmTurnId(turn.turnId)}
                             title={
                               isLastOverall
@@ -892,7 +899,10 @@ export function CompanionHistoryModal({
                     <div className="ch-bubbles">
                       <div className="ch-bubble ch-bubble--user">
                         <span className="ch-msg-label">{turn.userName || pick('You', '你')}</span>
-                        <p className="ch-msg-body">{turn.userMessage}</p>
+                        {turn.images && turn.images.length > 0 && (
+                          <ChatImageThumbnails images={turn.images} compact />
+                        )}
+                        {turn.userMessage && <p className="ch-msg-body">{turn.userMessage}</p>}
                       </div>
 
                       <div className="ch-bubble ch-bubble--char">

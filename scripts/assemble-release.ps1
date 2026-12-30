@@ -109,7 +109,7 @@ Write-Host '  All downloaded release files passed SHA-256 verification.' -Foregr
 Write-Host '[2/5] Extracting AntigravitySpace application...' -ForegroundColor Yellow
 Expand-ZipClean -ZipPath $appZip.FullName -DestDir $TargetDir
 
-Write-Host '[3/5] Extracting speech.cpp runtime and 63 idol voice presets...' -ForegroundColor Yellow
+Write-Host '[3/5] Extracting speech.cpp runtime and 70 idol voice presets...' -ForegroundColor Yellow
 $speechDir = Join-Path $TargetDir 'resources\speech-cpp'
 Expand-ZipClean -ZipPath $ttsZip.FullName -DestDir $speechDir
 

@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
+import {
+  TimedItemNotificationSchema,
+  type TimedItemNotification,
+} from '@antigravity-space/shared';
 import type { GoogleWorkspaceApis } from '../workspace/googleApis.js';
 import type { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 
@@ -26,6 +30,11 @@ export interface WorkspaceMcpHandlerOptions {
   readonly authToken?: string;
   readonly version?: string;
   readonly onCalendarMutated?: () => void;
+  readonly onSetCalendarNotification?: (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ) => void;
 }
 
 const JsonRpcRequestSchema = z.object({
@@ -185,6 +194,17 @@ const TOOL_DEFINITIONS = [
         location: { type: 'string' },
         attendees: { type: 'array', items: { type: 'string' } },
         allDay: { type: 'boolean' },
+        notification: {
+          type: 'object',
+          description:
+            'Optional independent AntigravitySpace notification timings for this event (defaults to [0] Now).',
+          properties: {
+            leadMinutes: { type: 'array', items: { type: 'number', minimum: 0, maximum: 120 } },
+            windowsPopup: { type: 'boolean' },
+            speakInCharacter: { type: 'boolean' },
+            speechMode: { type: 'string', enum: ['llm', 'template'] },
+          },
+        },
       },
       required: ['summary', 'start', 'end'],
       additionalProperties: false,
@@ -205,6 +225,17 @@ const TOOL_DEFINITIONS = [
         description: { type: 'string' },
         location: { type: 'string' },
         attendees: { type: 'array', items: { type: 'string' } },
+        notification: {
+          type: ['object', 'null'],
+          description:
+            'Optional independent AntigravitySpace notification timings for this event (pass null to reset to Now).',
+          properties: {
+            leadMinutes: { type: 'array', items: { type: 'number', minimum: 0, maximum: 120 } },
+            windowsPopup: { type: 'boolean' },
+            speakInCharacter: { type: 'boolean' },
+            speechMode: { type: 'string', enum: ['llm', 'template'] },
+          },
+        },
       },
       required: ['eventId'],
       additionalProperties: false,
@@ -598,7 +629,13 @@ export function createWorkspaceMcpHandler(
           : {};
 
       try {
-        const result = await dispatchWorkspaceTool(toolName, rawArgs, options.auth, options.apis);
+        const result = await dispatchWorkspaceTool(
+          toolName,
+          rawArgs,
+          options.auth,
+          options.apis,
+          options.onSetCalendarNotification,
+        );
         if (
           toolName === 'gcal_create_event' ||
           toolName === 'gcal_update_event' ||
@@ -634,6 +671,7 @@ async function dispatchWorkspaceTool(
   args: Record<string, unknown>,
   auth: GoogleWorkspaceAuth,
   apis: GoogleWorkspaceApis,
+  onSetCalendarNotification?: WorkspaceMcpHandlerOptions['onSetCalendarNotification'],
 ): Promise<unknown> {
   switch (toolName) {
     case 'workspace_connection_status':
@@ -740,9 +778,15 @@ async function dispatchWorkspaceTool(
           location: z.string().optional(),
           attendees: z.array(z.string()).optional(),
           allDay: z.boolean().optional(),
+          notification: TimedItemNotificationSchema.optional(),
         })
         .parse(args);
-      return apis.gcalCreateEvent(v);
+      const { notification, ...eventArgs } = v;
+      const created = await apis.gcalCreateEvent(eventArgs);
+      if (notification !== undefined && created.id && created.start && !v.allDay) {
+        onSetCalendarNotification?.(created.id, created.start, notification);
+      }
+      return created;
     }
 
     case 'gcal_update_event': {
@@ -757,9 +801,15 @@ async function dispatchWorkspaceTool(
           description: z.string().optional(),
           location: z.string().optional(),
           attendees: z.array(z.string()).optional(),
+          notification: TimedItemNotificationSchema.nullable().optional(),
         })
         .parse(args);
-      return apis.gcalUpdateEvent(v);
+      const { notification, ...eventArgs } = v;
+      const updated = await apis.gcalUpdateEvent(eventArgs);
+      if (notification !== undefined && updated.id && updated.start) {
+        onSetCalendarNotification?.(updated.id, updated.start, notification);
+      }
+      return updated;
     }
 
     case 'gcal_delete_event': {

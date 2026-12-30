@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   DEFAULT_REMINDER_SETTINGS,
   ServerEventSchema,
@@ -10,7 +10,9 @@ import {
   AutomationJobSchema,
 } from '@antigravity-space/shared';
 import { App } from '../src/App.js';
+import { CalendarCard } from '../src/components/space/CalendarCard.js';
 import { RemindersCard } from '../src/components/space/RemindersCard.js';
+import { ScheduleCard } from '../src/components/space/ScheduleCard.js';
 import type { VoiceOutput } from '../src/audio/VoiceOutput.js';
 
 class MockWebSocket {
@@ -383,10 +385,13 @@ describe('Reminder UI and sync', () => {
     expect(screen.queryByRole('button', { name: 'Stop reminders' })).toBeNull();
   });
 
-  it('renders standalone RemindersCard with shared controls and unified Schedule plus Calendar queue', () => {
+  it('renders standalone RemindersCard without universal timing bar and edits per-item timings inline', () => {
     const onSave = vi.fn();
     const onMute = vi.fn();
     const onTest = vi.fn();
+    const onUpdateBlockNotif = vi.fn();
+    const onSetCalNotif = vi.fn();
+    const onUpdateAutoNotif = vi.fn();
     const calKey = makeCalendarOccurrenceKey('2026-12-18', 'ev1', '2026-12-18T20:00:00Z');
     const blkKey = makeBlockOccurrenceKey('2026-12-18', 'blk1', '18:30');
 
@@ -436,6 +441,7 @@ describe('Reminder UI and sync', () => {
           status: 'planned' as const,
           goalId: null,
           remindLeadMinutes: 10 as const,
+          notification: { leadMinutes: [0] },
           triggerAgentCheckIn: false,
         },
         {
@@ -466,6 +472,9 @@ describe('Reminder UI and sync', () => {
       hasVoiceSample: false,
       onSaveSettings: onSave,
       onSetMuted: onMute,
+      onUpdateBlockNotification: onUpdateBlockNotif,
+      onSetCalendarNotification: onSetCalNotif,
+      onUpdateAutomationNotification: onUpdateAutoNotif,
       onSendTest: onTest,
     };
 
@@ -476,8 +485,35 @@ describe('Reminder UI and sync', () => {
     expect(screen.getByText('WoW raid')).not.toBeNull();
     expect(screen.queryByText('Finished task')).toBeNull();
 
+    // Universal timing bar is removed.
+    expect(screen.queryByText(/Remind before Calendar and Schedule items/i)).toBeNull();
+
+    // Expand Schedule item timing editor right inside Notifications and add 10m.
+    fireEvent.click(screen.getByRole('button', { name: 'Configure notification timing for Prep notes' }));
     fireEvent.click(screen.getByRole('button', { name: '10m' }));
-    expect(onSave).toHaveBeenCalledWith({ leadMinutes: [30, 15, 10, 0] });
+    expect(onUpdateBlockNotif).toHaveBeenCalledWith(
+      '2026-12-18',
+      baseProps.blocks[0],
+      { leadMinutes: [10, 0] },
+    );
+
+    // Expand Calendar item timing editor independently and add 15m.
+    fireEvent.click(screen.getByRole('button', { name: 'Configure notification timing for WoW raid' }));
+    fireEvent.click(screen.getByRole('button', { name: '15m' }));
+    expect(onSetCalNotif).toHaveBeenCalledWith('ev1', '2026-12-18T20:00:00Z', {
+      leadMinutes: [15, 0],
+    });
+
+    // Expand Automation timing editor and add 5m before.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Configure notification timing for Two-Hour Check-In' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '5m before' }));
+    expect(onUpdateAutoNotif).toHaveBeenCalledWith('auto-char-1', {
+      notifyOnFinish: true,
+      preRunLeadMinutes: [5],
+      speakInCharacter: false,
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Template only' }));
     expect(onSave).toHaveBeenCalledWith({ speechMode: 'template' });
@@ -485,11 +521,9 @@ describe('Reminder UI and sync', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
     expect(onTest).toHaveBeenCalledTimes(1);
 
-    // Automations checkbox toggles automationsEnabled without touching other sources.
     fireEvent.click(screen.getByLabelText('Automations'));
     expect(onSave).toHaveBeenCalledWith({ automationsEnabled: false });
 
-    // Enabled automations across all cadences render; paused automations stay hidden; no pause/delete buttons exist.
     expect(screen.getByText('Weekly Goal Review')).not.toBeNull();
     expect(screen.getByText('Two-Hour Check-In')).not.toBeNull();
     expect(screen.queryByText('Paused Digest')).toBeNull();
@@ -508,7 +542,6 @@ describe('Reminder UI and sync', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume reminders for WoW raid' }));
     expect(onMute).toHaveBeenCalledWith(calKey, false);
 
-    // React to schedule & goal actions checkbox toggles independently even when master notifications are off.
     const reactBox = screen.getByLabelText('React to schedule & goal actions') as HTMLInputElement;
     expect(reactBox.checked).toBe(true);
     expect(reactBox.disabled).toBe(false);
@@ -522,15 +555,184 @@ describe('Reminder UI and sync', () => {
         mutedKeys={[]}
       />,
     );
-    const popupBox = screen.getByLabelText('Windows pop-up') as HTMLInputElement;
-    const speakBox = screen.getByLabelText('Speak in character') as HTMLInputElement;
-    const reactBoxOff = screen.getByLabelText(
-      'React to schedule & goal actions',
-    ) as HTMLInputElement;
+    const popupBox = screen.getByRole('checkbox', { name: 'Windows pop-up' }) as HTMLInputElement;
+    const speakBox = screen.getByRole('checkbox', {
+      name: 'Speak in character',
+    }) as HTMLInputElement;
+    const reactBoxOff = screen.getByRole('checkbox', {
+      name: 'React to schedule & goal actions',
+    }) as HTMLInputElement;
     expect(popupBox.disabled).toBe(true);
     expect(speakBox.disabled).toBe(true);
     expect(reactBoxOff.disabled).toBe(false);
     fireEvent.click(reactBoxOff);
     expect(onSave).toHaveBeenCalledWith({ scheduleReactionsEnabled: true });
+  });
+
+  it('defaults new Schedule blocks to Now and lets Schedule and Calendar set independent timings', async () => {
+    const onMutate = vi.fn().mockResolvedValue(true);
+    render(
+      <ScheduleCard
+        date="2026-12-22"
+        todayDate="2026-12-22"
+        blocks={[]}
+        goals={[]}
+        conflicts={[]}
+        defaultLeadMinutes={5}
+        onMutate={onMutate}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add block' }));
+    fireEvent.change(screen.getByLabelText('Block title'), { target: { value: 'Lunch reminder' } });
+    // Submit immediately without touching notification pills -> defaults to Now ([0]).
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    expect(onMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'upsert_block',
+        block: expect.objectContaining({
+          title: 'Lunch reminder',
+          notification: { leadMinutes: [0] },
+        }),
+      }),
+      '2026-12-22',
+    );
+
+    // Add a second block with extra pre-event pills (15m + 5m + Now).
+    fireEvent.click(screen.getByRole('button', { name: 'Add block' }));
+    fireEvent.change(screen.getByLabelText('Block title'), { target: { value: 'Deep focus' } });
+    fireEvent.click(screen.getByRole('button', { name: '15m' }));
+    fireEvent.click(screen.getByRole('button', { name: '5m' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    expect(onMutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'upsert_block',
+        block: expect.objectContaining({
+          title: 'Deep focus',
+          notification: { leadMinutes: [15, 5, 0] },
+        }),
+      }),
+      '2026-12-22',
+    );
+
+    cleanup();
+
+    const onCreateCal = vi.fn();
+    const onSetCalNotif = vi.fn();
+    render(
+      <CalendarCard
+        date="2026-12-22"
+        todayDate="2026-12-22"
+        events={[
+          {
+            id: 'cal-1',
+            summary: 'Dentist',
+            startIso: '2026-12-22T15:00:00Z',
+            endIso: '2026-12-22T16:00:00Z',
+            allDay: false,
+            location: 'Clinic',
+            htmlLink: '',
+          },
+        ]}
+        syncedAt="2026-12-22T08:00:00Z"
+        timezone="UTC"
+        conflicts={[]}
+        blocks={[]}
+        canSendMessage={true}
+        onCreateCalendarEvent={onCreateCal}
+        onSetCalendarNotification={onSetCalNotif}
+        onOpenLink={vi.fn().mockResolvedValue(undefined)}
+        onSyncCalendar={vi.fn()}
+      />,
+    );
+
+    // Register a new calendar event independently with 30m + Now.
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }));
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Flight check-in' } });
+    const calFormPicker = within(screen.getByRole('group', { name: 'Calendar event notifications' }));
+    fireEvent.click(calFormPicker.getByRole('button', { name: '30m' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onCreateCal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: '2026-12-22',
+        summary: 'Flight check-in',
+        allDay: false,
+        notification: { leadMinutes: [30, 0] },
+      }),
+    );
+
+    // Toggle Calendar event timings directly on the card row without clicking Edit.
+    const dentistInline = within(screen.getByRole('group', { name: 'Notification timings for Dentist' }));
+    fireEvent.click(dentistInline.getByRole('button', { name: '15m' }));
+    expect(onSetCalNotif).toHaveBeenLastCalledWith('cal-1', '2026-12-22T15:00:00Z', {
+      leadMinutes: [15, 0],
+    });
+    fireEvent.click(dentistInline.getByRole('button', { name: 'Now' }));
+    expect(onSetCalNotif).toHaveBeenLastCalledWith('cal-1', '2026-12-22T15:00:00Z', {
+      leadMinutes: [],
+    });
+
+    // Edit existing calendar event's notification via Edit form -> calls onSetCalendarNotification locally.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Dentist' }));
+    const calEditPicker = within(screen.getByRole('group', { name: 'Calendar event notifications' }));
+    fireEvent.click(calEditPicker.getByRole('button', { name: '10m' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSetCalNotif).toHaveBeenLastCalledWith('cal-1', '2026-12-22T15:00:00Z', {
+      leadMinutes: [10, 0],
+    });
+  });
+
+  it('toggles Now/5m/10m/15m/30m directly on a Schedule block card without clicking Edit', () => {
+    const onMutate = vi.fn().mockResolvedValue(true);
+    render(
+      <ScheduleCard
+        date="2026-12-25"
+        todayDate="2026-12-22"
+        blocks={[
+          {
+            id: 'blk-train',
+            startTime: '22:00',
+            endTime: '22:30',
+            title: 'Go to sleep for train',
+            instruction: 'Catch the 8:00 AM train',
+            status: 'planned',
+            goalId: null,
+            remindLeadMinutes: 5,
+            notification: { leadMinutes: [0] },
+            triggerAgentCheckIn: false,
+          },
+        ]}
+        goals={[]}
+        conflicts={[]}
+        defaultLeadMinutes={5}
+        onMutate={onMutate}
+      />,
+    );
+
+    const inlineGroup = within(
+      screen.getByRole('group', { name: 'Notification timings for Go to sleep for train' }),
+    );
+    expect(inlineGroup.getByRole('button', { name: 'Now' }).getAttribute('aria-pressed')).toBe('true');
+    expect(inlineGroup.getByRole('button', { name: '5m' }).getAttribute('aria-pressed')).toBe('false');
+    expect(inlineGroup.getByRole('button', { name: '10m' }).getAttribute('aria-pressed')).toBe('false');
+    expect(inlineGroup.getByRole('button', { name: '15m' }).getAttribute('aria-pressed')).toBe('false');
+    expect(inlineGroup.getByRole('button', { name: '30m' }).getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(inlineGroup.getByRole('button', { name: '15m' }));
+    expect(onMutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'upsert_block',
+        date: '2026-12-25',
+        block: expect.objectContaining({
+          id: 'blk-train',
+          notification: { leadMinutes: [15, 0] },
+        }),
+      }),
+      '2026-12-25',
+    );
   });
 });

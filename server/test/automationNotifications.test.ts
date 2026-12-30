@@ -388,6 +388,56 @@ describe('16-idol automation notices, isolated character slots, and gateway disp
         const last = [...events].reverse().find((e) => e.kind === 'space_reminder_state');
         return last && last.kind === 'space_reminder_state' && !last.mutedKeys.includes(charOcc);
       });
+
+      // 6. Per-item notification override on automation (notifyOnFinish: false) silences completion alerts.
+      const beforeDisabled = events.filter(
+        (e) => e.kind === 'space_reminder_fired' && e.title === 'Automation: Morning Brief',
+      ).length;
+      send({
+        kind: 'loop_update',
+        id: gemJob.id,
+        patch: { notification: { notifyOnFinish: false, preRunLeadMinutes: [] } },
+      });
+      await waitFor(() => {
+        const last = [...events].reverse().find((e) => e.kind === 'loops_updated');
+        return (
+          last &&
+          last.kind === 'loops_updated' &&
+          last.loops.find((j) => j.id === gemJob.id)?.notification?.notifyOnFinish === false
+        );
+      });
+      const firedBefore = events.filter(
+        (e) => e.kind === 'loop_fired' && e.jobId === gemJob.id,
+      ).length;
+      send({ kind: 'loop_run_now', id: gemJob.id });
+      await waitFor(
+        () =>
+          events.filter((e) => e.kind === 'loop_fired' && e.jobId === gemJob.id).length >
+          firedBefore,
+      );
+      expect(
+        events.filter(
+          (e) => e.kind === 'space_reminder_fired' && e.title === 'Automation: Morning Brief',
+        ).length,
+      ).toBe(beforeDisabled);
+
+      // 7. Per-event calendar notification command updates space_reminder_state.calendarNotifications.
+      send({
+        kind: 'space_set_calendar_notification',
+        eventId: 'evt-99',
+        startIso: '2026-12-22T18:00:00Z',
+        notification: { leadMinutes: [15, 0], windowsPopup: false },
+      });
+      await waitFor(() => {
+        const last = [...events].reverse().find((e) => e.kind === 'space_reminder_state');
+        return (
+          last &&
+          last.kind === 'space_reminder_state' &&
+          last.calendarNotifications['evt-99:2026-12-22T18:00:00Z']?.notification.leadMinutes.join(
+            ',',
+          ) === '15,0'
+        );
+      });
     } finally {
       ws?.close();
       await bridge?.close();

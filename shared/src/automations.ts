@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AutomationNotificationSchema } from './notifications.js';
 
 export const AutomationStatusSchema = z.enum(['never', 'running', 'ok', 'error']);
 export type AutomationStatus = z.infer<typeof AutomationStatusSchema>;
@@ -19,6 +20,7 @@ export const AutomationJobSchema = z.object({
   conversationId: z.string().nullable().default(null),
   model: z.string().max(120).default(''),
   announceAudio: z.boolean().default(false),
+  notification: AutomationNotificationSchema.optional(),
   createdAt: z.string().default(() => new Date().toISOString()),
   updatedAt: z.string().default(() => new Date().toISOString()),
   lastRunAt: z.string().nullable().default(null),
@@ -41,6 +43,7 @@ export const AutomationCreateInputSchema = z.object({
   reuseConversation: z.boolean().default(false),
   model: z.string().trim().max(120).default(''),
   announceAudio: z.boolean().default(false),
+  notification: AutomationNotificationSchema.optional(),
 });
 export type AutomationCreateInput = z.infer<typeof AutomationCreateInputSchema>;
 
@@ -55,6 +58,7 @@ export const AutomationUpdateInputSchema = z.object({
   reuseConversation: z.boolean().optional(),
   model: z.string().trim().max(120).optional(),
   announceAudio: z.boolean().optional(),
+  notification: AutomationNotificationSchema.optional(),
 });
 export type AutomationUpdateInput = z.infer<typeof AutomationUpdateInputSchema>;
 

@@ -3,6 +3,7 @@ import {
   COMPANION_CUE_IDS,
   DEFAULT_AGENT_MODEL,
   DEFAULT_THOUGHT_LEVEL,
+  DEFAULT_TTS_TUNING,
   IDOL_ROSTER,
   MAX_BUBBLE_AUTO_HIDE_MS,
   MIN_BUBBLE_AUTO_HIDE_MS,
@@ -24,6 +25,7 @@ import {
   type SessionSummary,
   type StageConfig,
   type TtsBackend,
+  type TtsCfgGuidanceMode,
   type TtsHealth,
   type TtsProvider,
   type UiLanguage,
@@ -1108,7 +1110,7 @@ export function TweakPanel(props: TweakPanelProps) {
                       <input
                         type="range"
                         min={8}
-                        max={50}
+                        max={80}
                         step={2}
                         value={ttsConfig.steps}
                         onChange={(e) =>
@@ -1118,10 +1120,180 @@ export function TweakPanel(props: TweakPanelProps) {
                     </label>
                     <p className="hint-text">
                       {pick(
-                        "Drop any Irodori-TTS v5 GGUF into the folder's models directory and restart to switch quality or speed. Lower steps (such as 16) respond faster.",
-                        '将任意 Irodori-TTS v5 GGUF 模型放入目录的 models 文件夹并重启即可切换音质或速度。较低步数（如 16）响应更快。',
+                        "Default T2 tuning uses 64 steps with alternating CFG (2.4/3.6/2.5/2.5), truncation 0.85, and keep_tail for clean, smooth voice output. Drop to 16-32 steps if you prefer faster replies.",
+                        '默认 T2 调优使用 64 步、alternating 交替 CFG（2.4/3.6/2.5/2.5）、截断系数 0.85 与 keep_tail，可大幅减少电音并保留尾音。如需更快响应可降至 16-32 步。',
                       )}
                     </p>
+
+                    <details className="tts-tuning-details">
+                      <summary>
+                        {pick(
+                          `Synthesis tuning (${ttsConfig.cfgGuidanceMode}, CFG ${ttsConfig.cfgScaleText.toFixed(1)}/${ttsConfig.cfgScaleSpeaker.toFixed(1)}/${ttsConfig.cfgScaleInstructions.toFixed(1)}/${ttsConfig.cfgScaleTag.toFixed(1)}, trunc ${ttsConfig.truncationFactor.toFixed(2)})`,
+                          `高级合成参数（${ttsConfig.cfgGuidanceMode}，CFG ${ttsConfig.cfgScaleText.toFixed(1)}/${ttsConfig.cfgScaleSpeaker.toFixed(1)}/${ttsConfig.cfgScaleInstructions.toFixed(1)}/${ttsConfig.cfgScaleTag.toFixed(1)}，截断 ${ttsConfig.truncationFactor.toFixed(2)}）`,
+                        )}
+                      </summary>
+                      <div className="tts-tuning-body">
+                        <label className="field-label">{pick('CFG guidance mode', 'CFG 引导模式')}</label>
+                        <select
+                          className="select-input"
+                          value={ttsConfig.cfgGuidanceMode}
+                          onChange={(e) =>
+                            void props.onUpdateTtsConfig({
+                              cfgGuidanceMode: e.target.value as TtsCfgGuidanceMode,
+                            })
+                          }
+                        >
+                          <option value="alternating">
+                            {pick('alternating (T2 recommended, smoother)', 'alternating（T2 推荐，更顺滑少电音）')}
+                          </option>
+                          <option value="independent">
+                            {pick('independent (model stock default)', 'independent（模型原始默认）')}
+                          </option>
+                        </select>
+
+                        <label className="slider-row">
+                          <span>
+                            {pick(
+                              `Text CFG (${ttsConfig.cfgScaleText.toFixed(1)})`,
+                              `文本 CFG（${ttsConfig.cfgScaleText.toFixed(1)}）`,
+                            )}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={6}
+                            step={0.1}
+                            value={ttsConfig.cfgScaleText}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({ cfgScaleText: Number(e.target.value) })
+                            }
+                          />
+                        </label>
+
+                        <label className="slider-row">
+                          <span>
+                            {pick(
+                              `Speaker CFG (${ttsConfig.cfgScaleSpeaker.toFixed(1)})`,
+                              `音色 CFG（${ttsConfig.cfgScaleSpeaker.toFixed(1)}）`,
+                            )}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={8}
+                            step={0.1}
+                            value={ttsConfig.cfgScaleSpeaker}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({
+                                cfgScaleSpeaker: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+
+                        <label className="slider-row">
+                          <span>
+                            {pick(
+                              `Instructions CFG (${ttsConfig.cfgScaleInstructions.toFixed(1)})`,
+                              `风格指令 CFG（${ttsConfig.cfgScaleInstructions.toFixed(1)}）`,
+                            )}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={8}
+                            step={0.1}
+                            value={ttsConfig.cfgScaleInstructions}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({
+                                cfgScaleInstructions: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+
+                        <label className="slider-row">
+                          <span>
+                            {pick(
+                              `Tag CFG (${ttsConfig.cfgScaleTag.toFixed(1)})`,
+                              `情绪标签 CFG（${ttsConfig.cfgScaleTag.toFixed(1)}）`,
+                            )}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={8}
+                            step={0.1}
+                            value={ttsConfig.cfgScaleTag}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({ cfgScaleTag: Number(e.target.value) })
+                            }
+                          />
+                        </label>
+
+                        <label className="slider-row">
+                          <span>
+                            {pick(
+                              `Truncation factor (${ttsConfig.truncationFactor.toFixed(2)})`,
+                              `噪声截断系数（${ttsConfig.truncationFactor.toFixed(2)}）`,
+                            )}
+                          </span>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={1.2}
+                            step={0.05}
+                            value={ttsConfig.truncationFactor}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({
+                                truncationFactor: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+
+                        <label className="toggle-row">
+                          <div>
+                            <strong>{pick('Keep trailing tail (keep_tail)', '保留句尾尾音（keep_tail）')}</strong>
+                            <span className="toggle-sub">
+                              {pick(
+                                'Avoids cutting off soft breathy sentence endings',
+                                '防止截断轻声气声或句尾尾音',
+                              )}
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={ttsConfig.keepTail}
+                            onChange={(e) =>
+                              void props.onUpdateTtsConfig({ keepTail: e.target.checked })
+                            }
+                          />
+                        </label>
+
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={props.ttsBusy}
+                            onClick={() =>
+                              void props.onUpdateTtsConfig({
+                                steps: DEFAULT_TTS_TUNING.steps,
+                                cfgGuidanceMode: DEFAULT_TTS_TUNING.cfgGuidanceMode,
+                                cfgScaleText: DEFAULT_TTS_TUNING.cfgScaleText,
+                                cfgScaleSpeaker: DEFAULT_TTS_TUNING.cfgScaleSpeaker,
+                                cfgScaleInstructions: DEFAULT_TTS_TUNING.cfgScaleInstructions,
+                                cfgScaleTag: DEFAULT_TTS_TUNING.cfgScaleTag,
+                                truncationFactor: DEFAULT_TTS_TUNING.truncationFactor,
+                                keepTail: DEFAULT_TTS_TUNING.keepTail,
+                              })
+                            }
+                          >
+                            {pick('Reset to T2 defaults', '恢复 T2 默认参数')}
+                          </button>
+                        </div>
+                      </div>
+                    </details>
                   </>
                 )}
 

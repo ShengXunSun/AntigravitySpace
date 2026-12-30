@@ -146,6 +146,17 @@ const TOOL_DEFINITIONS = [
           type: 'boolean',
           description: 'Whether the active companion character speaks via TTS when a run finishes (default true).',
         },
+        notification: {
+          type: 'object',
+          description:
+            'Independent per-automation notification settings (notifyOnFinish defaults to true; optional preRunLeadMinutes like [15, 5], windowsPopup, speakInCharacter).',
+          properties: {
+            notifyOnFinish: { type: 'boolean' },
+            preRunLeadMinutes: { type: 'array', items: { type: 'number', minimum: 1, maximum: 120 } },
+            windowsPopup: { type: 'boolean' },
+            speakInCharacter: { type: 'boolean' },
+          },
+        },
       },
       required: ['name', 'cron', 'timezone', 'prompt'],
       additionalProperties: false,
@@ -169,6 +180,15 @@ const TOOL_DEFINITIONS = [
         reuseConversation: { type: 'boolean' },
         model: { type: 'string' },
         announceAudio: { type: 'boolean' },
+        notification: {
+          type: 'object',
+          properties: {
+            notifyOnFinish: { type: 'boolean' },
+            preRunLeadMinutes: { type: 'array', items: { type: 'number', minimum: 1, maximum: 120 } },
+            windowsPopup: { type: 'boolean' },
+            speakInCharacter: { type: 'boolean' },
+          },
+        },
       },
       required: ['id'],
       additionalProperties: false,

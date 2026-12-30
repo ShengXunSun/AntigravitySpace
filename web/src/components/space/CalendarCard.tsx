@@ -1,11 +1,25 @@
-import { makeCalendarOccurrenceKey } from '@antigravity-space/shared';
-import type {
-  BlockConflict,
-  CalendarEventItem,
-  SpaceRangeDay,
-  TimeBlock,
+import {
+  DEFAULT_ITEM_LEAD_MINUTES,
+  makeCalendarNotificationKey,
+  makeCalendarOccurrenceKey,
+  normalizeTimedItemNotification,
+  type CalendarNotificationsMap,
+  type TimedItemNotification,
+} from '@antigravity-space/shared';
+import {
+  formatLocalDate,
+  formatLocalHHmm,
+  isValidLocalTime,
+  type BlockConflict,
+  type CalendarEventItem,
+  type SpaceRangeDay,
+  type TimeBlock,
 } from '@daily-space/core/browser';
-import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
+import type {
+  CalendarEventCreatePayload,
+  CalendarEventUpdatePayload,
+} from '../../hooks/useCompanion.js';
 import { useI18n, type UiLanguage } from '../../i18n/index.js';
 import {
   MONDAY_WEEKDAY_HEADERS_EN,
@@ -24,8 +38,14 @@ import {
   CalendarIcon,
   ExternalLinkIcon,
   MapPinIcon,
+  PlusIcon,
   RefreshIcon,
+  TrashIcon,
 } from './Icons';
+import {
+  InlineLeadPills,
+  TimedNotificationPicker,
+} from './NotificationTimingPicker.js';
 
 export interface CalendarCardProps {
   readonly date?: string;
@@ -38,12 +58,58 @@ export interface CalendarCardProps {
   readonly daysByDate?: Readonly<Record<string, SpaceRangeDay>>;
   readonly canSendMessage: boolean;
   readonly mutedReminderKeys?: readonly string[];
+  readonly calendarNotifications?: Readonly<CalendarNotificationsMap>;
   readonly onSelectDate?: (date: string) => void;
   readonly onLoadRange?: (startDate: string, endDate: string) => void;
   readonly onSetReminderMuted?: (occurrenceKey: string, muted: boolean) => void;
+  readonly onSetCalendarNotification?: (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ) => void;
+  readonly onCreateCalendarEvent?: (input: CalendarEventCreatePayload) => void;
+  readonly onUpdateCalendarEvent?: (input: CalendarEventUpdatePayload) => void;
+  readonly onDeleteCalendarEvent?: (eventId: string, date: string, startIso: string) => void;
   readonly onOpenLink: (url: string) => Promise<void>;
   readonly onSyncCalendar: (date?: string) => void;
   readonly onSyncCalendarRange?: (startDate: string, endDate: string) => void;
+}
+
+type CalendarFormMode =
+  | { readonly kind: 'closed' }
+  | { readonly kind: 'add'; readonly initialDate: string }
+  | {
+      readonly kind: 'edit';
+      readonly eventId: string;
+      readonly originalDate: string;
+      readonly originalStartIso: string;
+      readonly originalSummary: string;
+      readonly originalAllDay: boolean;
+      readonly originalStartTime: string;
+      readonly originalEndTime: string;
+      readonly originalLocation: string;
+    };
+
+interface CalendarEventDraft {
+  readonly date: string;
+  readonly summary: string;
+  readonly allDay: boolean;
+  readonly startTime: string;
+  readonly endTime: string;
+  readonly location: string;
+  readonly notification: TimedItemNotification;
+}
+
+function createEmptyEventDraft(targetDate: string): CalendarEventDraft {
+  return {
+    date: targetDate,
+    summary: '',
+    allDay: false,
+    startTime: '09:00',
+    endTime: '10:00',
+    location: '',
+    notification: { leadMinutes: [...DEFAULT_ITEM_LEAD_MINUTES] },
+  };
 }
 
 function formatCalendarLinkLabel(
@@ -127,9 +193,14 @@ export const CalendarCard = memo(function CalendarCard({
   daysByDate,
   canSendMessage,
   mutedReminderKeys,
+  calendarNotifications,
   onSelectDate,
   onLoadRange,
   onSetReminderMuted,
+  onSetCalendarNotification,
+  onCreateCalendarEvent,
+  onUpdateCalendarEvent,
+  onDeleteCalendarEvent,
   onOpenLink,
   onSyncCalendar,
   onSyncCalendarRange,
@@ -138,6 +209,12 @@ export const CalendarCard = memo(function CalendarCard({
   const effectiveDate = date ?? todayDate ?? '';
   const effectiveToday = todayDate ?? effectiveDate;
   const [viewMode, setViewMode] = useState<SpaceViewMode>('day');
+  const [formMode, setFormMode] = useState<CalendarFormMode>({ kind: 'closed' });
+  const [draft, setDraft] = useState<CalendarEventDraft>(() =>
+    createEmptyEventDraft(effectiveDate || effectiveToday),
+  );
+  const [formError, setFormError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const lastRequestedRangeRef = useRef<string | null>(null);
 
   const mutedSet = useMemo<ReadonlySet<string>>(
@@ -238,6 +315,177 @@ export const CalendarCard = memo(function CalendarCard({
     onSyncCalendar(effectiveDate || undefined);
   };
 
+  const closeForm = (): void => {
+    setFormMode({ kind: 'closed' });
+    setFormError(null);
+  };
+
+  const openAddEvent = (targetDate: string = effectiveDate || effectiveToday): void => {
+    setDraft(createEmptyEventDraft(targetDate));
+    setFormMode({ kind: 'add', initialDate: targetDate });
+    setFormError(null);
+    formRef.current?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const openEditEvent = (event: CalendarEventItem, eventDate: string): void => {
+    const notifKey = makeCalendarNotificationKey(event.id, event.startIso);
+    const existingNotif = calendarNotifications?.[notifKey]?.notification;
+    let startTime = '09:00';
+    let endTime = '10:00';
+    let parsedDate = eventDate;
+    if (!event.allDay) {
+      const startMs = Date.parse(event.startIso);
+      const endMs = Date.parse(event.endIso);
+      if (Number.isFinite(startMs)) {
+        const s = new Date(startMs);
+        startTime = formatLocalHHmm(s, timezone);
+        parsedDate = formatLocalDate(s, timezone);
+      }
+      if (Number.isFinite(endMs)) {
+        endTime = formatLocalHHmm(new Date(endMs), timezone);
+      }
+    }
+    const summary = event.summary.trim();
+    const location = event.location.trim();
+    setDraft({
+      date: parsedDate,
+      summary,
+      allDay: event.allDay,
+      startTime,
+      endTime,
+      location,
+      notification: normalizeTimedItemNotification(existingNotif),
+    });
+    setFormMode({
+      kind: 'edit',
+      eventId: event.id,
+      originalDate: eventDate,
+      originalStartIso: event.startIso,
+      originalSummary: summary,
+      originalAllDay: event.allDay,
+      originalStartTime: startTime,
+      originalEndTime: endTime,
+      originalLocation: location,
+    });
+    setFormError(null);
+    formRef.current?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const handleFormSubmit = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    if (formMode.kind === 'closed') return;
+
+    const targetDate = draft.date.trim();
+    const summary = draft.summary.trim();
+    const location = draft.location.trim();
+    const normalizedNotif = normalizeTimedItemNotification(draft.notification);
+
+    if (formMode.kind === 'add') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        setFormError(pick('Choose a valid date (YYYY-MM-DD).', '请选择有效的日期（YYYY-MM-DD）。'));
+        return;
+      }
+      if (summary.length === 0) {
+        setFormError(pick('Enter an event title.', '请输入事件标题。'));
+        return;
+      }
+      if (!draft.allDay) {
+        if (!isValidLocalTime(draft.startTime) || !isValidLocalTime(draft.endTime)) {
+          setFormError(
+            pick('Enter valid start and end times (HH:mm).', '请输入有效的开始和结束时间（HH:mm）。'),
+          );
+          return;
+        }
+        if (draft.startTime >= draft.endTime) {
+          setFormError(pick('End time must be after start time.', '结束时间必须晚于开始时间。'));
+          return;
+        }
+      }
+      onCreateCalendarEvent?.({
+        date: targetDate,
+        summary,
+        allDay: draft.allDay,
+        ...(draft.allDay ? {} : { startTime: draft.startTime, endTime: draft.endTime }),
+        ...(location ? { location } : {}),
+        ...(draft.allDay ? {} : { notification: normalizedNotif }),
+      });
+      closeForm();
+      if (targetDate !== effectiveDate && viewMode === 'day' && onSelectDate) {
+        onSelectDate(targetDate);
+      }
+      return;
+    }
+
+    const gcalFieldsChanged =
+      canSendMessage &&
+      Boolean(onUpdateCalendarEvent) &&
+      (targetDate !== formMode.originalDate ||
+        summary !== formMode.originalSummary ||
+        draft.allDay !== formMode.originalAllDay ||
+        (!draft.allDay &&
+          (draft.startTime !== formMode.originalStartTime ||
+            draft.endTime !== formMode.originalEndTime)) ||
+        location !== formMode.originalLocation);
+
+    if (!gcalFieldsChanged) {
+      if (!formMode.originalAllDay && onSetCalendarNotification) {
+        onSetCalendarNotification(formMode.eventId, formMode.originalStartIso, normalizedNotif);
+      }
+      closeForm();
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      setFormError(pick('Choose a valid date (YYYY-MM-DD).', '请选择有效的日期（YYYY-MM-DD）。'));
+      return;
+    }
+    if (summary.length === 0) {
+      setFormError(pick('Enter an event title.', '请输入事件标题。'));
+      return;
+    }
+    if (!draft.allDay) {
+      if (!isValidLocalTime(draft.startTime) || !isValidLocalTime(draft.endTime)) {
+        setFormError(
+          pick('Enter valid start and end times (HH:mm).', '请输入有效的开始和结束时间（HH:mm）。'),
+        );
+        return;
+      }
+      if (draft.startTime >= draft.endTime) {
+        setFormError(pick('End time must be after start time.', '结束时间必须晚于开始时间。'));
+        return;
+      }
+    }
+
+    onUpdateCalendarEvent?.({
+      eventId: formMode.eventId,
+      originalDate: formMode.originalDate,
+      originalStartIso: formMode.originalStartIso,
+      date: targetDate,
+      summary,
+      allDay: draft.allDay,
+      ...(draft.allDay ? {} : { startTime: draft.startTime, endTime: draft.endTime }),
+      location,
+      notification: draft.allDay ? null : normalizedNotif,
+    });
+    closeForm();
+    if (targetDate !== effectiveDate && viewMode === 'day' && onSelectDate) {
+      onSelectDate(targetDate);
+    }
+  };
+
+  const canEditEventRow = Boolean(onSetCalendarNotification || (canSendMessage && onUpdateCalendarEvent));
+
+  const handleInlineEventNotificationChange = (
+    event: CalendarEventItem,
+    next: TimedItemNotification,
+  ): void => {
+    const normalized = normalizeTimedItemNotification(next);
+    if (formMode.kind === 'edit' && formMode.eventId === event.id) {
+      setDraft((prev) => ({ ...prev, notification: normalized }));
+    }
+    onSetCalendarNotification?.(event.id, event.startIso, normalized);
+  };
+
   const renderEventList = (
     eventDate: string,
     dayEvents: readonly CalendarEventItem[],
@@ -260,6 +508,8 @@ export const CalendarCard = memo(function CalendarCard({
               ? makeCalendarOccurrenceKey(eventDate, event.id, event.startIso)
               : null;
           const isMuted = occKey ? mutedSet.has(occKey) : false;
+          const notifKey = makeCalendarNotificationKey(event.id, event.startIso);
+          const eventNotif = calendarNotifications?.[notifKey]?.notification;
 
           return (
             <li
@@ -282,6 +532,19 @@ export const CalendarCard = memo(function CalendarCard({
                     <MapPinIcon size={12} />
                     <span>{location}</span>
                   </span>
+                )}
+                {!event.allDay && onSetCalendarNotification && (
+                  <div className="ds-cal-leads-row">
+                    <InlineLeadPills
+                      value={eventNotif}
+                      onChange={(next) => handleInlineEventNotificationChange(event, next)}
+                      dimmed={isMuted}
+                      ariaLabel={pick(
+                        `Notification timings for ${summary}`,
+                        `「${summary}」的提醒时机`,
+                      )}
+                    />
+                  </div>
                 )}
                 {warnings.map((warning, index) => (
                   <span key={`${index}-${warning}`} className="ds-conflict-badge" role="status">
@@ -320,6 +583,27 @@ export const CalendarCard = memo(function CalendarCard({
                     )}
                   </button>
                 )}
+                {canEditEventRow && (!event.allDay || (canSendMessage && onUpdateCalendarEvent)) && (
+                  <button
+                    type="button"
+                    className="ds-btn ds-btn--ghost ds-btn--xs"
+                    onClick={() => openEditEvent(event, eventDate)}
+                    aria-label={pick(`Edit ${summary}`, `编辑 ${summary}`)}
+                  >
+                    {t('common.edit')}
+                  </button>
+                )}
+                {canSendMessage && onDeleteCalendarEvent && (
+                  <button
+                    type="button"
+                    className="ds-icon-btn ds-icon-btn--danger ds-icon-btn--sm"
+                    onClick={() => onDeleteCalendarEvent(event.id, eventDate, event.startIso)}
+                    aria-label={pick(`Delete ${summary}`, `删除 ${summary}`)}
+                    title={pick(`Delete ${summary}`, `删除 ${summary}`)}
+                  >
+                    <TrashIcon size={14} />
+                  </button>
+                )}
                 {linkLabel && (
                   <button
                     type="button"
@@ -351,6 +635,21 @@ export const CalendarCard = memo(function CalendarCard({
         </div>
         <div className="ds-card-actions">
           <span className="ds-cal-sync">{syncLabel}</span>
+          {canSendMessage && onCreateCalendarEvent && (
+            <button
+              type="button"
+              className={
+                formMode.kind === 'add'
+                  ? 'ds-btn ds-btn--secondary ds-btn--xs is-active'
+                  : 'ds-btn ds-btn--secondary ds-btn--xs'
+              }
+              aria-expanded={formMode.kind === 'add'}
+              onClick={() => (formMode.kind === 'add' ? closeForm() : openAddEvent())}
+            >
+              <PlusIcon size={12} />
+              <span>{pick('Add event', '添加事件')}</span>
+            </button>
+          )}
           {canSendMessage && (
             <button
               type="button"
@@ -375,6 +674,138 @@ export const CalendarCard = memo(function CalendarCard({
           onChangeViewMode={setViewMode}
           ariaPrefix={pick('Calendar', '日历')}
         />
+      )}
+
+      {formMode.kind !== 'closed' && (
+        <form ref={formRef} className="ds-inline-form" noValidate onSubmit={handleFormSubmit}>
+          {(formMode.kind === 'add' || (canSendMessage && Boolean(onUpdateCalendarEvent))) && (
+            <>
+              <div className="ds-form-row">
+                <div className="ds-field ds-field--grow">
+                  <label htmlFor="ds-cal-date" className="ds-label">
+                    {pick('Date', '日期')}
+                  </label>
+                  <input
+                    id="ds-cal-date"
+                    type="date"
+                    className="ds-input ds-tabular"
+                    value={draft.date}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, date: e.target.value }))}
+                  />
+                </div>
+                {!draft.allDay && (
+                  <>
+                    <div className="ds-field ds-field--grow">
+                      <label htmlFor="ds-cal-start" className="ds-label">
+                        {pick('Start time', '开始时间')}
+                      </label>
+                      <input
+                        id="ds-cal-start"
+                        type="time"
+                        className="ds-input ds-tabular"
+                        value={draft.startTime}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, startTime: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div className="ds-field ds-field--grow">
+                      <label htmlFor="ds-cal-end" className="ds-label">
+                        {pick('End time', '结束时间')}
+                      </label>
+                      <input
+                        id="ds-cal-end"
+                        type="time"
+                        className="ds-input ds-tabular"
+                        value={draft.endTime}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, endTime: e.target.value }))
+                        }
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="ds-form-row">
+                <div className="ds-field ds-field--grow">
+                  <label htmlFor="ds-cal-summary" className="ds-label">
+                    {pick('Event title', '事件标题')}
+                  </label>
+                  <input
+                    id="ds-cal-summary"
+                    type="text"
+                    className="ds-input"
+                    value={draft.summary}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, summary: e.target.value }))}
+                    placeholder={pick('Team sync or appointment', '会议或重要日程')}
+                    maxLength={300}
+                    autoFocus
+                  />
+                </div>
+                <div className="ds-field ds-field--grow">
+                  <label htmlFor="ds-cal-location" className="ds-label">
+                    {pick('Location (optional)', '地点（可选）')}
+                  </label>
+                  <input
+                    id="ds-cal-location"
+                    type="text"
+                    className="ds-input"
+                    value={draft.location}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
+                    placeholder={pick('Room, address, or link', '会议室、地址或链接')}
+                    maxLength={500}
+                  />
+                </div>
+              </div>
+
+              <label className="ds-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.allDay}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, allDay: e.target.checked }))}
+                />
+                <span>{pick('All-day event', '全天事件')}</span>
+              </label>
+            </>
+          )}
+
+          {formMode.kind === 'edit' && !(canSendMessage && onUpdateCalendarEvent) && (
+            <div className="ds-field">
+              <span className="ds-label">{formMode.originalSummary || pick('(No title)', '（无标题）')}</span>
+            </div>
+          )}
+
+          {!draft.allDay && (
+            <div className="ds-field">
+              <span className="ds-label">{t('notif.title')}</span>
+              <TimedNotificationPicker
+                value={draft.notification}
+                onChange={(notification) => setDraft((prev) => ({ ...prev, notification }))}
+                ariaLabel={pick('Calendar event notifications', '日历事件提醒时机')}
+              />
+            </div>
+          )}
+
+          {formError && (
+            <p className="ds-inline-error" role="alert">
+              {formError}
+            </p>
+          )}
+
+          <div className="ds-form-foot">
+            <button
+              type="button"
+              className="ds-btn ds-btn--ghost ds-btn--sm"
+              onClick={closeForm}
+            >
+              {t('common.cancel')}
+            </button>
+            <button type="submit" className="ds-btn ds-btn--primary ds-btn--sm">
+              {t('common.save')}
+            </button>
+          </div>
+        </form>
       )}
 
       {viewMode === 'day' &&
@@ -450,6 +881,17 @@ export const CalendarCard = memo(function CalendarCard({
                         ? pick('1 event', '1 项')
                         : pick(`${dayData.events.length} events`, `${dayData.events.length} 项`)}
                     </span>
+                    {canSendMessage && onCreateCalendarEvent && (
+                      <button
+                        type="button"
+                        className="ds-btn ds-btn--ghost ds-btn--xs"
+                        onClick={() => openAddEvent(dayDate)}
+                        aria-label={pick(`Add event for ${dayDate}`, `在 ${dayDate} 添加事件`)}
+                      >
+                        <PlusIcon size={11} />
+                        <span>{pick('Add', '添加')}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
                 {dayData.events.length > 0 ? (
@@ -562,6 +1004,16 @@ export const CalendarCard = memo(function CalendarCard({
                 >
                   {pick('Open day view', '进入日视图')}
                 </button>
+                {canSendMessage && onCreateCalendarEvent && (
+                  <button
+                    type="button"
+                    className="ds-btn ds-btn--secondary ds-btn--xs"
+                    onClick={() => openAddEvent(effectiveDate)}
+                  >
+                    <PlusIcon size={11} />
+                    <span>{pick('Add event', '添加事件')}</span>
+                  </button>
+                )}
                 {canSendMessage && (
                   <button
                     type="button"

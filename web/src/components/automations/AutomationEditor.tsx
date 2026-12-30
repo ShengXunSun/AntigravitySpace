@@ -4,8 +4,10 @@ import {
   buildSidecarJson,
   cadenceToCron,
   cronToCadence,
+  normalizeAutomationNotification,
   type AutomationCadence,
   type AutomationJob,
+  type AutomationNotification,
   type AutomationRunner,
   type AutomationTemplate,
   type CadenceKind,
@@ -13,6 +15,7 @@ import {
 } from '@antigravity-space/shared';
 import { useI18n } from '../../i18n/index.js';
 import { CheckIcon, ClockIcon } from '../space/Icons.js';
+import { AutomationNotificationPicker } from '../space/NotificationTimingPicker.js';
 import {
   COMMON_TIMEZONES,
   copyTextToClipboard,
@@ -33,6 +36,7 @@ export interface AutomationFormValues {
   readonly reuseConversation: boolean;
   readonly model: string;
   readonly announceAudio: boolean;
+  readonly notification: AutomationNotification;
 }
 
 export interface AutomationEditorProps {
@@ -98,6 +102,7 @@ function buildInitial(
   fallbackTz: string,
 ): AutomationFormValues {
   if (mode === 'settings' && job) {
+    const notification = normalizeAutomationNotification(job.notification, job.announceAudio);
     return {
       name: job.name,
       description: job.description,
@@ -107,7 +112,8 @@ function buildInitial(
       timezone: job.timezone,
       reuseConversation: job.reuseConversation,
       model: job.model,
-      announceAudio: job.announceAudio,
+      announceAudio: notification.speakInCharacter ?? job.announceAudio,
+      notification,
     };
   }
   if (template) {
@@ -121,6 +127,7 @@ function buildInitial(
       reuseConversation: template.reuseConversation,
       model: '',
       announceAudio: true,
+      notification: { notifyOnFinish: true, preRunLeadMinutes: [] },
     };
   }
   return {
@@ -133,6 +140,7 @@ function buildInitial(
     reuseConversation: false,
     model: '',
     announceAudio: true,
+    notification: { notifyOnFinish: true, preRunLeadMinutes: [] },
   };
 }
 
@@ -161,7 +169,7 @@ export function AutomationEditor({
   const [customTzMode, setCustomTzMode] = useState(false);
   const [reuseConversation, setReuseConversation] = useState(seed.reuseConversation);
   const [model, setModel] = useState(seed.model);
-  const [announceAudio, setAnnounceAudio] = useState(seed.announceAudio);
+  const [notification, setNotification] = useState<AutomationNotification>(seed.notification);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
     initialTemplate?.id ?? null,
   );
@@ -194,7 +202,7 @@ export function AutomationEditor({
     setCustomTzMode(false);
     setReuseConversation(seed.reuseConversation);
     setModel(seed.model);
-    setAnnounceAudio(seed.announceAudio);
+    setNotification(seed.notification);
     setSelectedTemplateId(initialTemplate?.id ?? null);
     setSavedNotice(false);
   }, [
@@ -210,7 +218,7 @@ export function AutomationEditor({
     seed.timezone,
     seed.reuseConversation,
     seed.model,
-    seed.announceAudio,
+    seed.notification,
   ]);
 
   const cron = useMemo(() => cadenceToCron(cadence), [cadence]);
@@ -284,7 +292,7 @@ export function AutomationEditor({
     setPrompt(tpl.prompt);
     setCadence(cronToCadence(tpl.cron));
     setReuseConversation(tpl.reuseConversation);
-    setAnnounceAudio(true);
+    setNotification({ notifyOnFinish: true, preRunLeadMinutes: [] });
   };
 
   const setKind = (kind: CadenceKind) => {
@@ -319,6 +327,7 @@ export function AutomationEditor({
     setCadence((prev) => ({ ...prev, hour, minute }));
   };
 
+  const normalizedNotif = normalizeAutomationNotification(notification);
   const currentValues: AutomationFormValues = {
     name: name.trim(),
     description: description.trim(),
@@ -328,8 +337,19 @@ export function AutomationEditor({
     timezone: timezone.trim(),
     reuseConversation: runner === 'gemini' ? reuseConversation : false,
     model: model.trim(),
-    announceAudio,
+    announceAudio: normalizedNotif.speakInCharacter ?? true,
+    notification: normalizedNotif,
   };
+
+  const savedNotif = job
+    ? normalizeAutomationNotification(job.notification, job.announceAudio)
+    : null;
+  const notifChanged =
+    savedNotif !== null &&
+    (normalizedNotif.notifyOnFinish !== savedNotif.notifyOnFinish ||
+      normalizedNotif.windowsPopup !== savedNotif.windowsPopup ||
+      normalizedNotif.speakInCharacter !== savedNotif.speakInCharacter ||
+      normalizedNotif.preRunLeadMinutes.join(',') !== savedNotif.preRunLeadMinutes.join(','));
 
   const isDirty =
     mode === 'create' ||
@@ -341,7 +361,7 @@ export function AutomationEditor({
         currentValues.timezone !== job.timezone ||
         (runner === 'gemini' && currentValues.reuseConversation !== job.reuseConversation) ||
         currentValues.model !== job.model ||
-        currentValues.announceAudio !== job.announceAudio));
+        notifChanged));
 
   const isValid =
     currentValues.name.length > 0 &&
@@ -369,7 +389,7 @@ export function AutomationEditor({
     setCustomTzMode(false);
     setReuseConversation(job.reuseConversation);
     setModel(job.model);
-    setAnnounceAudio(job.announceAudio);
+    setNotification(normalizeAutomationNotification(job.notification, job.announceAudio));
   };
 
   const handleCopySidecar = async () => {
@@ -801,39 +821,14 @@ export function AutomationEditor({
             </select>
           </label>
 
-          <div className="auto-switch-row">
-            <div className="auto-switch-copy">
-              <span className="auto-switch-title">
-                {runner === 'character'
-                  ? pick('Speak full reply in Japanese via TTS', '使用 TTS 日语语音朗读完整回复')
-                  : pick('Speak short character notice via TTS', '使用 TTS 播报简短角色提醒')}
-              </span>
-              <span className="auto-switch-sub">
-                {runner === 'character'
-                  ? pick(
-                      'Reads the entire character dialogue output aloud when each run finishes.',
-                      '每次运行完成后，自动朗读角色的全部对话内容。',
-                    )
-                  : pick(
-                      'Plays a brief in-character reminder to check the result instead of reading the full output.',
-                      '仅播放简短的角色提醒提示你查看结果，不朗读完整输出。',
-                    )}
-              </span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={announceAudio}
-              aria-label={
-                runner === 'character'
-                  ? pick('Speak full reply in Japanese via TTS', '使用 TTS 日语语音朗读完整回复')
-                  : pick('Speak short character notice via TTS', '使用 TTS 播报简短角色提醒')
-              }
-              className={`auto-switch ${announceAudio ? 'is-on' : ''}`}
-              onClick={() => setAnnounceAudio((prev) => !prev)}
-            >
-              <span className="auto-switch-thumb" />
-            </button>
+          <div className="auto-field">
+            <span className="auto-field-label">{t('notif.title')}</span>
+            <AutomationNotificationPicker
+              runner={runner}
+              value={normalizedNotif}
+              onChange={setNotification}
+              ariaLabel={pick('Automation notifications', '自动化通知设置')}
+            />
           </div>
         </section>
 

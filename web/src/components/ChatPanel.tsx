@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
-import type { TurnPhase } from '@antigravity-space/shared';
+import type { ChatImageAttachment, TurnPhase } from '@antigravity-space/shared';
 import { mergeDictatedText } from '../audio/voiceDictation.js';
 import type { ChatMessage } from '../hooks/useCompanion.js';
 import { useVoiceDictation } from '../hooks/useVoiceDictation.js';
 import { useI18n } from '../i18n/index.js';
+import { toWireChatImages } from '../utils/chatImages.js';
+import {
+  AttachImageButton,
+  ChatImageThumbnails,
+  StagedImageStrip,
+  useStagedChatImages,
+} from './space/ChatImageAttachments.js';
 import { XIcon } from './space/Icons.js';
 import { VoiceDictateControl } from './space/VoiceDictateControl.js';
 
@@ -14,7 +21,7 @@ export interface ChatPanelProps {
   readonly phase: TurnPhase;
   readonly glassOpacity: number;
   readonly open: boolean;
-  onSend(text: string): void;
+  onSend(text: string, images?: readonly ChatImageAttachment[]): void;
   onStop(): void;
 }
 
@@ -71,14 +78,15 @@ export function ChatTranscript({
                 {pick(`Automation: ${m.label}`, `自动化：${m.label}`)}
               </div>
             )}
+            {m.images && m.images.length > 0 && <ChatImageThumbnails images={m.images} />}
             {m.html !== null ? (
               <div
                 className="msg-markdown"
                 dangerouslySetInnerHTML={{ __html: m.html }}
               />
-            ) : (
+            ) : m.text ? (
               <p className="msg-plain">{m.text}</p>
-            )}
+            ) : null}
           </article>
         ))
       )}
@@ -99,7 +107,7 @@ export function ComposerBar({
   readonly glassOpacity: number;
   readonly shortcutEnabled?: boolean;
   readonly recentContext?: string;
-  onSend(text: string): void;
+  onSend(text: string, images?: readonly ChatImageAttachment[]): void;
   onStop(): void;
 }) {
   const { lang, t, pick } = useI18n();
@@ -108,6 +116,10 @@ export function ComposerBar({
   const draftRef = useRef('');
   draftRef.current = draft;
   const busy = phase === 'thinking' || phase === 'speaking';
+  const imageStage = useStagedChatImages({
+    globalPasteEnabled: shortcutEnabled,
+    focusRef: textareaRef,
+  });
 
   const dictation = useVoiceDictation({
     channel: 'gemini',
@@ -144,16 +156,25 @@ export function ComposerBar({
 
   const submit = () => {
     const clean = draft.trim();
-    if (clean.length === 0) return;
+    const hasImages = imageStage.stagedImages.length > 0;
+    if (clean.length === 0 && !hasImages) return;
     if (dictation.status !== 'idle') {
       dictation.cancel();
     }
-    onSend(clean);
+    const wireImages = hasImages ? toWireChatImages(imageStage.stagedImages) : undefined;
+    onSend(clean, wireImages);
     setDraft('');
+    imageStage.clearImages();
   };
 
   return (
-    <div className="composer-wrap">
+    <div
+      className={imageStage.dragOver ? 'composer-wrap is-image-drag-over' : 'composer-wrap'}
+      data-chat-image-drop="true"
+      onDragOver={imageStage.handleDragOver}
+      onDragLeave={imageStage.handleDragLeave}
+      onDrop={imageStage.handleDrop}
+    >
       {dictation.error && (
         <div className="voice-dictate-error voice-dictate-error--composer" role="alert">
           <span>{dictation.error}</span>
@@ -167,6 +188,13 @@ export function ComposerBar({
           </button>
         </div>
       )}
+      <StagedImageStrip
+        variant="composer"
+        images={imageStage.stagedImages}
+        error={imageStage.error}
+        onRemove={imageStage.removeImage}
+        onDismissError={imageStage.dismissError}
+      />
       <div
         className="composer-bar"
         style={{
@@ -184,17 +212,24 @@ export function ComposerBar({
               : dictation.status === 'transcribing'
                 ? pick('Organizing your voice text...', '正在整理语音文本...')
                 : pick(
-                    'Message Gemini (silent, no voice output)...',
-                    '向 Gemini 发送消息（静默，无语音输出）...',
+                    'Message Gemini (Ctrl+V images)...',
+                    '向 Gemini 发消息（可 Ctrl+V 贴图）...',
                   )
           }
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={imageStage.handlePaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               submit();
             }
           }}
+        />
+        <AttachImageButton
+          variant="composer"
+          disabled={dictation.status !== 'idle'}
+          count={imageStage.stagedImages.length}
+          onFilesSelected={(files) => void imageStage.addFiles(files)}
         />
         <VoiceDictateControl
           status={dictation.status}
@@ -213,7 +248,10 @@ export function ComposerBar({
           type="button"
           className="btn-send"
           onClick={submit}
-          disabled={draft.trim().length === 0 || dictation.status !== 'idle'}
+          disabled={
+            (draft.trim().length === 0 && imageStage.stagedImages.length === 0) ||
+            dictation.status !== 'idle'
+          }
         >
           {t('common.send')}
         </button>

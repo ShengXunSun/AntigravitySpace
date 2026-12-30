@@ -14,11 +14,13 @@ import {
 } from '@daily-space/core';
 import {
   ClientCommandSchema,
+  formatClockDurationShort,
   getIdolByCardId,
   getIdolById,
   getIdolVoiceBase,
   makeAutomationOccurrenceKey,
   makeCalendarOccurrenceKey,
+  resolveAutomationNotification,
   splitSpokenChunks,
   type AutomationJob,
   type CliPluginSummary,
@@ -29,8 +31,14 @@ import {
   type ScheduleReactionAction,
   type ServerEvent,
   type SessionSummary,
+  type TimedItemNotification,
 } from '@antigravity-space/shared';
-import { AcpClient, type AcpSpawner, type DetectedScheduleCall } from '../acp/client.js';
+import {
+  AcpClient,
+  type AcpImageAttachment,
+  type AcpSpawner,
+  type DetectedScheduleCall,
+} from '../acp/client.js';
 import { CompanionSessionStore } from '../acp/companionSessions.js';
 import { ModelPrefsStore } from '../acp/modelPrefsStore.js';
 import { PermissionsStore } from '../acp/permissionsStore.js';
@@ -38,7 +46,10 @@ import { DEFAULT_COMPANION_PROMPT, GEMINI_SYSTEM_PROMPT } from '../acp/prompts.j
 import { CompanionService } from '../companion/companionService.js';
 import {
   buildAutomationNoticeSpeech,
+  buildTemplateClockSpeech,
   buildTemplateReminderSpeech,
+  generateClockSpeech,
+  generateClockStartSpeech,
   generateReminderSpeech,
   getSpeechCacheKey,
   type ReminderSpeechResult,
@@ -86,6 +97,10 @@ import {
   createWorkspaceMcpHandler,
 } from '../mcp/workspaceMcp.js';
 import {
+  ClockTimerService,
+  type DueClockReminder,
+} from '../scheduler/clockTimerService.js';
+import {
   LoopRunner,
   previewCronRuns,
   type AutomationRunFinishedEvent,
@@ -106,6 +121,38 @@ import { GoogleWorkspaceApis } from '../workspace/googleApis.js';
 import { GoogleWorkspaceAuth } from '../workspace/googleAuth.js';
 import type { SecretBox } from '../workspace/secretBox.js';
 import { buildCorsHeaders, isAllowedOrigin } from './originGuard.js';
+
+export function buildRfc3339InTimezone(dateStr: string, hhmm: string, timezone: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = hhmm.split(':').map(Number);
+  const approxUtcMs = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0, 0);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const wallMsAt = (utcMs: number): number => {
+    const parts = fmt.formatToParts(new Date(utcMs));
+    const read = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((p) => p.type === type)?.value ?? 0);
+    const rawHour = read('hour');
+    const hour = rawHour === 24 ? 0 : rawHour;
+    return Date.UTC(read('year'), read('month') - 1, read('day'), hour, read('minute'), read('second'));
+  };
+  let offsetMin = Math.round((wallMsAt(approxUtcMs) - approxUtcMs) / 60_000);
+  const refinedUtcMs = approxUtcMs - offsetMin * 60_000;
+  offsetMin = Math.round((wallMsAt(refinedUtcMs) - refinedUtcMs) / 60_000);
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const offH = String(Math.floor(abs / 60)).padStart(2, '0');
+  const offM = String(abs % 60).padStart(2, '0');
+  return `${dateStr}T${hhmm}:00${sign}${offH}:${offM}`;
+}
 
 export interface ReminderNotifyPayload {
   readonly key: string;
@@ -235,6 +282,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   let onAutomationSessionCreated: ((sessionId: string) => void) | undefined;
   let onAutomationSessionClosed: ((sessionId: string) => void) | undefined;
 
+  let scheduleReminderReschedule: () => void = () => undefined;
+
   const loops = new LoopRunner({
     dataDir: options.dataDir,
     executePrompt: (promptText, promptOpts) => {
@@ -258,6 +307,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
     onRemoved: (job) => {
       onAutomationRemoved?.(job);
+    },
+    onChanged: () => {
+      scheduleReminderReschedule();
     },
   });
 
@@ -288,6 +340,19 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     .services.some((s) => s.id === 'gcalendar' && s.connected);
   const workspaceApis = new GoogleWorkspaceApis(workspaceAuth);
 
+  const reminderSettingsStore = new ReminderSettingsStore(options.dataDir);
+  let broadcastReminderState: () => void = () => undefined;
+
+  const applyCalendarNotification = (
+    eventId: string,
+    startIso: string,
+    notification: TimedItemNotification | null,
+  ): void => {
+    reminderSettingsStore.setCalendarNotification(eventId, startIso, notification);
+    scheduleReminderReschedule();
+    broadcastReminderState();
+  };
+
   const mcpToken = randomBytes(24).toString('hex');
   const handleLoopsMcp = createLoopsMcpHandler({
     loops,
@@ -302,9 +367,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     onCalendarMutated: () => {
       scheduleCalendarSync(1_500);
     },
+    onSetCalendarNotification: (eventId, startIso, notification) => {
+      applyCalendarNotification(eventId, startIso, notification);
+    },
   });
-
-  let scheduleReminderReschedule: () => void = () => undefined;
 
   const spaceService = new SpaceService({
     dataDir: options.dataDir,
@@ -330,10 +396,26 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   });
   await spaceService.init();
 
+  let dispatchClockReminder: (due: DueClockReminder) => Promise<void> = async () => undefined;
+  const clockService = new ClockTimerService({
+    onChange: (clock) => {
+      broadcast({ kind: 'clock_state', clock });
+    },
+    onCheckpointFired: (due) => {
+      void dispatchClockReminder(due).catch((err: unknown) => {
+        logEvent('warn', 'clock_reminder_dispatch_failed', { error: String(err) });
+      });
+    },
+  });
+
   const handleSpaceMcp = createSpaceMcpHandler({
     space: spaceService,
+    clock: clockService,
     authToken: mcpToken,
     version: '2.0.0',
+    onSetCalendarNotification: (eventId, startIso, notification) => {
+      applyCalendarNotification(eventId, startIso, notification);
+    },
   });
 
   const ttsStore = new TtsConfigStore(options.dataDir, options.secretBox, {
@@ -373,7 +455,6 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   });
   const handleGakumasRoute = createGakumasRoutesHandler(gakumasCache);
 
-  const reminderSettingsStore = new ReminderSettingsStore(options.dataDir);
   let closed = false;
   let dispatchReminder: (params: {
     readonly title: string;
@@ -387,11 +468,19 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     store: spaceService.store,
     logDir: join(options.dataDir, 'reminders'),
     getSettings: () => reminderSettingsStore.get(),
+    getCalendarNotifications: () => reminderSettingsStore.getCalendarNotifications(),
+    getAutomations: () => loops.getAll(),
+    onPruneCalendarNotifications: (cutoffMs) => {
+      if (reminderSettingsStore.pruneCalendarNotificationsOlderThan(cutoffMs) > 0) {
+        broadcastReminderState();
+      }
+    },
     onMutedChange: (mutedKeys) => {
       broadcast({
         kind: 'space_reminder_state',
         settings: reminderSettingsStore.get(),
         mutedKeys,
+        calendarNotifications: reminderSettingsStore.getCalendarNotifications(),
       });
     },
     onPrefetch: (reminder) => {
@@ -404,6 +493,14 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     },
   });
   await reminderRunner.init();
+  broadcastReminderState = () => {
+    broadcast({
+      kind: 'space_reminder_state',
+      settings: reminderSettingsStore.get(),
+      mutedKeys: reminderRunner.getMutedKeys(),
+      calendarNotifications: reminderSettingsStore.getCalendarNotifications(),
+    });
+  };
   scheduleReminderReschedule = () => {
     if (!closed && !options.acpSpawner) {
       void reminderRunner.reschedule({ forceReload: true }).catch((err: unknown) => {
@@ -447,8 +544,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       const now = new Date();
       const today = formatLocalDate(now, tz);
       const nowMin = parseTimeToMinutes(formatLocalHHmm(now, tz));
-      const maxLead = settings.leadMinutes.length > 0 ? Math.max(...settings.leadMinutes) : 0;
-      if (nowMin + Math.max(maxLead, 60) >= 24 * 60) {
+      if (nowMin + 120 >= 24 * 60) {
         const tomorrow = shiftLocalDate(today, 1);
         await spaceService.syncCalendarFromGoogle(tomorrow, { emit: false }).catch(() => undefined);
       }
@@ -1177,6 +1273,93 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     scheduleReactionTimer.unref?.();
   };
 
+  const scheduleClockStartReaction = (mode: 'countdown' | 'stopwatch'): void => {
+    if (closed) return;
+    const settings = reminderSettingsStore.get();
+    if (!settings.enabled || !settings.clockEnabled) return;
+
+    const seq = ++scheduleReactionSeq;
+    clearScheduleReactionTimer();
+
+    const runReaction = async (): Promise<void> => {
+      scheduleReactionTimer = null;
+      if (closed || seq !== scheduleReactionSeq) return;
+      const latestSettings = reminderSettingsStore.get();
+      if (!latestSettings.enabled || !latestSettings.clockEnabled) return;
+
+      const snap = clockService.getSnapshot();
+      const target = mode === 'countdown' ? snap.countdown : snap.stopwatch;
+      if (target.status !== 'running') return;
+
+      const compSnap = companionService.getSnapshot();
+      const card = compSnap.card;
+      const ttsCfg = ttsStore.getPublicConfig();
+      const voiceBase = getIdolVoiceBase(card);
+      const effectiveSpeak = target.speakInCharacter ?? latestSettings.speakInCharacter;
+      const subtitleLanguage = compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en';
+      const model = companionClient.getModelConfig().model || compSnap.config.model || undefined;
+      const reminderSecs = target.reminders.filter((r) => r.enabled).map((r) => r.atSec);
+
+      const liveClient =
+        latestSettings.speechMode === 'llm'
+          ? options.companionAcpSpawner
+            ? companionClient
+            : pickReactionClient()
+          : null;
+
+      const result = await generateClockStartSpeech({
+        mode,
+        ...(mode === 'countdown' ? { durationSec: snap.countdown.durationSec } : {}),
+        label: target.label,
+        reminderSecs,
+        card,
+        speechMode: latestSettings.speechMode,
+        subtitleLanguage,
+        model,
+        client: liveClient,
+        onSessionCreated: trackBackgroundSession,
+        onSessionClosed: cleanupReminderSession,
+        maxQueueWaitMs: 2_000,
+      });
+
+      if (closed || seq !== scheduleReactionSeq) return;
+      companionClient.recordExternalCue(result.cue);
+
+      const willSpeak = Boolean(
+        effectiveSpeak &&
+          result.spokenText.trim().length > 0 &&
+          ttsCfg.provider !== 'off' &&
+          ttsCfg.voice.trim().length > 0 &&
+          voiceBase !== null,
+      );
+
+      const spokenChunks = splitSpokenChunks(result.spokenText);
+      broadcast({
+        kind: 'companion_reaction',
+        id: `clock-start:${mode}:${Date.now()}:${seq}`,
+        source: 'clock_start',
+        action: mode === 'countdown' ? 'clock_countdown_start' : 'clock_stopwatch_start',
+        ...(target.label.trim() ? { clockLabel: target.label.trim() } : {}),
+        spokenText: result.spokenText,
+        ...(spokenChunks.length > 0 ? { spokenChunks: [...spokenChunks] } : {}),
+        subtitle: result.subtitle,
+        ...(result.styleCaption ? { styleCaption: result.styleCaption } : {}),
+        mood: result.mood,
+        cue: result.cue,
+        willSpeak,
+        createdAt: new Date().toISOString(),
+      });
+    };
+
+    const delayMs = Math.max(0, SCHEDULE_REACTION_DEBOUNCE_MS);
+    scheduleReactionTimer = setTimeout(() => {
+      void runReaction().catch((err: unknown) => {
+        logEvent('warn', 'clock_start_reaction_failed', { error: String(err) });
+      });
+    }, delayMs);
+    scheduleReactionTimer.unref?.();
+  };
+
   const resolveOrStartSpeech = (
     reminder: DueReminder,
     settings: ReminderSettings,
@@ -1189,10 +1372,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     const card = compSnap.card;
     const subtitleLanguage = compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en';
     const model = compSnap.config.model;
+    const speechMode = reminder.speechMode ?? settings.speechMode;
     const cacheKey = getSpeechCacheKey({
       reminderKey: reminder.key,
       cardId: card.id,
-      speechMode: settings.speechMode,
+      speechMode,
       subtitleLanguage,
       model,
     });
@@ -1200,7 +1384,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     if (cached) {
       return { immediate: cached, promise: null };
     }
-    if (settings.speechMode !== 'llm') {
+    if (speechMode !== 'llm') {
       return {
         immediate: buildTemplateReminderSpeech(reminder, card, subtitleLanguage),
         promise: null,
@@ -1245,7 +1429,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   prefetchReminderSpeech = (reminder: DueReminder): void => {
     if (closed || isReminderDismissedOrMuted(reminder.key, reminder.occurrenceKey)) return;
     const settings = reminderSettingsStore.get();
-    if (!settings.enabled || settings.speechMode !== 'llm') return;
+    if (!settings.enabled || (reminder.speechMode ?? settings.speechMode) !== 'llm') return;
     const compSnap = companionService.getSnapshot();
     const { promise } = resolveOrStartSpeech(reminder, settings, compSnap, 'prefetch');
     if (promise) {
@@ -1256,9 +1440,15 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
   dispatchAutomationNotification = (outcome) => {
     if (closed) return;
     const settings = reminderSettingsStore.get();
-    if (!settings.enabled || !settings.automationsEnabled) return;
     const occurrenceKey = makeAutomationOccurrenceKey(outcome.jobId);
-    if (reminderRunner.getMutedKeys().includes(occurrenceKey)) return;
+    const isMuted = reminderRunner.getMutedKeys().includes(occurrenceKey);
+    const eff = resolveAutomationNotification({
+      settings,
+      notification: outcome.notification,
+      legacyAnnounceAudio: outcome.announceAudio,
+      muted: isMuted,
+    });
+    if (!eff.finishActive) return;
 
     const key = `${occurrenceKey}:${outcome.ranAt}`;
     const isErr = outcome.status === 'error';
@@ -1277,7 +1467,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     const characterName = roster?.shortName ?? card.name;
     const ttsCfg = ttsStore.getPublicConfig();
     const voiceBase = getIdolVoiceBase(card);
-    const wantsVoice = Boolean(settings.speakInCharacter && outcome.announceAudio);
+    const wantsVoice = eff.speakInCharacter;
 
     let speech: {
       readonly spokenText: string;
@@ -1351,7 +1541,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       speechPending: false,
     });
 
-    if (settings.windowsPopup) {
+    if (eff.windowsPopup) {
       options.onReminderNotify?.({
         key,
         occurrenceKey,
@@ -1383,8 +1573,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     const characterName = roster?.shortName ?? card.name;
     const ttsCfg = ttsStore.getPublicConfig();
     const voiceBase = getIdolVoiceBase(card);
+    const effectiveSpeak = reminder.speakInCharacter ?? settings.speakInCharacter;
+    const effectivePopup = reminder.windowsPopup ?? settings.windowsPopup;
     const willSpeak = Boolean(
-      settings.speakInCharacter &&
+      effectiveSpeak &&
         ttsCfg.provider !== 'off' &&
         ttsCfg.voice.trim().length > 0 &&
         voiceBase !== null,
@@ -1415,7 +1607,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         isTest,
       });
 
-      if (settings.windowsPopup) {
+      if (effectivePopup) {
         options.onReminderNotify?.({
           key: reminder.key,
           occurrenceKey: reminder.occurrenceKey,
@@ -1448,7 +1640,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       isTest,
     });
 
-    if (settings.windowsPopup) {
+    if (effectivePopup) {
       options.onReminderNotify?.({
         key: reminder.key,
         occurrenceKey: reminder.occurrenceKey,
@@ -1480,6 +1672,197 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
         })
         .catch(() => undefined);
     }
+  };
+
+  dispatchClockReminder = async (due) => {
+    if (closed) return;
+    const settings = reminderSettingsStore.get();
+    if (!settings.enabled || !settings.clockEnabled) return;
+
+    const compSnap = companionService.getSnapshot();
+    const card = compSnap.card;
+    const roster = getIdolById(card.idolId) ?? getIdolByCardId(card.id);
+    const characterName = roster?.shortName ?? card.name;
+    const subtitleLanguage = compSnap.config.subtitleLanguage === 'zh' ? 'zh' : 'en';
+    const model = companionClient.getModelConfig().model || compSnap.config.model || undefined;
+    const ttsCfg = ttsStore.getPublicConfig();
+    const voiceBase = getIdolVoiceBase(card);
+    const effectiveSpeak = due.speakInCharacter ?? settings.speakInCharacter;
+    const effectivePopup = due.windowsPopup ?? settings.windowsPopup;
+    const willSpeak = Boolean(
+      effectiveSpeak &&
+        ttsCfg.provider !== 'off' &&
+        ttsCfg.voice.trim().length > 0 &&
+        voiceBase !== null,
+    );
+
+    const durText = formatClockDurationShort(due.atSec, subtitleLanguage);
+    const labelText = due.label.trim();
+    let title: string;
+    let body: string;
+    if (due.mode === 'countdown' && due.atSec <= 0) {
+      title =
+        subtitleLanguage === 'zh'
+          ? labelText
+            ? `时间到：${labelText}`
+            : '倒计时：时间到'
+          : labelText
+            ? `Time up: ${labelText}`
+            : 'Timer: Time up';
+      body =
+        due.note?.trim() ||
+        (due.durationSec
+          ? subtitleLanguage === 'zh'
+            ? `${formatClockDurationShort(due.durationSec, 'zh')} 倒计时已结束`
+            : `${formatClockDurationShort(due.durationSec, 'en')} countdown finished`
+          : subtitleLanguage === 'zh'
+            ? '倒计时已结束'
+            : 'Countdown finished');
+    } else if (due.mode === 'countdown') {
+      title =
+        subtitleLanguage === 'zh'
+          ? labelText
+            ? `剩余 ${durText}：${labelText}`
+            : `倒计时：剩余 ${durText}`
+          : labelText
+            ? `${durText} left: ${labelText}`
+            : `Timer: ${durText} left`;
+      body =
+        due.note?.trim() ||
+        (subtitleLanguage === 'zh' ? '倒计时提醒' : 'Countdown reminder');
+    } else {
+      title =
+        subtitleLanguage === 'zh'
+          ? labelText
+            ? `已达 ${durText}：${labelText}`
+            : `正计时：已达 ${durText}`
+          : labelText
+            ? `${durText} reached: ${labelText}`
+            : `Stopwatch: ${durText} reached`;
+      body =
+        due.note?.trim() ||
+        (subtitleLanguage === 'zh' ? '正计时阶段提醒' : 'Stopwatch milestone reminder');
+    }
+
+    const eventTitle =
+      labelText ||
+      (due.mode === 'countdown'
+        ? subtitleLanguage === 'zh'
+          ? '倒计时'
+          : 'Timer'
+        : subtitleLanguage === 'zh'
+          ? '正计时'
+          : 'Stopwatch');
+
+    const liveClient =
+      settings.speechMode === 'llm'
+        ? options.companionAcpSpawner
+          ? companionClient
+          : pickSpeechClient('live')
+        : null;
+
+    if (!liveClient) {
+      const immediate = buildTemplateClockSpeech({
+        mode: due.mode,
+        atSec: due.atSec,
+        durationSec: due.durationSec,
+        label: due.label,
+        note: due.note,
+        card,
+        subtitleLanguage,
+      });
+      companionClient.recordExternalCue(immediate.cue);
+      broadcast({
+        kind: 'space_reminder_fired',
+        key: due.key,
+        occurrenceKey: due.occurrenceKey,
+        source: 'clock',
+        eventTitle,
+        remainingLeadMinutes: [],
+        title,
+        body,
+        firedAt: due.firedAt,
+        spokenText: immediate.spokenText,
+        subtitle: immediate.subtitle,
+        styleCaption: immediate.styleCaption,
+        mood: immediate.mood,
+        cue: immediate.cue,
+        willSpeak,
+        speechPending: false,
+      });
+      if (effectivePopup) {
+        options.onReminderNotify?.({
+          key: due.key,
+          occurrenceKey: due.occurrenceKey,
+          title,
+          body,
+          subtitle: immediate.subtitle,
+          characterName,
+          remainingLeadMinutes: [],
+          willSpeak,
+          isTest: false,
+        });
+      }
+      return;
+    }
+
+    // Real-time AI generation: show toast immediately, then stream generated line + voice as soon as ready.
+    broadcast({
+      kind: 'space_reminder_fired',
+      key: due.key,
+      occurrenceKey: due.occurrenceKey,
+      source: 'clock',
+      eventTitle,
+      remainingLeadMinutes: [],
+      title,
+      body,
+      firedAt: due.firedAt,
+      willSpeak,
+      speechPending: true,
+    });
+    if (effectivePopup) {
+      options.onReminderNotify?.({
+        key: due.key,
+        occurrenceKey: due.occurrenceKey,
+        title,
+        body,
+        subtitle: '',
+        characterName,
+        remainingLeadMinutes: [],
+        willSpeak,
+        isTest: false,
+      });
+    }
+
+    const result = await generateClockSpeech({
+      mode: due.mode,
+      atSec: due.atSec,
+      durationSec: due.durationSec,
+      label: due.label,
+      note: due.note,
+      card,
+      speechMode: 'llm',
+      subtitleLanguage,
+      model,
+      client: liveClient,
+      timeoutMs: 12_000,
+      maxQueueWaitMs: 4_000,
+      onSessionCreated: trackBackgroundSession,
+      onSessionClosed: cleanupReminderSession,
+    });
+    if (closed || dismissedReminderIds.has(due.key)) return;
+    companionClient.recordExternalCue(result.cue);
+    broadcast({
+      kind: 'space_reminder_speech_ready',
+      key: due.key,
+      occurrenceKey: due.occurrenceKey,
+      spokenText: result.spokenText,
+      subtitle: result.subtitle,
+      styleCaption: result.styleCaption,
+      mood: result.mood,
+      cue: result.cue,
+      willSpeak,
+    });
   };
 
   if (!options.acpSpawner) {
@@ -1580,6 +1963,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       kind: 'space_reminder_state',
       settings: reminderSettingsStore.get(),
       mutedKeys: reminderRunner.getMutedKeys(),
+      calendarNotifications: reminderSettingsStore.getCalendarNotifications(),
+    });
+    send({
+      kind: 'clock_state',
+      clock: clockService.getSnapshot(),
     });
     if (!cachedQuota && !options.acpSpawner) {
       void refreshQuota();
@@ -1638,8 +2026,23 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       const cmd = parsed.data;
       try {
         switch (cmd.kind) {
-          case 'prompt':
-            await acpClient.prompt(cmd.text);
+          case 'prompt': {
+            const images: AcpImageAttachment[] = (cmd.images ?? []).map((img) => ({
+              type: 'image',
+              mimeType: img.mimeType,
+              data: img.data,
+            }));
+            const cleanText = cmd.text.trim();
+            if (!cleanText && images.length === 0) {
+              ws.send(JSON.stringify({ kind: 'error', message: 'Message text or image is required' }));
+              break;
+            }
+            const promptText =
+              cleanText ||
+              (images.length === 1
+                ? 'Please inspect and interpret the attached image.'
+                : `Please inspect and interpret these ${images.length} attached images.`);
+            await acpClient.prompt(promptText, images.length > 0 ? images : undefined);
             broadcast({
               kind: 'sessions_updated',
               sessionId: acpClient.getActiveSessionId() ?? '',
@@ -1649,12 +2052,18 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
               void refreshQuota();
             }
             break;
+          }
           case 'cancel':
             await acpClient.cancel();
             break;
-          case 'companion_prompt':
-            await companionService.sendMessage(cmd.text);
+          case 'companion_prompt': {
+            if (!cmd.text.trim() && (!cmd.images || cmd.images.length === 0)) {
+              ws.send(JSON.stringify({ kind: 'error', message: 'Message text or image is required' }));
+              break;
+            }
+            await companionService.sendMessage(cmd.text, cmd.images);
             break;
+          }
           case 'companion_cancel':
             await companionClient.cancel();
             break;
@@ -1999,11 +2408,128 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             }
             ensureCalendarSyncSchedule(next);
             scheduleReminderReschedule();
-            broadcast({
-              kind: 'space_reminder_state',
-              settings: next,
-              mutedKeys: reminderRunner.getMutedKeys(),
+            broadcastReminderState();
+            break;
+          }
+          case 'space_set_calendar_notification': {
+            applyCalendarNotification(cmd.eventId, cmd.startIso, cmd.notification);
+            break;
+          }
+          case 'space_create_calendar_event': {
+            const connected = workspaceAuth
+              .getStatus()
+              .services.some((s) => s.id === 'gcalendar' && s.connected);
+            if (!connected) {
+              throw new Error(
+                'Google Calendar is not connected. Open Plugins and connect Google Calendar first.',
+              );
+            }
+            const state = await spaceService.store.loadState();
+            const tz = state.settings.timezone;
+            const isAllDay = Boolean(cmd.allDay);
+            let startStr: string;
+            let endStr: string;
+            if (isAllDay) {
+              startStr = cmd.date;
+              endStr = shiftLocalDate(cmd.date, 1);
+            } else {
+              const startTime = cmd.startTime ?? '09:00';
+              const endTime = cmd.endTime ?? '10:00';
+              if (startTime >= endTime) {
+                throw new Error('End time must be after start time.');
+              }
+              startStr = buildRfc3339InTimezone(cmd.date, startTime, tz);
+              endStr = buildRfc3339InTimezone(cmd.date, endTime, tz);
+            }
+            const created = await workspaceApis.gcalCreateEvent({
+              summary: cmd.summary,
+              start: startStr,
+              end: endStr,
+              timeZone: tz,
+              allDay: isAllDay,
+              ...(cmd.location !== undefined ? { location: cmd.location.trim() } : {}),
+              ...(cmd.description !== undefined ? { description: cmd.description.trim() } : {}),
             });
+            if (!isAllDay && created.id && created.start) {
+              reminderSettingsStore.setCalendarNotification(
+                created.id,
+                created.start,
+                cmd.notification ?? { leadMinutes: [0] },
+              );
+            }
+            await spaceService.syncCalendarFromGoogle(cmd.date);
+            scheduleReminderReschedule();
+            broadcastReminderState();
+            break;
+          }
+          case 'space_update_calendar_event': {
+            const connected = workspaceAuth
+              .getStatus()
+              .services.some((s) => s.id === 'gcalendar' && s.connected);
+            if (!connected) {
+              throw new Error(
+                'Google Calendar is not connected. Open Plugins and connect Google Calendar first.',
+              );
+            }
+            const state = await spaceService.store.loadState();
+            const tz = state.settings.timezone;
+            const isAllDay = Boolean(cmd.allDay);
+            let startStr: string;
+            let endStr: string;
+            if (isAllDay) {
+              startStr = cmd.date;
+              endStr = shiftLocalDate(cmd.date, 1);
+            } else {
+              const startTime = cmd.startTime ?? '09:00';
+              const endTime = cmd.endTime ?? '10:00';
+              if (startTime >= endTime) {
+                throw new Error('End time must be after start time.');
+              }
+              startStr = buildRfc3339InTimezone(cmd.date, startTime, tz);
+              endStr = buildRfc3339InTimezone(cmd.date, endTime, tz);
+            }
+            const updated = await workspaceApis.gcalUpdateEvent({
+              eventId: cmd.eventId,
+              summary: cmd.summary,
+              start: startStr,
+              end: endStr,
+              timeZone: tz,
+              ...(cmd.location !== undefined ? { location: cmd.location.trim() } : {}),
+              ...(cmd.description !== undefined ? { description: cmd.description.trim() } : {}),
+            });
+            const nextStartIso = updated.start || startStr;
+            if (isAllDay) {
+              reminderSettingsStore.deleteCalendarNotification(cmd.eventId, cmd.originalStartIso);
+            } else {
+              reminderSettingsStore.migrateCalendarNotification(
+                cmd.eventId,
+                cmd.originalStartIso,
+                nextStartIso,
+                cmd.notification,
+              );
+            }
+            if (cmd.originalDate !== cmd.date) {
+              await spaceService.syncCalendarFromGoogle(cmd.originalDate);
+            }
+            await spaceService.syncCalendarFromGoogle(cmd.date);
+            scheduleReminderReschedule();
+            broadcastReminderState();
+            break;
+          }
+          case 'space_delete_calendar_event': {
+            const connected = workspaceAuth
+              .getStatus()
+              .services.some((s) => s.id === 'gcalendar' && s.connected);
+            if (!connected) {
+              throw new Error(
+                'Google Calendar is not connected. Open Plugins and connect Google Calendar first.',
+              );
+            }
+            await workspaceApis.gcalDeleteEvent({ eventId: cmd.eventId });
+            reminderSettingsStore.deleteCalendarNotification(cmd.eventId, cmd.startIso);
+            await spaceService.syncCalendarFromGoogle(cmd.date);
+            scheduleReminderReschedule();
+            broadcastReminderState();
             break;
           }
           case 'space_set_reminder_muted':
@@ -2035,10 +2561,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             const state = await spaceService.store.loadState();
             const tz = state.settings.timezone;
             const now = new Date();
-            const lead = settings.leadMinutes.includes(30)
-              ? 30
-              : (settings.leadMinutes[0] ?? 30);
-            const remainingLeadMinutes = settings.leadMinutes.filter((c) => c < lead);
+            const lead = 15;
+            const remainingLeadMinutes = [0];
             const startDate = new Date(now.getTime() + lead * 60_000);
             const endDate = new Date(startDate.getTime() + 30 * 60_000);
             const today = formatLocalDate(startDate, tz);
@@ -2052,7 +2576,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
               key: `test:${Date.now()}`,
               occurrenceKey,
               date: today,
-              phase: lead === 0 ? 'start' : 'lead',
+              phase: 'lead',
               leadMinutes: lead,
               remainingLeadMinutes,
               triggerHHmm,
@@ -2061,6 +2585,9 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
               minutesUntilStart: lead,
               eventTitle: 'Sample team sync',
               detail: 'AntigravitySpace reminder preview',
+              windowsPopup: settings.windowsPopup,
+              speakInCharacter: settings.speakInCharacter,
+              speechMode: settings.speechMode,
               event: {
                 id: 'test-sample',
                 summary: 'Sample team sync',
@@ -2080,6 +2607,72 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
             });
             break;
           }
+          case 'clock_get_state':
+            ws.send(JSON.stringify({ kind: 'clock_state', clock: clockService.getSnapshot() }));
+            break;
+          case 'clock_countdown_configure':
+            clockService.configureCountdown({
+              ...(cmd.label !== undefined ? { label: cmd.label } : {}),
+              ...(cmd.durationSec !== undefined ? { durationSec: cmd.durationSec } : {}),
+              ...(cmd.reminders !== undefined ? { reminders: cmd.reminders } : {}),
+              ...(cmd.windowsPopup !== undefined ? { windowsPopup: cmd.windowsPopup } : {}),
+              ...(cmd.speakInCharacter !== undefined
+                ? { speakInCharacter: cmd.speakInCharacter }
+                : {}),
+            });
+            break;
+          case 'clock_countdown_control': {
+            const prevStatus = clockService.getSnapshot().countdown.status;
+            const nextSnap = clockService.controlCountdown(cmd.action);
+            if (
+              cmd.action === 'start' &&
+              (prevStatus === 'idle' || prevStatus === 'finished') &&
+              nextSnap.countdown.status === 'running'
+            ) {
+              scheduleClockStartReaction('countdown');
+            }
+            break;
+          }
+          case 'clock_countdown_add_reminder':
+            clockService.addCountdownReminder(cmd.atSec, cmd.note);
+            break;
+          case 'clock_countdown_toggle_reminder':
+            clockService.toggleCountdownReminder(cmd.id, cmd.enabled);
+            break;
+          case 'clock_countdown_remove_reminder':
+            clockService.removeCountdownReminder(cmd.id);
+            break;
+          case 'clock_stopwatch_configure':
+            clockService.configureStopwatch({
+              ...(cmd.label !== undefined ? { label: cmd.label } : {}),
+              ...(cmd.reminders !== undefined ? { reminders: cmd.reminders } : {}),
+              ...(cmd.windowsPopup !== undefined ? { windowsPopup: cmd.windowsPopup } : {}),
+              ...(cmd.speakInCharacter !== undefined
+                ? { speakInCharacter: cmd.speakInCharacter }
+                : {}),
+            });
+            break;
+          case 'clock_stopwatch_control': {
+            const prevStatus = clockService.getSnapshot().stopwatch.status;
+            const nextSnap = clockService.controlStopwatch(cmd.action);
+            if (
+              cmd.action === 'start' &&
+              prevStatus === 'idle' &&
+              nextSnap.stopwatch.status === 'running'
+            ) {
+              scheduleClockStartReaction('stopwatch');
+            }
+            break;
+          }
+          case 'clock_stopwatch_add_reminder':
+            clockService.addStopwatchReminder(cmd.atSec, cmd.note);
+            break;
+          case 'clock_stopwatch_toggle_reminder':
+            clockService.toggleStopwatchReminder(cmd.id, cmd.enabled);
+            break;
+          case 'clock_stopwatch_remove_reminder':
+            clockService.removeStopwatchReminder(cmd.id);
+            break;
           default: {
             const _exhaustive: never = cmd;
             return _exhaustive;
@@ -2121,6 +2714,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
     handleSystemResume(): void {
       if (closed || options.acpSpawner) return;
       scheduleCalendarSync(500);
+      clockService.handleSystemResume();
       void reminderRunner.onResume().catch((err: unknown) => {
         logEvent('warn', 'reminder_resume_failed', { error: String(err) });
       });
@@ -2130,6 +2724,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       closed = true;
       scheduleReactionSeq += 1;
       clearScheduleReactionTimer();
+      clockService.stop();
       loops.stopAll();
       reminderRunner.stop();
       stopCalendarSync();
@@ -2165,6 +2760,7 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<R
       closed = true;
       scheduleReactionSeq += 1;
       clearScheduleReactionTimer();
+      clockService.stop();
       loops.stopAll();
       reminderRunner.stop();
       stopCalendarSync();

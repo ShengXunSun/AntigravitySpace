@@ -107,6 +107,7 @@ export function AutomationsDashboard({
       reuseConversation: values.runner === 'gemini' ? values.reuseConversation : false,
       model: values.model,
       announceAudio: values.announceAudio,
+      notification: values.notification,
     });
   };
 
